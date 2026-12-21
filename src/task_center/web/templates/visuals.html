@@ -1,0 +1,137 @@
+{% extends "base.html" %}
+{% block title %}周数据可视化 · Task Center{% endblock %}
+{% block heading %}周数据可视化{% endblock %}
+{% block actions %}
+  <form class="visuals-controls" method="get" action="/visuals">
+    <label class="muted small" for="visuals-weeks">周数</label>
+    <select id="visuals-weeks" name="weeks">
+      {% for option in weeks_options %}
+      <option value="{{ option }}" {{ 'selected' if option == weeks_value else '' }}>{{ option }} 周</option>
+      {% endfor %}
+    </select>
+    <input type="hidden" name="end" value="{{ end_week }}">
+    <button class="btn small" type="submit">切换</button>
+  </form>
+  <form method="post" action="/visuals/refresh">
+    <input type="hidden" name="weeks" value="{{ weeks_value }}">
+    <input type="hidden" name="end" value="{{ end_week }}">
+    <button class="btn primary small" type="submit">重新生成</button>
+  </form>
+{% endblock %}
+{% block content %}
+{% if warnings %}
+<div class="alert warn" role="status">
+  {% for warning in warnings %}<div>{{ warning }}</div>{% endfor %}
+</div>
+{% endif %}
+{% if errors %}
+<div class="alert error" role="alert">
+  <strong>出图失败，页面仍显示数据。</strong>
+  <ul class="visuals-errors">
+    {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+  </ul>
+  <div class="hint">检查 `visuals.imagekit_path`、`node` 与 imagekit 字体环境后，点击「重新生成」重试。</div>
+</div>
+{% endif %}
+
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h2>最近 {{ weeks_value }} 周</h2>
+      <div class="muted small">{{ window_start }} ~ {{ window_end }} · 最后一周 {{ end_week }}</div>
+    </div>
+    <span class="muted small">缺失数据按「未记录」展示，不做插值</span>
+  </div>
+  <div class="visuals-table-wrap">
+    <table class="table compact visuals-table">
+      <thead>
+        <tr>
+          <th>周</th>
+          <th>日期</th>
+          <th>体重</th>
+          <th>较上周</th>
+          <th>跑步里程</th>
+          <th>跑步次数</th>
+          <th>力量次数</th>
+          <th>上班行程</th>
+          <th>工作天数</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in week_rows %}
+        <tr>
+          <td><strong>{{ row.week }}</strong></td>
+          <td class="muted small">{{ row.start }} ~ {{ row.end }}</td>
+          <td>{{ row.weight }}</td>
+          <td>{{ row.delta }}</td>
+          <td>{{ row.run_km }}</td>
+          <td>{{ row.run_count }}</td>
+          <td>{{ row.strength_count }}</td>
+          <td>{{ row.commute_km }}</td>
+          <td>{{ row.work_days }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>体重 × 运动</h2>
+    <span class="muted small">左轴体重折线，右轴跑量柱；下方按周分组训练次数</span>
+  </div>
+  <div class="visual-grid">
+    {% for key in ['window-combo', 'window-counts'] %}
+    {% set visual = window_visuals[key] %}
+    <article class="visual-card">
+      <div class="visual-card-head">
+        <strong>{{ visual.title }}</strong>
+        {% if visual.cached %}<span class="badge status-muted">缓存</span>{% endif %}
+      </div>
+      {% if visual.error %}
+      <div class="alert warn">{{ visual.error }}</div>
+      {% else %}
+      <a href="{{ visual.image_url }}" target="_blank" rel="noopener">
+        <img class="visual-image" src="{{ visual.image_url }}" alt="{{ visual.title }}" loading="lazy">
+      </a>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h2>每周</h2>
+      <div class="muted small">周标签 + 日期范围 + 关键数字；不再单独出每周图</div>
+    </div>
+  </div>
+  <div class="visual-week-list">
+    {% for row in week_rows %}
+    <article class="visual-week" id="week-{{ row.week }}">
+      <header class="visual-week-head">
+        <div>
+          <h3>{{ row.week }}
+            <span class="muted small">{{ row.start }} ~ {{ row.end }}</span>
+          </h3>
+          <div class="visual-metrics">
+            <span>体重 <strong>{{ row.weight }}</strong></span>
+            <span>较上周 <strong>{{ row.delta }}</strong></span>
+            <span>跑量 <strong>{{ row.run_km }}</strong></span>
+            <span>跑步 <strong>{{ row.run_count }}</strong></span>
+            <span>力量 <strong>{{ row.strength_count }}</strong></span>
+            <span>行程 <strong>{{ row.commute_km }}</strong></span>
+            <span>工作天数 <strong>{{ row.work_days }}</strong></span>
+          </div>
+        </div>
+      </header>
+      {% if row.missing %}
+      <p class="hint">未记录：{{ row.missing }}（图中留空，不插值）</p>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

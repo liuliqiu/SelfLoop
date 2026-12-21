@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}任务 · Task Center{% endblock %}
+{% block heading %}任务{% endblock %}
+{% block actions %}
+  <a class="btn primary" href="/tasks/new">新建任务</a>
+{% endblock %}
+{% block content %}
+{% if tasks %}
+<table class="table">
+  <thead><tr><th>任务</th><th>脚本</th><th>最近运行</th><th>运行次数</th><th>状态</th><th></th></tr></thead>
+  <tbody>
+  {% for task in tasks %}
+    <tr class="{{ 'archived' if task.archived_at else '' }}">
+      <td>
+        <a class="strong" href="/tasks/{{ task.id }}">{{ task.name }}</a>
+        {% if task.archived_at %}<span class="badge status-muted">已归档</span>{% endif %}
+        <div class="muted small">{{ task.description or '—' }}</div>
+        {% set sched = schedules.get(task.id) %}
+        {% if sched %}
+        <div class="muted small">
+          {% if sched.enabled %}
+          定时 <code>{{ sched.cron }}</code> · 下次 {{ sched.next_run_at|local }}
+          {% if sched.success_policy == 'pause_until_next_month' %} · 成功后暂停{% endif %}
+          {% else %}
+          定时已停用
+          {% endif %}
+        </div>
+        {% endif %}
+      </td>
+      <td><a href="/scripts/{{ task.script_id }}">{{ task.script_name }}</a></td>
+      <td>{{ task.last_run_at|local }}</td>
+      <td>{{ task.run_count }}</td>
+      <td>
+        {% if task.valid %}
+          <span class="badge status-success">可用</span>
+        {% else %}
+          <span class="badge status-warn" title="{{ task.validation_errors|join('; ') }}">需修复</span>
+        {% endif %}
+      </td>
+      <td class="row-actions">
+        {% if not task.archived_at %}
+        <a class="btn small" href="/tasks/{{ task.id }}/run">运行</a>
+        <a class="btn small ghost" href="/tasks/{{ task.id }}/edit">编辑</a>
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="empty">
+  <h2>还没有任务</h2>
+  <p>任务 = 脚本 + 一组保存的参数。先从脚本创建一个任务，之后可以一键预填运行。</p>
+  <a class="btn primary" href="/tasks/new">新建任务</a>
+</div>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,100 @@
+{% extends "base.html" %}
+{% block title %}创建父总结 · Task Center{% endblock %}
+{% block heading %}创建父总结{% endblock %}
+{% block actions %}<a class="btn ghost" href="/summaries/{{ plan.current.id }}">返回总结</a>{% endblock %}
+{% block content %}
+{% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h2>{{ plan.target.title }}</h2>
+      <div class="muted small">
+        {{ plan.target.period_kind_label }} · {{ plan.target.period_start }} ~ {{ plan.target.period_end }}
+        {% if plan.topmost_is_current %} · 当前总结{% endif %}
+      </div>
+    </div>
+    <span class="kind-badge">{{ plan.level_label }}同级</span>
+  </div>
+  {% if plan.parent %}
+  <div class="alert">当前总结属于「{{ plan.parent.title }}」，父总结只能建立在最顶层总结之上，因此目标为「{{ plan.target.title }}」。</div>
+  {% endif %}
+  {% if not plan.target_ended %}
+  <div class="alert warn">当前总结尚未结束，不能建立父总结。请等周期结束后再操作。</div>
+  {% endif %}
+  {% if plan.errors %}
+  <div class="alert error">
+    <ul class="plain-list">
+      {% for item in plan.errors %}<li>{{ item }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+
+  {% if plan.has_candidates %}
+  <p class="muted small">
+    只列出同级、无父总结、已结束的总结。请选择连续区间；服务端会拒绝跳过中间总结或跨过已有父总结的区间，
+    因此不会留下中间没有父总结的总结。
+  </p>
+  <form method="get" action="/summaries/{{ plan.current.id }}/create-parent" class="range-form">
+    <div class="field">
+      <label for="start_id">起始总结</label>
+      <select id="start_id" name="start_id">
+        {% for item in plan.candidates %}
+        <option value="{{ item.id }}" {{ 'selected' if item.id == plan.start_id else '' }}>
+          {{ item.period_start }} ~ {{ item.period_end }} · {{ item.title }}
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="end_id">结束总结</label>
+      <select id="end_id" name="end_id">
+        {% for item in plan.candidates %}
+        <option value="{{ item.id }}" {{ 'selected' if item.id == plan.end_id else '' }}>
+          {{ item.period_start }} ~ {{ item.period_end }} · {{ item.title }}
+        </option>
+        {% endfor %}
+      </select>
+    </div>
+    <button class="btn" type="submit">预览区间</button>
+  </form>
+  {% else %}
+  <div class="empty"><p>没有足够的同级、已结束、无父总结的总结可用来建立父总结。</p></div>
+  {% endif %}
+</section>
+
+{% if plan.preview %}
+<section class="panel">
+  <div class="panel-head">
+    <h2>预览</h2>
+    <span class="muted small">{{ plan.preview.child_count }} 个总结</span>
+  </div>
+  <dl class="kv">
+    <dt>标题</dt><dd>{{ plan.preview.title }}</dd>
+    <dt>周期</dt><dd>{{ plan.preview.period_start }} ~ {{ plan.preview.period_end }}（{{ plan.preview.period_kind_label }}）</dd>
+    <dt>AI</dt>
+    <dd>
+      {% if plan.ai_enabled %}已启用；创建时会调用 AI 汇总，失败则回退规则汇总。{% else %}未启用；将使用规则汇总，仍可在创建后编辑。{% endif %}
+    </dd>
+  </dl>
+  <table class="table compact">
+    <thead><tr><th>子总结</th><th>周期</th><th>类型</th></tr></thead>
+    <tbody>
+      {% for item in plan.selected %}
+      <tr>
+        <td>{{ item.title }}</td>
+        <td>{{ item.period_start }} ~ {{ item.period_end }}</td>
+        <td>{{ item.period_kind_label }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <form method="post" action="/summaries/{{ plan.current.id }}/create-parent" class="row"
+        data-confirm="确认用以上总结创建父总结？">
+    <input type="hidden" name="start_id" value="{{ plan.start_id }}">
+    <input type="hidden" name="end_id" value="{{ plan.end_id }}">
+    <button class="btn primary" type="submit" {{ 'disabled' if plan.errors or not plan.target_ended else '' }}>确认创建</button>
+    <a class="btn ghost" href="/summaries/{{ plan.current.id }}">取消</a>
+  </form>
+</section>
+{% endif %}
+{% endblock %}

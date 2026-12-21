@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}脚本 · Task Center{% endblock %}
+{% block heading %}脚本{% endblock %}
+{% block actions %}
+  <a class="btn primary" href="/scripts/import">导入脚本</a>
+{% endblock %}
+{% block content %}
+<form class="filter-bar" method="get" action="/scripts">
+  <input type="search" name="q" value="{{ query }}" placeholder="搜索脚本名称或描述">
+  <label class="check"><input type="checkbox" name="include_archived" value="true" {% if include_archived %}checked{% endif %}> 包含已归档</label>
+  <button class="btn" type="submit">筛选</button>
+</form>
+
+{% if scripts %}
+<table class="table">
+  <thead><tr><th>名称</th><th>命令</th><th>参数</th><th>最近运行</th><th>运行次数</th><th></th></tr></thead>
+  <tbody>
+  {% for script in scripts %}
+    <tr class="{{ 'archived' if script.archived_at else '' }}">
+      <td>
+        <a class="strong" href="/scripts/{{ script.id }}">{{ script.name }}</a>
+        {% if script.archived_at %}<span class="badge status-muted">已归档</span>{% endif %}
+        <div class="muted small">{{ script.description or '—' }}</div>
+      </td>
+      <td><code>{{ script.executable }}</code></td>
+      <td>{{ script.param_count }}</td>
+      <td>{{ script.last_run_at|local }}</td>
+      <td>{{ script.run_count }}</td>
+      <td class="row-actions">
+        {% if not script.archived_at %}
+        <a class="btn small" href="/scripts/{{ script.id }}/run">运行</a>
+        <a class="btn small ghost" href="/scripts/{{ script.id }}/edit">编辑</a>
+        {% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<div class="empty">
+  <h2>还没有脚本</h2>
+  <p>粘贴一条已经跑通的命令，Task Center 会帮你识别参数并生成可复用脚本。</p>
+  <a class="btn primary" href="/scripts/import">导入脚本</a>
+</div>
+{% endif %}
+{% endblock %}

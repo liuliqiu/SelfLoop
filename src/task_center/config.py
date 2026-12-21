@@ -1,0 +1,484 @@
+"""Application configuration."""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from task_center.timeutil import display_tz, parse_duration
+
+
+class ConfigError(ValueError):
+    """Raised when configuration cannot be loaded or validated."""
+
+
+DEFAULT_CONFIG_NAME = "task-center.toml"
+
+
+@dataclass(frozen=True)
+class AiConfig:
+    """Optional OpenAI-compatible AI settings for parent summaries."""
+
+    enabled: bool = False
+    provider: str = "openai"
+    base_url: str = "https://api.openai.com/v1"
+    model: str = ""
+    api_key_env: str = "TASK_CENTER_AI_API_KEY"
+    timeout_seconds: float = 60.0
+    max_input_chars: int = 48000
+    max_output_tokens: int = 4000
+    temperature: float = 0.2
+    prompt_version: str = "planner-parent-v1"
+
+
+@dataclass(frozen=True)
+class VisualsConfig:
+    """Optional imagekit settings for the independent ``/visuals`` page.
+
+    The page is read-only with respect to application data; these paths only
+    control where scene JSON and PNG files are written.
+    """
+
+    imagekit_path: Path = field(
+        default_factory=lambda: Path("~/code/ai_image").expanduser().resolve()
+    )
+    output_dir: Path = field(default_factory=lambda: Path("output/visuals").resolve())
+
+
+@dataclass(frozen=True)
+class HealthConfig:
+    """Garmin health data directory used by planner summaries."""
+
+    data_dir: Path = field(default_factory=lambda: Path("var/health").resolve())
+
+    @property
+    def weekly_dir(self) -> Path:
+        return self.data_dir / "weekly"
+
+
+@dataclass(frozen=True)
+class Config:
+    project_root: Path
+    config_path: Path | None
+    data_dir: Path
+    database_path: Path
+    logs_dir: Path
+    timezone: str = "Asia/Shanghai"
+    log_level: str = "INFO"
+    host: str = "127.0.0.1"
+    port: int = 8765
+    open_browser: bool = True
+    allowed_roots: tuple[Path, ...] = field(default_factory=tuple)
+    max_parallel: int = 2
+    max_queue: int = 50
+    default_timeout: int = 3600
+    kill_grace: float = 5.0
+    shutdown_grace: float = 10.0
+    max_log_bytes: int = 100 * 1024 * 1024
+    scheduler_enabled: bool = True
+    scheduler_tick_seconds: float = 5.0
+    scheduler_batch_size: int = 50
+    scheduler_missed_grace_seconds: int = 60
+    artifact_roots: tuple[Path, ...] = field(default_factory=tuple)
+    artifact_max_bytes: int = 1024 * 1024
+    artifact_upload_dir: Path | None = None
+    artifact_upload_max_bytes: int = 10 * 1024 * 1024
+    safe_mode: bool = True
+    ai: AiConfig = field(default_factory=AiConfig)
+    visuals: VisualsConfig = field(default_factory=VisualsConfig)
+    health: HealthConfig = field(default_factory=HealthConfig)
+
+    @property
+    def db_url(self) -> str:
+        return f"sqlite+aiosqlite:///{self.database_path}"
+
+    def ensure_dirs(self) -> None:
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.logs_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            self.data_dir.chmod(0o700)
+            self.logs_dir.chmod(0o700)
+            if self.artifact_upload_dir is not None:
+                self.artifact_upload_dir.mkdir(parents=True, exist_ok=True)
+                self.artifact_upload_dir.chmod(0o700)
+            self.visuals.output_dir.mkdir(parents=True, exist_ok=True)
+            self.health.data_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
+
+
+def _resolve_path(root: Path, value: str) -> Path:
+    path = Path(os.path.expanduser(value))
+    if not path.is_absolute():
+        path = root / path
+    return path.resolve()
+
+
+def _allowed_roots(root: Path, values: list[str]) -> tuple[Path, ...]:
+    roots: list[Path] = []
+    for value in values:
+        path = _resolve_path(root, value)
+        if path.is_dir() and path not in roots:
+            roots.append(path)
+    if not roots:
+        home = Path.home().resolve()
+        roots.append(home)
+    return tuple(roots)
+
+
+def _toml_section(data: dict[str, Any], name: str) -> dict[str, Any]:
+    section = data.get(name, {})
+    if not isinstance(section, dict):
+        raise ConfigError(f"[{name}] 必须是表")
+    return section
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = os.environ.get(name)
+    if raw is None:
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise ConfigError(f"{name} 必须是布尔值")
+
+
+def _load_ai_config(section: dict[str, Any]) -> AiConfig:
+    enabled = _env_bool("TASK_CENTER_AI_ENABLED", bool(section.get("enabled", False)))
+    provider = str(section.get("provider", "openai")).strip().lower()
+    base_url = os.environ.get(
+        "TASK_CENTER_AI_BASE_URL", str(section.get("base_url", "https://api.openai.com/v1"))
+    ).strip()
+    model = os.environ.get("TASK_CENTER_AI_MODEL", str(section.get("model", ""))).strip()
+    api_key_env = os.environ.get(
+        "TASK_CENTER_AI_API_KEY_ENV", str(section.get("api_key_env", "TASK_CENTER_AI_API_KEY"))
+    ).strip()
+    try:
+        timeout_seconds = float(
+            os.environ.get("TASK_CENTER_AI_TIMEOUT", str(section.get("timeout_seconds", 60)))
+        )
+        max_input_chars = int(
+            os.environ.get(
+                "TASK_CENTER_AI_MAX_INPUT_CHARS", str(section.get("max_input_chars", 48000))
+            )
+        )
+        max_output_tokens = int(
+            os.environ.get(
+                "TASK_CENTER_AI_MAX_OUTPUT_TOKENS",
+                str(section.get("max_output_tokens", 4000)),
+            )
+        )
+        temperature = float(section.get("temperature", 0.2))
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"ai 配置无效: {exc}") from exc
+    prompt_version = str(section.get("prompt_version", "planner-parent-v1")).strip()
+    if provider != "openai":
+        raise ConfigError("ai.provider 目前只支持 openai")
+    if not 1 <= timeout_seconds <= 600:
+        raise ConfigError("ai.timeout_seconds 必须在 1-600 之间")
+    if not 1000 <= max_input_chars <= 1_000_000:
+        raise ConfigError("ai.max_input_chars 必须在 1000-1000000 之间")
+    if not 100 <= max_output_tokens <= 100_000:
+        raise ConfigError("ai.max_output_tokens 必须在 100-100000 之间")
+    if not 0 <= temperature <= 2:
+        raise ConfigError("ai.temperature 必须在 0-2 之间")
+    if not prompt_version:
+        raise ConfigError("ai.prompt_version 不能为空")
+    if enabled:
+        if not model:
+            raise ConfigError("启用 AI 时 ai.model 不能为空")
+        if not api_key_env:
+            raise ConfigError("启用 AI 时 ai.api_key_env 不能为空")
+        parsed = urlsplit(base_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ConfigError("ai.base_url 必须是 http(s) 地址")
+    return AiConfig(
+        enabled=enabled,
+        provider=provider,
+        base_url=base_url,
+        model=model,
+        api_key_env=api_key_env,
+        timeout_seconds=timeout_seconds,
+        max_input_chars=max_input_chars,
+        max_output_tokens=max_output_tokens,
+        temperature=temperature,
+        prompt_version=prompt_version,
+    )
+
+
+def load_config(
+    path: str | Path | None = None,
+    *,
+    require_file: bool = False,
+    overrides: dict[str, Any] | None = None,
+) -> Config:
+    """Load configuration with defaults and environment overrides.
+
+    Precedence: explicit path / TASK_CENTER_CONFIG -> ./task-center.toml,
+    environment variables, then TOML values and defaults.
+    """
+    env_path = os.environ.get("TASK_CENTER_CONFIG")
+    candidate: Path | None
+    if path is not None:
+        candidate = Path(path).expanduser()
+    elif env_path:
+        candidate = Path(env_path).expanduser()
+    else:
+        candidate = Path.cwd() / DEFAULT_CONFIG_NAME
+    candidate = candidate.resolve()
+    if not candidate.exists():
+        if require_file:
+            raise ConfigError(f"配置文件不存在: {candidate}")
+        candidate = None
+
+    project_root = candidate.parent if candidate else Path.cwd().resolve()
+    data: dict[str, Any] = {}
+    if candidate:
+        try:
+            with candidate.open("rb") as handle:
+                data = tomllib.load(handle)
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise ConfigError(f"无法读取配置 {candidate}: {exc}") from exc
+
+    core = _toml_section(data, "core")
+    server = _toml_section(data, "server")
+    fs = _toml_section(data, "fs")
+    executor = _toml_section(data, "executor")
+    scheduler = _toml_section(data, "scheduler")
+    artifacts = _toml_section(data, "artifacts")
+
+    data_dir_value = os.environ.get("TASK_CENTER_DATA_DIR", core.get("data_dir", "var"))
+    data_dir = _resolve_path(project_root, str(data_dir_value))
+    timezone = os.environ.get("TASK_CENTER_TIMEZONE", core.get("timezone", "Asia/Shanghai"))
+    try:
+        display_tz(str(timezone))
+    except ValueError as exc:
+        raise ConfigError(str(exc)) from exc
+    host = os.environ.get("TASK_CENTER_HOST", server.get("host", "127.0.0.1"))
+    port_text = os.environ.get("TASK_CENTER_PORT", server.get("port", 8765))
+    try:
+        port = int(port_text)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError("server.port 必须是整数") from exc
+    if not 1 <= port <= 65535:
+        raise ConfigError("server.port 必须在 1-65535 之间")
+
+    root_values = fs.get("allowed_roots", ["~", "/Volumes"])
+    if not isinstance(root_values, list) or not all(isinstance(v, str) for v in root_values):
+        raise ConfigError("fs.allowed_roots 必须是字符串数组")
+    env_roots = os.environ.get("TASK_CENTER_ALLOWED_ROOTS")
+    if env_roots:
+        root_values = [item for item in env_roots.split(os.pathsep) if item]
+    allowed_roots = _allowed_roots(project_root, root_values)
+
+    try:
+        default_timeout = parse_duration(executor.get("default_timeout", "1h"))
+        max_parallel = int(executor.get("max_parallel", 2))
+        max_queue = int(executor.get("max_queue", 50))
+        kill_grace = float(parse_duration(executor.get("kill_grace", "5s")))
+        shutdown_grace = float(parse_duration(executor.get("shutdown_grace", "10s")))
+        max_log_bytes = int(executor.get("max_log_bytes", 100 * 1024 * 1024))
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"executor 配置无效: {exc}") from exc
+    if max_parallel < 1 or max_parallel > 32:
+        raise ConfigError("executor.max_parallel 必须在 1-32 之间")
+    if max_queue < 1 or max_queue > 10000:
+        raise ConfigError("executor.max_queue 必须在 1-10000 之间")
+    if kill_grace < 0.1 or shutdown_grace < 0.1:
+        raise ConfigError("kill_grace/shutdown_grace 必须 >= 0.1")
+    if max_log_bytes < 1024:
+        raise ConfigError("executor.max_log_bytes 必须 >= 1024")
+
+    scheduler_enabled = scheduler.get("enabled", True)
+    if not isinstance(scheduler_enabled, bool):
+        raise ConfigError("scheduler.enabled 必须是布尔值")
+    try:
+        scheduler_tick_seconds = float(scheduler.get("tick_seconds", 5))
+        scheduler_batch_size = int(scheduler.get("batch_size", 50))
+        scheduler_missed_grace_seconds = int(scheduler.get("missed_grace_seconds", 60))
+    except (TypeError, ValueError) as exc:
+        raise ConfigError("scheduler 配置无效") from exc
+    if not 1 <= scheduler_tick_seconds <= 60:
+        raise ConfigError("scheduler.tick_seconds 必须在 1-60 之间")
+    if not 1 <= scheduler_batch_size <= 1000:
+        raise ConfigError("scheduler.batch_size 必须在 1-1000 之间")
+    if not 0 <= scheduler_missed_grace_seconds <= 3600:
+        raise ConfigError("scheduler.missed_grace_seconds 必须在 0-3600 之间")
+
+    artifact_values = artifacts.get("roots", ["var/radar"])
+    if not isinstance(artifact_values, list) or not all(
+        isinstance(value, str) for value in artifact_values
+    ):
+        raise ConfigError("artifacts.roots 必须是字符串数组")
+    artifact_roots = tuple(_resolve_path(project_root, value) for value in artifact_values)
+    try:
+        artifact_max_bytes = int(artifacts.get("max_preview_bytes", 1024 * 1024))
+    except (TypeError, ValueError) as exc:
+        raise ConfigError("artifacts.max_preview_bytes 必须是整数") from exc
+    if not 1024 <= artifact_max_bytes <= 10 * 1024 * 1024:
+        raise ConfigError("artifacts.max_preview_bytes 必须在 1KB-10MB 之间")
+
+    upload_value = artifacts.get("upload_dir", "var/radar-uploads")
+    if not isinstance(upload_value, str) or not upload_value.strip():
+        raise ConfigError("artifacts.upload_dir 必须是非空字符串")
+    artifact_upload_dir = _resolve_path(project_root, upload_value)
+    try:
+        artifact_upload_max_bytes = int(artifacts.get("upload_max_bytes", 10 * 1024 * 1024))
+    except (TypeError, ValueError) as exc:
+        raise ConfigError("artifacts.upload_max_bytes 必须是整数") from exc
+    if not 1024 <= artifact_upload_max_bytes <= 50 * 1024 * 1024:
+        raise ConfigError("artifacts.upload_max_bytes 必须在 1KB-50MB 之间")
+
+    ai = _load_ai_config(_toml_section(data, "ai"))
+
+    visuals_section = _toml_section(data, "visuals")
+    imagekit_value = os.environ.get(
+        "TASK_CENTER_IMAGEKIT_PATH",
+        str(visuals_section.get("imagekit_path", "~/code/ai_image")),
+    )
+    if not imagekit_value.strip():
+        raise ConfigError("visuals.imagekit_path 必须是非空字符串")
+    imagekit_path = Path(os.path.expanduser(imagekit_value)).resolve()
+    visuals_output_value = os.environ.get(
+        "TASK_CENTER_VISUALS_OUTPUT_DIR",
+        str(visuals_section.get("output_dir", "output/visuals")),
+    )
+    if not visuals_output_value.strip():
+        raise ConfigError("visuals.output_dir 必须是非空字符串")
+    visuals_output_dir = _resolve_path(project_root, visuals_output_value)
+    visuals = VisualsConfig(imagekit_path=imagekit_path, output_dir=visuals_output_dir)
+
+    health_section = _toml_section(data, "health")
+    health_dir_value = os.environ.get(
+        "TASK_CENTER_HEALTH_DIR",
+        str(health_section.get("data_dir", "var/health")),
+    ).strip()
+    if not health_dir_value:
+        raise ConfigError("health.data_dir 必须是非空字符串")
+    health = HealthConfig(data_dir=_resolve_path(project_root, health_dir_value))
+
+    log_level = str(core.get("log_level", "INFO")).upper()
+    open_browser = bool(server.get("open_browser", True))
+    safe_mode = True
+    if overrides:
+        if overrides.get("host") is not None:
+            host = str(overrides["host"])
+        if overrides.get("port") is not None:
+            port = int(overrides["port"])
+        if overrides.get("open_browser") is not None:
+            open_browser = bool(overrides["open_browser"])
+        if overrides.get("safe_mode") is not None:
+            safe_mode = bool(overrides["safe_mode"])
+    if not 1 <= port <= 65535:
+        raise ConfigError("server.port 必须在 1-65535 之间")
+
+    config = Config(
+        project_root=project_root,
+        config_path=candidate,
+        data_dir=data_dir,
+        database_path=data_dir / "task-center.db",
+        logs_dir=data_dir / "logs",
+        timezone=str(timezone),
+        log_level=log_level,
+        host=host,
+        port=port,
+        open_browser=open_browser,
+        allowed_roots=allowed_roots,
+        max_parallel=max_parallel,
+        max_queue=max_queue,
+        default_timeout=default_timeout,
+        kill_grace=kill_grace,
+        shutdown_grace=shutdown_grace,
+        max_log_bytes=max_log_bytes,
+        scheduler_enabled=scheduler_enabled,
+        scheduler_tick_seconds=scheduler_tick_seconds,
+        scheduler_batch_size=scheduler_batch_size,
+        scheduler_missed_grace_seconds=scheduler_missed_grace_seconds,
+        artifact_roots=artifact_roots,
+        artifact_max_bytes=artifact_max_bytes,
+        artifact_upload_dir=artifact_upload_dir,
+        artifact_upload_max_bytes=artifact_upload_max_bytes,
+        safe_mode=safe_mode,
+        ai=ai,
+        visuals=visuals,
+        health=health,
+    )
+    config.ensure_dirs()
+    return config
+
+
+DEFAULT_CONFIG_TEXT = """# Task Center v0.4.0
+[core]
+data_dir = "var"
+timezone = "Asia/Shanghai"
+log_level = "INFO"
+
+[server]
+host = "127.0.0.1"
+port = 8765
+open_browser = true
+
+[fs]
+# 文件/目录选择器允许访问的根目录；可加入 /mnt、/media 等
+allowed_roots = ["~", "/Volumes"]
+
+[executor]
+max_parallel = 2
+max_queue = 50
+default_timeout = "1h"
+kill_grace = "5s"
+shutdown_grace = "10s"
+max_log_bytes = 104857600
+
+[scheduler]
+enabled = true
+tick_seconds = 5
+batch_size = 50
+missed_grace_seconds = 60
+
+[artifacts]
+roots = ["var/radar"]
+upload_dir = "var/radar-uploads"
+max_preview_bytes = 1048576
+upload_max_bytes = 10485760
+
+[ai]
+# 周计划父总结的可选 AI 汇总；默认关闭，不产生外发请求
+enabled = false
+provider = "openai"
+base_url = "https://api.openai.com/v1"
+model = ""
+api_key_env = "TASK_CENTER_AI_API_KEY"
+timeout_seconds = 60
+max_input_chars = 48000
+max_output_tokens = 4000
+temperature = 0.2
+prompt_version = "planner-parent-v1"
+
+[visuals]
+# 独立 /visuals 页面的可选出图工具；不配置也能启动，只是页面提示无法出图
+imagekit_path = "~/code/ai_image"
+output_dir = "output/visuals"
+
+[health]
+# Garmin 健康数据根目录；fetch_garmin.py --out 和 weekly/<ISO周>.json 都在这里
+data_dir = "var/health"
+"""
+
+
+def init_project(directory: str | Path, *, force: bool = False) -> Path:
+    root = Path(directory).expanduser().resolve()
+    root.mkdir(parents=True, exist_ok=True)
+    config_path = root / DEFAULT_CONFIG_NAME
+    if config_path.exists() and not force:
+        raise ConfigError(f"配置文件已存在: {config_path}")
+    config_path.write_text(DEFAULT_CONFIG_TEXT, encoding="utf-8")
+    (root / "var").mkdir(exist_ok=True)
+    (root / "var" / "logs").mkdir(parents=True, exist_ok=True)
+    return config_path

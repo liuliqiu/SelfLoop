@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}新建独立总结 · Task Center{% endblock %}
+{% block heading %}新建独立总结{% endblock %}
+{% block actions %}<a class="btn ghost" href="/summaries">返回总结</a>{% endblock %}
+{% block content %}
+<section class="panel planner-form">
+  {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+  <p class="muted small">独立总结不包含子总结，适合补录历史总结。之后可以把它作为父总结，追加相邻的子总结。</p>
+  <form method="post" action="/summaries/new">
+    <div class="form-grid">
+      <div class="field">
+        <label for="title">标题</label>
+        <input id="title" name="title" maxlength="200" value="{{ form.title }}" required>
+      </div>
+      <div class="field">
+        <label>周期</label>
+        <div class="time-range">
+          <input type="date" name="period_start" value="{{ form.period_start }}" required aria-label="开始日期">
+          <span class="muted">–</span>
+          <input type="date" name="period_end" value="{{ form.period_end }}" required aria-label="结束日期">
+        </div>
+      </div>
+      <div class="field field-full">
+        <label for="content">内容（Markdown）</label>
+        <textarea id="content" name="content" rows="14" placeholder="可以留空，之后再编辑">{{ form.content }}</textarea>
+      </div>
+    </div>
+    <div class="row">
+      <button class="btn primary" type="submit">创建</button>
+      <a class="btn ghost" href="/summaries">取消</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

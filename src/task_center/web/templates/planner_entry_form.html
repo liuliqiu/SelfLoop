@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ '编辑卡片' if entry else '新建卡片' }} · Task Center{% endblock %}
+{% block heading %}{{ '编辑卡片' if entry else '新建卡片' }}{% endblock %}
+{% block actions %}<a class="btn ghost" href="/planner?week={{ week }}">返回周计划</a>{% endblock %}
+{% block content %}
+<section class="panel planner-form">
+  {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+  <form class="planner-entry-form" data-planner-entry-form
+        method="post" action="{{ '/planner/entries/' ~ entry.id ~ '/edit' if entry else '/planner/entries' }}">
+    <input type="hidden" name="week" value="{{ week }}">
+    <input type="hidden" name="tag" value="{{ tag or '' }}">
+    {% include "planner_entry_fields.html" %}
+    <div class="row">
+      <button class="btn primary" type="submit">保存</button>
+      <a class="btn ghost" href="/planner?week={{ week }}">取消</a>
+    </div>
+  </form>
+</section>
+{% endblock %}
+{% block scripts %}<script src="/static/planner_form.js" defer></script>{% endblock %}

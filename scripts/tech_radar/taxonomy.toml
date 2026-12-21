@@ -1,0 +1,39 @@
+# 分类章节定义。
+#
+# 分类规则在 scripts/tech_radar/topic_rules.py；本文件只决定：
+# - categories 数组顺序 = 周报章节顺序；
+# - label / description = 章节标题和说明；
+# - priority = 同分时的排序，值越大越靠前。
+#
+# 旧版 [[categories.keywords]] 和 [source_priors.*] 已废弃；旧自定义文件仍可加载，
+# 但不会影响分类。
+
+[[categories]]
+key = "ai_algorithm"
+label = "AI 算法方面最新进展"
+description = "模型、训练、推理、算法、论文与基准进展"
+priority = 80
+
+[[categories]]
+key = "ai_agent"
+label = "AI Agent 方面最新进展"
+description = "智能体、Agent 框架、工具调用、MCP 与自主任务"
+priority = 100
+
+[[categories]]
+key = "other_tech"
+label = "其他技术方面最新进展"
+description = "编程、框架、数据库、基础设施、安全、硬件与开发工具"
+priority = 50
+
+[[categories]]
+key = "other_industry"
+label = "其他业界方面最新进展"
+description = "公司、融资、并购、人事、监管、产品发布与市场"
+priority = 40
+
+[[categories]]
+key = "finance"
+label = "财经"
+description = "宏观经济、金融市场、央行政策、股票/债券/外汇/商品与资本运作"
+priority = 70

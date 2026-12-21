@@ -1,0 +1,21 @@
+{
+  "status": "1",
+  "message": "成功",
+  "data": {
+    "count": 12,
+    "list": [
+      {"rank": 1, "brandName": "比亚迪", "num": "1100", "diff": 0, "masterId": 15, "brandId": -1, "brandIds": "20324"},
+      {"rank": 2, "brandName": "吉利银河", "num": "500", "diff": 0, "masterId": 726, "brandId": -1, "brandIds": "21172"},
+      {"rank": 3, "brandName": "零跑汽车", "num": "400", "diff": 1, "masterId": 301, "brandId": -1, "brandIds": "20394"},
+      {"rank": 4, "brandName": "特斯拉", "num": "300", "diff": -1, "masterId": 189, "brandId": -1, "brandIds": "20155"},
+      {"rank": 5, "brandName": "极氪", "num": "300", "diff": 0, "masterId": 450, "brandId": -1, "brandIds": "20777"},
+      {"rank": 6, "brandName": "方程豹", "num": "200", "diff": 0, "masterId": 732, "brandId": -1, "brandIds": "21037"},
+      {"rank": 7, "brandName": "领克", "num": "200", "diff": 0, "masterId": 267, "brandId": -1, "brandIds": "20393"},
+      {"rank": 8, "brandName": "鸿蒙智行", "num": "300", "diff": 0, "masterId": 779, "brandId": -1, "brandIds": "20896"},
+      {"rank": 9, "brandName": "腾势", "num": "100", "diff": 0, "masterId": 175, "brandId": -1, "brandIds": "20366"},
+      {"rank": 10, "brandName": "吉利汽车", "num": "100", "diff": 0, "masterId": 34, "brandId": -1, "brandIds": "20013"},
+      {"rank": 11, "brandName": "仰望", "num": "50", "diff": 0, "masterId": 689, "brandId": -1, "brandIds": "20999"},
+      {"rank": 12, "brandName": "未知品牌", "num": "100", "diff": 0, "masterId": 999, "brandId": -1, "brandIds": "29999"}
+    ]
+  }
+}

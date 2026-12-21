@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% block title %}{{ summary.title }} · Task Center{% endblock %}
+{% block heading %}总结详情{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="/summaries">返回总结</a>
+  <a class="btn ghost" href="/summaries/{{ summary.id }}/edit">编辑</a>
+  {% if summary.source != 'manual' %}
+  <form method="post" action="/summaries/{{ summary.id }}/regenerate" data-confirm="重新生成会覆盖当前内容，继续？">
+    <button class="btn ghost" type="submit">重新生成</button>
+  </form>
+  {% endif %}
+  <form method="post" action="/summaries/{{ summary.id }}/delete" data-confirm="删除这个总结？子总结会回到根列表。">
+    <button class="btn danger ghost" type="submit">删除</button>
+  </form>
+{% endblock %}
+{% macro render_tree(nodes) %}
+<ul class="summary-tree">
+  {% for node in nodes %}
+  <li>
+    <a class="summary-tree-title" href="/summaries/{{ node.id }}">{{ node.title }}</a>
+    <span class="summary-meta">
+      <span class="kind-badge">{{ node.period_kind_label }}</span>
+      <span>{{ node.period_start }} ~ {{ node.period_end }}</span>
+    </span>
+    {% if node.children %}{{ render_tree(node.children) }}{% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% endmacro %}
+{% block content %}
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h2>{{ summary.title }}</h2>
+      <div class="summary-meta">
+        <span class="kind-badge">{{ summary.period_kind_label }}</span>
+        <span>{{ summary.period_start }} ~ {{ summary.period_end }}</span>
+        <span>{{ summary.source_label }}</span>
+        {% if summary.generation == 'ai' %}
+        <span class="ai-badge">AI 汇总</span>
+        {% elif summary.generation == 'manual' %}
+        <span class="ai-badge muted">手动</span>
+        {% elif summary.ai_status in ['failed', 'disabled'] %}
+        <span class="ai-badge warn">规则汇总</span>
+        {% else %}
+        <span class="ai-badge muted">{{ summary.ai_status_label or '规则汇总' }}</span>
+        {% endif %}
+        {% if summary.week %}<span class="pill">{{ summary.week }}</span>{% endif %}
+      </div>
+    </div>
+    <div class="summary-card-actions">
+      <a class="btn small" href="/summaries/{{ summary.id }}/create-parent">创建父总结</a>
+      {% if summary.can_append %}
+      <a class="btn small ghost" href="/summaries/{{ summary.id }}/append">追加到父总结</a>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if summary.ai_warning %}<div class="alert warn">{{ summary.ai_warning }}</div>{% endif %}
+  {% if summary.parent %}
+  <p class="muted small">
+    父总结：<a href="/summaries/{{ summary.parent.id }}">{{ summary.parent.title }}</a>
+    （{{ summary.parent.period_start }} ~ {{ summary.parent.period_end }}）
+  </p>
+  {% endif %}
+
+  <dl class="kv">
+    <dt>生成时间</dt><dd>{{ summary.generated_at|local if summary.generated_at else '—' }}</dd>
+    <dt>编辑时间</dt><dd>{{ summary.edited_at|local if summary.edited_at else '—' }}</dd>
+    {% if summary.meta.ai_model %}<dt>AI 模型</dt><dd>{{ summary.meta.ai_model }}</dd>{% endif %}
+    {% if summary.meta.ai_prompt_version %}<dt>提示词版本</dt><dd>{{ summary.meta.ai_prompt_version }}</dd>{% endif %}
+  </dl>
+
+  <div class="markdown-body summary-content">{{ summary.content_html|safe }}</div>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>子总结</h2>
+    <span class="muted small">{{ summary.children|length }} 个</span>
+  </div>
+  {% if summary.tree %}
+  {{ render_tree(summary.tree) }}
+  {% else %}
+  <p class="muted small">暂无子总结。可以把相邻的总结追加进来，或使用“创建父总结”。</p>
+  {% endif %}
+</section>
+{% endblock %}

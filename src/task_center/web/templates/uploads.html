@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block title %}上传 Markdown · Task Center{% endblock %}
+{% block heading %}上传 Markdown{% endblock %}
+{% block actions %}<a class="btn ghost" href="/artifacts">结果文件</a>{% endblock %}
+{% block content %}
+<section class="panel">
+  <div class="panel-head"><h2>上传文件</h2></div>
+  <p class="muted small">只支持 UTF-8 编码的 <code>.md</code> / <code>.markdown</code> 文件；上传后可以在“结果文件”中查看。</p>
+  {% if uploaded %}<div class="alert">已上传：{{ uploaded }}</div>{% endif %}
+  <form class="upload-form" method="post" action="/uploads" enctype="multipart/form-data">
+    <input type="file" name="file" accept=".md,.markdown,text/markdown" required>
+    <button class="btn primary" type="submit">上传</button>
+  </form>
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>已上传的 Markdown</h2>
+    <span class="muted small">{{ items|length }} 个文件</span>
+  </div>
+  {% if items %}
+  <table class="table">
+    <thead><tr><th>文件</th><th>大小</th><th>修改时间</th></tr></thead>
+    <tbody>
+    {% for item in items %}
+      <tr>
+        <td><a class="strong" href="/artifacts/view?path={{ item.path|urlencode }}">{{ item.title }}</a>
+          <div class="muted small mono">{{ item.name }}</div>
+        </td>
+        <td>{{ item.size|bytes }}</td>
+        <td>{{ item.mtime|local }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty"><p>还没有上传的 Markdown 文件。</p></div>
+  {% endif %}
+</section>
+{% endblock %}

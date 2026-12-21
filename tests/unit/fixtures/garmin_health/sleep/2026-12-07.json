@@ -1,0 +1,23 @@
+{
+  "dailySleepDTO": {
+    "id": 1001,
+    "calendarDate": "2026-12-07",
+    "sleepTimeSeconds": 28920,
+    "napTimeSeconds": 0,
+    "sleepStartTimestampGMT": 1796570280000,
+    "sleepEndTimestampGMT": 1796599200000,
+    "sleepStartTimestampLocal": 1796599080000,
+    "sleepEndTimestampLocal": 1796628000000,
+    "deepSleepSeconds": 3600,
+    "lightSleepSeconds": 18000,
+    "remSleepSeconds": 5400,
+    "awakeSleepSeconds": 1920,
+    "unmeasurableSleepSeconds": 0,
+    "sleepScores": null
+  },
+  "remSleepData": true,
+  "sleepMovement": [],
+  "sleepLevels": [],
+  "restingHeartRate": 58,
+  "bodyBatteryChange": 40
+}

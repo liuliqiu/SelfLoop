@@ -1,0 +1,144 @@
+"""Safe Markdown-only uploads for the reader UI."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from task_center.config import Config
+from task_center.errors import ForbiddenError, ValidationError
+from task_center.timeutil import iso
+
+MARKDOWN_SUFFIXES = {".md", ".markdown"}
+MAX_NAME_LENGTH = 120
+
+
+def upload_dir(config: Config, *, create: bool = True) -> Path:
+    if config.artifact_upload_dir is None:
+        raise ValidationError("未配置 Markdown 上传目录", code="upload_dir_missing")
+    path = config.artifact_upload_dir.expanduser().resolve()
+    if create:
+        try:
+            path.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise ValidationError(f"无法创建上传目录: {exc}", code="upload_dir_missing") from exc
+    return path
+
+
+def _within(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+def _safe_name(filename: str) -> str:
+    raw = filename.replace("\\", "/").split("/")[-1].strip()
+    if not raw:
+        raise ValidationError("文件名不能为空", code="invalid_upload")
+    suffix = Path(raw).suffix.lower()
+    if suffix not in MARKDOWN_SUFFIXES:
+        raise ValidationError("只支持 .md / .markdown 文件", code="invalid_upload")
+    stem = Path(raw).stem.strip() or "markdown"
+    if stem.startswith("."):
+        stem = stem.lstrip(".") or "markdown"
+    if any(ord(char) < 32 for char in stem):
+        raise ValidationError("文件名包含控制字符", code="invalid_upload")
+    stem = stem[:MAX_NAME_LENGTH]
+    return f"{stem}{suffix}"
+
+
+def _unique_path(directory: Path, name: str) -> Path:
+    candidate = directory / name
+    if not candidate.exists():
+        return candidate
+    stem = candidate.stem
+    suffix = candidate.suffix
+    for index in range(1, 1000):
+        candidate = directory / f"{stem}-{index}{suffix}"
+        if not candidate.exists():
+            return candidate
+    raise ValidationError("同名文件过多，请改名后重试", code="upload_conflict")
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    fd, temp_name = tempfile.mkstemp(prefix=".upload-", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(temp_name, 0o600)
+        os.replace(temp_name, path)
+    finally:
+        if os.path.exists(temp_name):
+            os.unlink(temp_name)
+
+
+def _file_dict(path: Path, root: Path) -> dict[str, Any]:
+    try:
+        stat = path.stat()
+    except OSError as exc:
+        raise ForbiddenError(f"无法读取上传文件: {exc}", code="upload_not_allowed") from exc
+    return {
+        "name": path.name,
+        "title": path.stem,
+        "path": str(path),
+        "relative": str(path.relative_to(root)),
+        "size": stat.st_size,
+        "mtime": iso(datetime.fromtimestamp(stat.st_mtime, UTC)) or "",
+    }
+
+
+def list_uploads(config: Config) -> list[dict[str, Any]]:
+    directory = upload_dir(config, create=True)
+    files: list[dict[str, Any]] = []
+    try:
+        candidates = sorted(directory.iterdir(), key=lambda item: item.name.casefold())
+    except OSError as exc:
+        raise ForbiddenError(f"无法读取上传目录: {exc}", code="upload_not_allowed") from exc
+    for item in candidates:
+        if not item.is_file() or item.suffix.lower() not in MARKDOWN_SUFFIXES:
+            continue
+        try:
+            resolved = item.resolve(strict=False)
+        except OSError:
+            continue
+        if not _within(resolved, directory):
+            continue
+        try:
+            files.append(_file_dict(item, directory))
+        except ForbiddenError:
+            continue
+    files.sort(key=lambda item: item["mtime"], reverse=True)
+    return files
+
+
+def save_markdown(config: Config, *, filename: str, data: bytes) -> dict[str, Any]:
+    if not data:
+        raise ValidationError("Markdown 文件为空", code="invalid_upload")
+    if len(data) > config.artifact_upload_max_bytes:
+        raise ValidationError(
+            f"文件超过上传上限（{config.artifact_upload_max_bytes} 字节）",
+            code="upload_too_large",
+        )
+    if b"\x00" in data:
+        raise ValidationError("Markdown 文件不能包含 NUL 字节", code="invalid_upload")
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValidationError("Markdown 文件必须是 UTF-8 文本", code="invalid_upload") from exc
+    directory = upload_dir(config, create=True)
+    name = _safe_name(filename)
+    target = _unique_path(directory, name)
+    if not _within(target.resolve(strict=False), directory):
+        raise ForbiddenError("上传路径不在允许目录内", code="upload_not_allowed")
+    try:
+        _atomic_write(target, data)
+    except OSError as exc:
+        raise ValidationError(f"保存上传文件失败: {exc}", code="upload_failed") from exc
+    return _file_dict(target, directory)

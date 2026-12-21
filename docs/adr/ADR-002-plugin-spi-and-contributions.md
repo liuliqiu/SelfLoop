@@ -1,0 +1,100 @@
+# ADR-002：插件 SPI、贡献点集合与启停隔离
+
+- 状态：已接受（P0，最小版）
+- 日期：2026-12-21
+- 相关：[ADR-001](ADR-001-domain-boundaries.md)、[docs/planning/规划输入说明.md](../planning/规划输入说明.md) §4.4–§4.7、§12.2–§12.3
+
+## 1. 背景
+
+旧 Task Center 没有插件接入点：个人功能直接改核心代码与配置；没有生命周期、没有迁移归属、没有贡献点、没有失败隔离。规划确定第一批 SPI 固定为 6–8 个，不贪多；不把“插件运行时”本身做成新的复杂度来源。
+
+## 2. 决策
+
+### 2.1 插件清单 `PluginManifest`
+
+插件通过清单声明自己，P0 只约定最小字段：
+
+```toml
+[plugin]
+id = "review"                 # 全局唯一；小写字母/数字/下划线
+name = "周期复盘"
+version = "0.1.0"
+api_version = "1"             # 声明兼容的内核 SPI 主版本
+entrypoint = "task_center_review.plugin:Plugin"
+requires = ["capture>=1.0", "ai>=1.0"]
+
+[plugin.capabilities]         # 声明与审计用途，不是沙箱边界
+storage = true
+ui = true
+ai = true
+
+[plugin.contributions]
+job_handlers = ["review.prepare_weekly", "review.rollup"]
+capture_sources = []
+review_sections = ["review.intent", "review.input", "review.output", "review.change"]
+ai_tools = ["review.draft", "review.quiz"]
+prompt_providers = ["review.weekly-prompts"]
+ui_slots = ["nav.review", "review.sections"]
+api_routes = []
+cli_commands = ["review"]
+config_schema = "review"
+```
+
+- `id` 全局唯一；`version` 使用 semver；`api_version` 为内核 SPI 版本（最小版为 `"1"`）。
+- 内核提供 `PluginRegistry` 读取/校验清单；缺少 `id`/`version`/`api_version`/`entrypoint`、`api_version` 不兼容、`requires` 不满足时拒绝加载并记录原因。
+- 配置放 `[plugins.<id>]`，由插件的 `ConfigSchema`（Pydantic model）校验；旧 `[visuals]`、`[health]` 键在迁移期保持可用或给出迁移提示（P2）。
+
+### 2.2 贡献点集合（最小版）
+
+每个贡献点是一个版本化 Protocol，`api_version = 1`：
+
+| 贡献点 | 协议（示意） | 当前/规划提供方 |
+| --- | --- | --- |
+| `JobHandler` | `async def run(ctx: JobContext) -> JobResult` | `automation.argv`、`garmin.fetch_weekly`、`review.prepare_weekly`、`tech_radar.fetch` |
+| `CaptureSource` | `async def poll(ctx) -> list[Capture]` | garmin、tech-radar、link click、uploads、run 输出 |
+| `ReviewSectionProvider` | `async def section(ctx) -> ReviewSection`（id、标题、正文、顺序、来源引用、是否允许 AI 改写） | garmin 健康区块/跑步动态、tech-radar 链接区块、visuals 指标区块 |
+| `AITool` | JSON schema + handler + 读/写权限 | `review.draft`、`review.quiz`、`capture.classify` |
+| `PromptProvider` | `id` + `version` + 模板/变量 | review 复盘提示词、assistant 系统提示词 |
+| `UISlot` | 导航 / 首页卡片 / 复盘页区块 / 设置页插槽 | visuals 卡片、garmin 设置、assistant 面板 |
+| `APIRoute` | `APIRouter` 挂载 | `health`、`visuals`、`links`（迁移期） |
+| `CLICommand` | Typer 子命令挂载 | `health`、`metrics`、`plugin` |
+| `ConfigSchema` | 插件配置 Pydantic model | `[plugins.garmin]`、`[plugins.review]` |
+
+约定：
+
+- 每个扩展点有最小版本化接口（`api_version = 1`），插件在清单里声明兼容范围；
+- 贡献点即契约：卸载提供方后消费方降级（不显示对应 section/slot），不崩溃；
+- `JobHandler` 与 `AITool` 只通过公开服务接口读写数据，不能直接写 SQL、不能直接起子进程；
+- P1 先落地 `ReviewSectionProvider` 与 `JobHandler` 两个，验证边界后再补其余。
+
+### 2.3 发现方式
+
+- **entry points**：在插件包 `pyproject.toml` 声明 `[project.entry-points."task_center.plugins"]`；
+- **本地 `plugins/` 目录**：数据目录/仓库根下的 `plugins/<id>/` 显式声明启用（清单文件 + 入口模块）；
+- **Web 不做任意插件一键安装**；所有插件必须显式启用；
+- 发现后按 `requires` 做依赖排序，缺失依赖或环依赖则拒绝加载。
+
+### 2.4 启停与生命周期
+
+- 生命周期：发现 → 校验清单 → 依赖排序 → 迁移登记 → 注册贡献点 → 启用；停止时按逆序注销。
+- 启用/禁用由配置 `[plugins.<id>].enabled`（默认按清单/显式启用）控制；P2 提供 `task-center plugin list/enable/disable/info` 与对应 API（可先只做 list/disable）。
+- **卸载**：删除插件后核心可启动、页面降级、核心测试通过；插件表可保留（孤儿数据只读）或显式导出/清理。
+- 内核维护 `plugin_migrations` 表记录每个插件的迁移版本；迁移失败时禁用该插件。
+
+### 2.5 失败隔离
+
+- 加载失败（清单非法、entry point 导入失败、依赖缺失）→ 记录原因、禁用该插件、服务继续启动；
+- 迁移失败 → 禁用插件、保留旧数据、`doctor` 给出修复建议；
+- 运行时失败（贡献点抛异常）→ 捕获并记录，对应 section/slot 降级/隐藏；不得拖垮服务或回滚其他插件；
+- `doctor` 输出插件状态、禁用原因与修复建议；
+- 事件订阅者在异常时被隔离（记录并继续）。
+
+### 2.6 不宣称沙箱
+
+**进程内 Python 插件是受信任代码。** `capabilities` 声明仅用于审计与展示，不构成权限边界；插件可以访问进程内一切资源。不受信任的扩展未来走子进程/独立服务（不在本 ADR 范围）。文档与 UI 中不得把 `capabilities` 描述为“沙箱”或“安全隔离”。
+
+## 3. 后果
+
+- P1：定义 `ReviewSectionProvider`、`JobHandler` 协议；把周总结的 Garmin 健康行/跑步动态改为贡献点；调度器改为调用 handler 而非仅 `Task`（保持现有任务行为一致）；加 import 扫描测试与“无 Garmin/visuals 插件也能启动”的基线测试（先用开关模拟）。
+- P2：落地清单/发现/启停/迁移登记/事件总线/注册表/UI 槽位/配置 schema/doctor，并抽出一方插件（automation/capture/review），加插件模板、契约测试、卸载测试、失败测试。
+- 兼容：P1/P2 期间 URL、CLI 命令、配置键保持不变；旧 `[visuals]`/`[health]` 配置保留兼容。

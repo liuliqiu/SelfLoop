@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Task Center{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/layout_boot.js"></script>
+  {% block head %}{% endblock %}
+</head>
+<body>
+<div class="layout">
+  <aside class="sidebar" id="app-sidebar">
+    <div class="sidebar-head">
+      <a class="brand" href="{{ '/results' if config.safe_mode else '/' }}">
+        <span class="brand-mark">TC</span>
+        <span class="brand-text">Task Center<small>v{{ app_version }}</small></span>
+      </a>
+      <button class="sidebar-toggle" type="button" data-sidebar-toggle
+              aria-controls="app-sidebar" aria-expanded="true" title="收起导航">‹</button>
+    </div>
+    <nav class="nav">
+      {% if config.safe_mode %}
+      <a class="{{ 'active' if page == 'results' else '' }}" href="/results" data-short="最新" title="最新结果">最新结果</a>
+      <a class="{{ 'active' if page == 'planner' else '' }}" href="/planner" data-short="周计" title="周计划">周计划</a>
+      <a class="{{ 'active' if page == 'summaries' else '' }}" href="/summaries" data-short="周总" title="周总结">周总结</a>
+      <a class="{{ 'active' if page == 'visuals' else '' }}" href="/visuals" data-short="图表" title="周数据可视化">可视化</a>
+      <a class="{{ 'active' if page == 'uploads' else '' }}" href="/uploads" data-short="上传" title="上传 Markdown">上传 Markdown</a>
+      <a class="{{ 'active' if page == 'artifacts' else '' }}" href="/artifacts" data-short="结果" title="结果文件">结果文件</a>
+      {% else %}
+      <a class="{{ 'active' if page == 'dashboard' else '' }}" href="/" data-short="概览" title="概览">概览</a>
+      <a class="{{ 'active' if page == 'scripts' else '' }}" href="/scripts" data-short="脚本" title="脚本">脚本</a>
+      <a class="{{ 'active' if page == 'tasks' else '' }}" href="/tasks" data-short="任务" title="任务">任务</a>
+      <a class="{{ 'active' if page == 'results' else '' }}" href="/results" data-short="最新" title="最新结果">最新结果</a>
+      <a class="{{ 'active' if page == 'planner' else '' }}" href="/planner" data-short="周计" title="周计划">周计划</a>
+      <a class="{{ 'active' if page == 'summaries' else '' }}" href="/summaries" data-short="周总" title="周总结">周总结</a>
+      <a class="{{ 'active' if page == 'visuals' else '' }}" href="/visuals" data-short="图表" title="周数据可视化">可视化</a>
+      <a class="{{ 'active' if page == 'uploads' else '' }}" href="/uploads" data-short="上传" title="上传 Markdown">上传 Markdown</a>
+      <a class="{{ 'active' if page == 'artifacts' else '' }}" href="/artifacts" data-short="结果" title="结果文件">结果文件</a>
+      <a class="{{ 'active' if page == 'links' else '' }}" href="/links" data-short="链接" title="链接">链接</a>
+      <a class="{{ 'active' if page == 'runs' else '' }}" href="/runs" data-short="运行" title="运行记录">运行记录</a>
+      {% endif %}
+    </nav>
+    <div class="sidebar-foot">
+      <span class="dot"></span> 本地服务<br>
+      {{ config.host }}:{{ config.port }}
+      {% if config.safe_mode %}<br><span class="badge status-muted">安全模式</span>{% endif %}
+    </div>
+  </aside>
+  <main class="{% block main_class %}main{% endblock %}">
+    <header class="topbar">
+      <h1>{% block heading %}{% endblock %}</h1>
+      <div class="top-actions">{% block actions %}{% endblock %}</div>
+    </header>
+    {% block content %}{% endblock %}
+  </main>
+</div>
+<div id="toast" class="toast" hidden></div>
+<script src="/static/app.js" defer></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

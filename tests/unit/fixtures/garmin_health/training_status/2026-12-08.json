@@ -1,0 +1,41 @@
+{
+  "mostRecentTrainingStatus": {
+    "latestTrainingStatusData": {
+      "1002": {
+        "calendarDate": "2026-12-08",
+        "deviceId": 1002,
+        "primaryTrainingDevice": false,
+        "trainingStatus": 2,
+        "trainingStatusFeedbackPhrase": null,
+        "weeklyTrainingLoad": 520,
+        "loadTunnelMin": 290,
+        "loadTunnelMax": 640,
+        "loadLevelTrend": 3,
+        "fitnessTrend": 1,
+        "acuteTrainingLoadDTO": null
+      },
+      "1001": {
+        "calendarDate": "2026-12-08",
+        "deviceId": 1001,
+        "primaryTrainingDevice": false,
+        "trainingStatus": 3,
+        "trainingStatusFeedbackPhrase": "MAINTAINING_1",
+        "weeklyTrainingLoad": 600,
+        "loadTunnelMin": 300,
+        "loadTunnelMax": 650,
+        "loadLevelTrend": 2,
+        "fitnessTrend": 2,
+        "acuteTrainingLoadDTO": null
+      }
+    },
+    "recordedDevices": []
+  },
+  "mostRecentVO2Max": {
+    "generic": {
+      "calendarDate": "2026-12-08",
+      "vo2MaxPreciseValue": 46.0,
+      "vo2MaxValue": 46,
+      "fitnessAge": 29
+    }
+  }
+}

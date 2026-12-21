@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}概览 · Task Center{% endblock %}
+{% block heading %}概览{% endblock %}
+{% block actions %}
+  <a class="btn primary" href="/scripts/import">导入脚本</a>
+{% endblock %}
+{% block content %}
+<div class="stat-grid">
+  <div class="stat-card"><span class="stat-label">脚本</span><strong>{{ data.script_count }}</strong><a href="/scripts">查看</a></div>
+  <div class="stat-card"><span class="stat-label">任务</span><strong>{{ data.task_count }}</strong><a href="/tasks">查看</a></div>
+  <div class="stat-card"><span class="stat-label">运行总数</span><strong>{{ data.total_runs }}</strong><a href="/runs">查看</a></div>
+  <div class="stat-card"><span class="stat-label">失败</span><strong>{{ data.status_counts.get('failed', 0) }}</strong><a href="/runs?status=failed">查看</a></div>
+</div>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>最近运行</h2>
+    <a class="muted" href="/runs">全部运行 →</a>
+  </div>
+  {% if data.recent_runs %}
+  <table class="table">
+    <thead><tr><th>状态</th><th>脚本</th><th>任务</th><th>开始</th><th>耗时</th><th>摘要</th></tr></thead>
+    <tbody>
+    {% for run in data.recent_runs %}
+      <tr>
+        <td><span class="badge {{ run.status|status_class }}">{{ run.status|status_label }}</span></td>
+        <td><a href="/runs/{{ run.id }}">{{ run.script_name }}</a></td>
+        <td>{{ run.task_name or '—' }}</td>
+        <td>{{ run.created_at|local }}</td>
+        <td>{{ run.duration_ms|duration }}</td>
+        <td class="summary-cell">{{ run.summary_text or '—' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty">
+    <p>还没有运行记录。</p>
+    <a class="btn primary" href="/scripts/import">导入第一条命令</a>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

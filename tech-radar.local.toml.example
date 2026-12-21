@@ -1,0 +1,27 @@
+# 技术雷达本地覆盖配置（复制为 tech-radar.local.toml 后使用）。
+# tech-radar.local.toml 已被 .gitignore 忽略，不要提交真实服务器地址或凭据。
+# 是否启用代理和代理地址在 .env：TECH_RADAR_PROXY_ENABLED / TECH_RADAR_PROXY_URL。
+
+[proxy]
+auto_start = true
+# 替换为可 SSH 登录、且能访问 GitHub 的服务器。
+ssh_target = "user@example.com"
+# 可选：只代理这些域名；空数组表示全部代理。
+hosts = ["github.com", "*.github.com", "githubusercontent.com", "*.githubusercontent.com"]
+
+# 可选：内容型来源 AI 摘要（密钥放 .env 的 TECH_RADAR_AI_API_KEY）。
+# [ai]
+# enabled = true
+# base_url = "https://api.openai.com/v1"
+# model = "gpt-4.1-mini"
+
+# 可选：易车月度回填（默认 latest = 上一个自然月）。
+# [yiche]
+# month = "2026-09"
+
+# [sync] 默认复用上面的 [proxy].ssh_target、ssh_command 和 ssh_options。
+# 如需单独指定服务器，取消注释：
+# [sync]
+# ssh_target = "user@example.com"
+# remote_home = "~/tech-radar/data"
+# local_home = "var/radar-server"

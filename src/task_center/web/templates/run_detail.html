@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}运行 {{ run.id }} · Task Center{% endblock %}
+{% block heading %}运行详情{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="/runs">返回运行</a>
+  <button class="btn ghost" type="button" data-copy="{{ run.command_preview }}">复制命令</button>
+  {% if run.status in ['queued', 'running'] %}<button class="btn danger" type="button" data-cancel-run="{{ run.id }}">取消</button>{% endif %}
+  <a class="btn" href="/runs/{{ run.id }}/rerun">再次运行</a>
+  {% if run.status in ['success','failed','timed_out','cancelled','interrupted'] %}<button class="btn danger ghost" type="button" data-delete-run="{{ run.id }}">删除</button>{% endif %}
+{% endblock %}
+{% block content %}
+<div id="run-view" data-run-id="{{ run.id }}" data-status="{{ run.status }}">
+  <div class="run-head panel">
+    <div class="run-title">
+      <span class="badge {{ run.status|status_class }}" id="run-status">{{ run.status|status_label }}</span>
+      <span class="run-script">{{ run.script_name }}</span>
+      {% if run.task_name %}<span class="muted">/ {{ run.task_name }}</span>{% endif %}
+    </div>
+    <div class="run-meta">
+      <span id="run-duration">{{ run.duration_ms|duration }}</span>
+      <span class="muted">开始 {{ run.started_at|local }}</span>
+      <span class="muted">结束 {{ run.finished_at|local }}</span>
+    </div>
+  </div>
+
+  <section class="panel summary-panel" id="summary-panel">
+    <h2>执行摘要</h2>
+    {% if run.summary %}
+      <p class="summary-headline">{{ run.summary.headline }}</p>
+      {% if run.summary.bullets %}<ul class="summary-bullets">{% for item in run.summary.bullets %}<li>{{ item }}</li>{% endfor %}</ul>{% endif %}
+    {% elif run.status in ['queued', 'running'] %}
+      <p class="muted">运行中，摘要将在结束后生成。</p>
+    {% else %}
+      <p class="muted">暂无摘要。</p>
+    {% endif %}
+    {% if run.error_message %}<div class="alert error">{{ run.error_message }}</div>{% endif %}
+  </section>
+
+  <div class="detail-grid">
+    <section class="panel">
+      <h2>输入</h2>
+      <table class="table compact"><thead><tr><th>参数</th><th>值</th></tr></thead><tbody>
+        {% for param in run.definition.params %}
+        <tr><td>{{ param.label }} <code class="muted small">{{ param.key }}</code></td><td class="mono">{{ run.params.get(param.id) if run.params.get(param.id) is not none else '—' }}</td></tr>
+        {% endfor %}
+      </tbody></table>
+      <h3>实际命令</h3>
+      <pre class="code-block">{{ run.command_preview }}</pre>
+      <p class="muted small">工作目录：{{ run.cwd }}</p>
+      <p class="muted small">退出码：{{ run.exit_code if run.exit_code is not none else '—' }} · 触发：{{ run.requested_from|trigger_label }}</p>
+    </section>
+
+    <section class="panel">
+      <div class="panel-head">
+        <h2>输出</h2>
+        <div class="log-actions">
+          <button class="btn small ghost" type="button" data-log-tab="stdout">stdout</button>
+          <button class="btn small ghost" type="button" data-log-tab="stderr">stderr</button>
+          <a class="btn small" href="/api/v1/runs/{{ run.id }}/logs?stream=stdout&download=1" data-download-log="stdout">下载 stdout</a>
+          <a class="btn small" href="/api/v1/runs/{{ run.id }}/logs?stream=stderr&download=1" data-download-log="stderr">下载 stderr</a>
+        </div>
+      </div>
+      <div class="log-meta muted small" id="log-meta"></div>
+      <pre class="log-view" id="log-view">加载中…</pre>
+    </section>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/run_detail.js" defer></script>
+{% endblock %}

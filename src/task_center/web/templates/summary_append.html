@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}追加到父总结 · Task Center{% endblock %}
+{% block heading %}追加到相邻父总结{% endblock %}
+{% block actions %}<a class="btn ghost" href="/summaries/{{ plan.target.id }}">返回总结</a>{% endblock %}
+{% block content %}
+{% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h2>{{ plan.target.title }}</h2>
+      <div class="muted small">{{ plan.target.period_start }} ~ {{ plan.target.period_end }} · {{ plan.target.period_kind_label }}</div>
+    </div>
+  </div>
+  {% if plan.errors %}
+  <div class="alert error">
+    <ul class="plain-list">
+      {% for item in plan.errors %}<li>{{ item }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  {% if not plan.ai_enabled %}
+  <div class="alert warn">追加需要启用 AI 汇总（配置 <code>[ai]</code> 和 API key）。未启用时不会修改任何数据。</div>
+  {% endif %}
+  <p class="muted small">
+    只能追加到根总结、周期更长、与当前总结相邻或重叠的父总结。追加时由 AI 把当前子总结内容合并进父总结；
+    AI 失败不会修改父总结或当前总结。
+  </p>
+  {% if plan.has_candidates %}
+  <form method="post" action="/summaries/{{ plan.target.id }}/append" class="append-form"
+        data-confirm="确认追加到选中的父总结？AI 汇总可能需要几秒。">
+    <div class="append-list">
+      {% for item in plan.candidates %}
+      <label class="append-option">
+        <input type="radio" name="parent_id" value="{{ item.id }}" {{ 'checked' if loop.first else '' }}>
+        <span class="append-body">
+          <span class="append-title">{{ item.title }}</span>
+          <span class="summary-meta">
+            <span class="kind-badge">{{ item.period_kind_label }}</span>
+            <span>现周期 {{ item.period_start }} ~ {{ item.period_end }}</span>
+            <span>合并后 {{ item.new_start }} ~ {{ item.new_end }}</span>
+            {% if item.majority_match %}<span class="pill">同周期桶</span>{% endif %}
+            {% if item.contains_child %}<span class="pill">已包含</span>{% endif %}
+          </span>
+        </span>
+      </label>
+      {% endfor %}
+    </div>
+    <div class="row">
+      <button class="btn primary" type="submit" {{ 'disabled' if not plan.ai_enabled else '' }}>确认追加</button>
+      <a class="btn ghost" href="/summaries/{{ plan.target.id }}">取消</a>
+    </div>
+  </form>
+  {% else %}
+  <div class="empty"><p>没有可追加的相邻父总结。</p></div>
+  {% endif %}
+</section>
+{% endblock %}

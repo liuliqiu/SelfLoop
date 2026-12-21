@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}{{ task.name }} · Task Center{% endblock %}
+{% block heading %}{{ task.name }}{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="/tasks">返回任务</a>
+  <a class="btn" href="/tasks/{{ task.id }}/edit">编辑</a>
+  {% if not task.archived_at %}<a class="btn primary" href="/tasks/{{ task.id }}/run">运行</a>{% endif %}
+{% endblock %}
+{% block content %}
+{% if task.archived_at %}<div class="alert warn">该任务已归档。</div>{% endif %}
+{% if not valid %}<div class="alert error">任务参数需要修复：{{ errors|join('; ') }}<br><a href="/tasks/{{ task.id }}/edit">去修复</a></div>{% endif %}
+<div class="detail-grid">
+  <section class="panel">
+    <h2>基本信息</h2>
+    <dl class="kv">
+      <dt>脚本</dt><dd><a href="/scripts/{{ script.id }}">{{ script.name }}</a></dd>
+      <dt>描述</dt><dd>{{ task.description or '—' }}</dd>
+      <dt>最近运行</dt><dd>{{ task.last_run_at|local }}</dd>
+      <dt>运行次数</dt><dd>{{ task.run_count }}</dd>
+    </dl>
+    <div class="row">
+      <form method="post" action="/tasks/{{ task.id }}/duplicate">
+        <button class="btn small" type="submit">复制任务</button>
+      </form>
+      <form method="post" action="/tasks/{{ task.id }}/archive" data-confirm="归档任务？运行历史会保留。">
+        <button class="btn danger small" type="submit">归档任务</button>
+      </form>
+    </div>
+  </section>
+  <section class="panel">
+    <h2>保存的参数</h2>
+    <table class="table compact"><thead><tr><th>参数</th><th>值</th></tr></thead><tbody>
+      {% for param in script.params %}
+      <tr><td>{{ param.label }} <code class="muted small">{{ param.key }}</code></td><td class="mono">{{ task.params.get(param.id) if task.params.get(param.id) is not none else '—' }}</td></tr>
+      {% endfor %}
+    </tbody></table>
+  </section>
+</div>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>定时</h2>
+    {% if schedule %}
+      <span class="badge {{ 'status-success' if schedule.enabled else 'status-muted' }}">
+        {{ '已启用' if schedule.enabled else '已停用' }}
+      </span>
+    {% else %}
+      <span class="badge status-muted">未设置</span>
+    {% endif %}
+  </div>
+  {% if not config.scheduler_enabled %}
+  <div class="alert warn">调度器未启用（配置 <code>[scheduler] enabled=false</code>），定时不会触发。</div>
+  {% endif %}
+  {% if not valid %}
+  <div class="alert warn">任务参数无效，修复前不能保存定时。</div>
+  {% endif %}
+  {% if schedule %}
+  <dl class="kv">
+    <dt>cron</dt><dd><code>{{ schedule.cron }}</code></dd>
+    <dt>时区</dt><dd>{{ schedule.timezone }}</dd>
+    <dt>下一次运行</dt><dd>{{ schedule.next_run_at|local }}</dd>
+    <dt>最近触发</dt><dd>{{ schedule.last_fire_at|local }}</dd>
+    <dt>上次成功</dt><dd>{{ schedule.last_success_at|local }}</dd>
+    <dt>成功后</dt>
+    <dd>
+      {% if schedule.success_policy == 'pause_until_next_month' %}
+      暂停到次月第一次触发
+      {% else %}
+      继续按 cron 执行
+      {% endif %}
+    </dd>
+    <dt>最近错误</dt><dd>{{ schedule.last_error or '—' }}</dd>
+  </dl>
+  {% endif %}
+  {% if schedule_warnings %}
+  <div class="alert warn">
+    该脚本包含危险操作：
+    {{ schedule_warnings|join('；') }}
+  </div>
+  {% endif %}
+  {% if not task.archived_at %}
+  <form method="post" action="/tasks/{{ task.id }}/schedule">
+      <div class="form-grid">
+      <div class="field">
+        <label for="schedule-cron">cron（5 段：分钟 小时 日 月 星期）</label>
+        <input id="schedule-cron" name="cron" value="{{ schedule.cron if schedule else '' }}" placeholder="0 7 * * *" autocomplete="off">
+      </div>
+      <div class="field">
+        <label>状态</label>
+        <label class="check">
+          <input type="checkbox" name="enabled" {% if not schedule or schedule.enabled %}checked{% endif %}>
+          启用定时
+        </label>
+      </div>
+      <div class="field">
+        <label for="schedule-success-policy">成功后</label>
+        <select id="schedule-success-policy" name="success_policy">
+          <option value="keep" {% if not schedule or schedule.success_policy == 'keep' %}selected{% endif %}>继续按 cron 执行</option>
+          <option value="pause_until_next_month" {% if schedule and schedule.success_policy == 'pause_until_next_month' %}selected{% endif %}>暂停到次月第一次触发</option>
+        </select>
+      </div>
+    </div>
+    {% if schedule_warnings %}
+    <label class="check">
+      <input type="checkbox" name="allow_dangerous" {% if schedule and schedule.allow_dangerous %}checked{% endif %}>
+      我确认允许定时执行危险命令
+    </label>
+    {% endif %}
+    <p class="hint">
+      时区：{{ schedule.timezone if schedule else config.timezone }}。只在 <code>task-center serve</code> 运行时生效（休眠/关机会错过）；
+      错过超过 60 秒不补跑；同一任务运行中会跳过本次。示例：<code>0 7 * * *</code>、<code>*/15 * * * *</code>、<code>0 9 * * 1-5</code>。
+      “暂停到次月第一次触发”只对定时运行生效；成功后本月剩余每日触发会取消，次月重新开始。
+    </p>
+    <div class="row">
+      <button class="btn primary small" type="submit" {% if not valid %}disabled{% endif %}>保存定时</button>
+    </div>
+  </form>
+  {% if schedule %}
+  <form method="post" action="/tasks/{{ task.id }}/schedule/delete" data-confirm="删除该任务的定时？">
+      <button class="btn danger small" type="submit">删除定时</button>
+  </form>
+  {% endif %}
+  {% else %}
+  <p class="muted">任务已归档，定时已停用。</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>最近运行</h2><a class="muted" href="/runs?task_id={{ task.id }}">全部 →</a></div>
+  {% if runs %}
+  <table class="table"><thead><tr><th>状态</th><th>开始</th><th>耗时</th><th>摘要</th></tr></thead><tbody>
+    {% for run in runs %}<tr><td><span class="badge {{ run.status|status_class }}">{{ run.status|status_label }}</span></td><td><a href="/runs/{{ run.id }}">{{ run.created_at|local }}</a>{% if run.requested_from == 'schedule' %} <span class="pill">定时</span>{% endif %}</td><td>{{ run.duration_ms|duration }}</td><td class="summary-cell">{{ run.summary_text or '—' }}</td></tr>{% endfor %}
+  </tbody></table>
+  {% else %}<p class="muted">还没有运行。</p>{% endif %}
+</section>
+{% endblock %}

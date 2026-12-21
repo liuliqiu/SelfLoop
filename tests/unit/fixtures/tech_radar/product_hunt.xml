@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xml:lang="en-US" xmlns="http://www.w3.org/2005/Atom">
+  <title>Product Hunt — The best new products, every day</title>
+  <entry>
+    <id>tag:www.producthunt.com,2005:Post/1315230</id>
+    <published>2026-11-13T03:39:17-08:00</published>
+    <updated>2026-11-14T16:13:28-08:00</updated>
+    <link rel="alternate" type="text/html" href="https://www.producthunt.com/products/tabletop"/>
+    <title>Tabletop by Google Labs</title>
+    <content type="html">&lt;p&gt;Build interactive group experiences with AI.&lt;/p&gt;</content>
+    <author><name>Shivam Kushwaha</name></author>
+  </entry>
+  <entry>
+    <id>tag:www.producthunt.com,2005:Post/1306711</id>
+    <published>2026-11-06T05:40:07-08:00</published>
+    <updated>2026-11-14T17:32:17-08:00</updated>
+    <link rel="alternate" type="text/html" href="https://www.producthunt.com/products/nexus"/>
+    <title>Nexus</title>
+    <content type="html">&lt;p&gt;One visual graph for all your projects&lt;/p&gt;</content>
+    <author><name>Florian Himmelbauer</name></author>
+  </entry>
+  <entry>
+    <id>tag:www.producthunt.com,2005:Post/1000000</id>
+    <published>2026-01-01T05:40:07-08:00</published>
+    <link rel="alternate" type="text/html" href="https://www.producthunt.com/products/old"/>
+    <title>Old Product</title>
+    <content type="html">&lt;p&gt;Too old to include&lt;/p&gt;</content>
+    <author><name>Old Author</name></author>
+  </entry>
+</feed>

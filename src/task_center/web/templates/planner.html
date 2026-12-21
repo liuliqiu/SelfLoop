@@ -1,0 +1,187 @@
+{% extends "base.html" %}
+{% block title %}{{ data.week_label }} 周计划 · Task Center{% endblock %}
+{% block head %}<script src="/static/planner_boot.js"></script>{% endblock %}
+{% block main_class %}main main-planner{% endblock %}
+{% block heading %}周计划{% endblock %}
+{% block actions %}
+  <div class="week-nav" id="planner-week-nav" data-current-week="{{ data.current_week }}">
+    <a class="btn ghost" href="/planner?week={{ data.prev_week }}{{ data.tag_query }}"
+       data-week-nav data-week="{{ data.prev_week }}" data-tag="{{ data.tag }}">← 上一周</a>
+    <a class="btn ghost" href="/planner{{ data.tag_query }}"
+       data-week-nav data-week="{{ data.current_week }}" data-tag="{{ data.tag }}">本周</a>
+    <a class="btn ghost" href="/planner?week={{ data.next_week }}{{ data.tag_query }}"
+       data-week-nav data-week="{{ data.next_week }}" data-tag="{{ data.tag }}">下一周 →</a>
+    <button class="btn ghost" type="button" data-open-week-jump>选择周…</button>
+  </div>
+{% endblock %}
+{% block content %}
+<div id="planner-workspace"
+     data-week="{{ data.week_label }}"
+     data-tag="{{ data.tag }}"
+     data-current-week="{{ data.current_week }}">
+  <section class="panel">
+    <div class="panel-head">
+      <div>
+        <h2>{{ data.week_label }}
+          <span class="muted small">{{ data.week_start }} ~ {{ data.week_end }}</span>
+        </h2>
+        <div class="muted small">{{ data.entry_count }} 张卡片{% if data.tag %} · 已筛选 {{ data.tag_label }}{% endif %}</div>
+      </div>
+      <div class="row planner-summary-action">
+        {% if data.summary %}
+          <a class="btn primary small" href="/summaries/{{ data.summary.id }}">查看周总结</a>
+        {% elif data.is_ended %}
+          <form method="post" action="/summaries/generate-week">
+            <input type="hidden" name="week" value="{{ data.week_label }}" data-planner-week>
+            <button class="btn small" type="submit">生成周总结</button>
+          </form>
+        {% else %}
+          <span class="muted small">本周结束后可生成周总结</span>
+        {% endif %}
+      </div>
+    </div>
+    <form class="filter-bar planner-metrics-form" method="post" action="/planner/metrics">
+      <input type="hidden" name="week" value="{{ data.week_label }}" data-planner-week>
+      <input type="hidden" name="tag" value="{{ data.tag }}" data-planner-tag>
+      <span class="filter-label">本周数据</span>
+      <label class="planner-metric-field">体重 (kg)
+        <input type="number" name="weight_kg" min="0" max="500" step="0.01"
+               value="{{ data.metrics.weight_kg if data.metrics.weight_kg is not none else '' }}"
+               placeholder="未记录">
+      </label>
+      <label class="planner-metric-field">上班行程 (km)
+        <input type="number" name="commute_km" min="0" max="100000" step="0.1"
+               value="{{ data.metrics.commute_km if data.metrics.commute_km is not none else '' }}"
+               placeholder="未记录">
+      </label>
+      <label class="planner-metric-field">工作天数
+        <input type="number" name="workdays" min="0" max="7" step="1"
+               value="{{ data.metrics.workdays if data.metrics.workdays is not none else '' }}"
+               placeholder="自动">
+      </label>
+      <button class="btn small" type="submit">保存本周数据</button>
+      <span class="muted small">跑步、力量从卡片自动统计；工作天数留空按卡片/正文</span>
+    </form>
+    {% if metrics_error %}<div class="alert error">{{ metrics_error }}</div>{% endif %}
+    <div class="filter-bar" aria-label="按标签筛选">
+      <span class="filter-label">标签</span>
+      {% for chip in data.tag_chips %}
+      <a class="btn small tag-filter {{ 'primary' if chip.active else 'ghost' }}"
+         href="{{ chip.href }}"
+         data-tag-filter data-week="{{ data.week_label }}"
+         data-tag="{{ '' if chip.active else chip.value }}"><span class="tag-label">{{ chip.label }}</span><span class="tag-count">{{ chip.count }}</span></a>
+      {% endfor %}
+    </div>
+    <p class="hint planner-hint">双击某一天空白处新建卡片，双击卡片编辑；拖动卡片可换到其他天；点击标签筛选，再次点击取消。</p>
+  </section>
+
+  <div class="week-board">
+    {% for day in data.days %}
+    <section class="day-column {{ 'is-today' if day.is_today else '' }}"
+             data-date="{{ day.date }}"
+             data-date-label="{{ day.short_date }} {{ day.weekday }}">
+      <header class="day-head">
+        <div>
+          <strong>{{ day.weekday }}</strong>
+          <span class="muted small">{{ day.short_date }}</span>
+        </div>
+        {% if day.is_today %}<span class="pill">今天</span>{% endif %}
+      </header>
+      <div class="day-entries">
+        {% for entry in day.entries %}
+        <article class="planner-card"
+                 draggable="true"
+                 data-entry-id="{{ entry.id }}"
+                 data-entry-date="{{ entry.entry_date }}"
+                 data-tag="{{ entry.tag }}"
+                 data-start-time="{{ entry.start_time or '' }}"
+                 data-end-time="{{ entry.end_time or '' }}"
+                 data-content="{{ entry.content }}">
+          <div class="planner-card-head">
+            <span class="tag-chip">{{ entry.tag_display }}</span>
+            <span class="planner-card-meta">
+              {% if entry.time_label %}<span class="muted small">{{ entry.time_label }}</span>{% endif %}
+              <a class="card-edit"
+                 href="/planner/entries/{{ entry.id }}/edit?week={{ data.week_label }}{{ data.tag_query }}"
+                 data-edit-entry title="编辑卡片" aria-label="编辑卡片">✎</a>
+            </span>
+          </div>
+          <div class="markdown-body planner-card-body">{{ entry.content_html|safe }}</div>
+        </article>
+        {% endfor %}
+        {% if not day.entries %}
+        <p class="muted small day-empty">没有卡片，双击空白处新建</p>
+        {% endif %}
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+</div>
+
+<dialog id="entry-dialog" class="entry-dialog"{% if editor and editor.open %} data-open-on-load="true"{% endif %}>
+  {% set form = editor.form if editor else data.blank_form %}
+  <form id="entry-form" class="modal planner-entry-form" data-planner-entry-form
+        method="post" action="{{ editor.action if editor else '/planner/entries' }}">
+    <div class="modal-head">
+      <strong id="entry-dialog-title">{{ editor.title if editor else '新建卡片' }}</strong>
+      <button class="btn ghost" type="button" data-close-dialog>关闭</button>
+    </div>
+    <div class="modal-body">
+      <div id="entry-dialog-error" class="alert error"
+           {% if not (editor and editor.error) %}hidden{% endif %}>{% if editor and editor.error %}{{ editor.error }}{% endif %}</div>
+      {% set tag_options = data.tag_options %}
+      {% include "planner_entry_fields.html" %}
+      <input type="hidden" name="week" value="{{ data.week_label }}" data-planner-week>
+      <input type="hidden" name="tag" value="{{ data.tag }}" data-planner-tag>
+    </div>
+    <div class="modal-foot">
+      <button class="btn primary" type="submit" id="entry-save">保存</button>
+      <button class="btn ghost" type="button" data-close-dialog>取消</button>
+      <button class="btn danger ghost" type="submit" form="entry-delete-form" id="entry-delete"
+              {% if not editor or editor.mode != 'edit' %}hidden{% endif %}>删除</button>
+    </div>
+  </form>
+  <form id="entry-delete-form" method="post"
+        action="{{ editor.delete_action if editor and editor.mode == 'edit' else '' }}"
+        data-confirm="删除这张卡片？"
+        {% if not editor or editor.mode != 'edit' %}hidden{% endif %}>
+    <input type="hidden" name="week" value="{{ data.week_label }}" data-planner-week>
+    <input type="hidden" name="tag" value="{{ data.tag }}" data-planner-tag>
+  </form>
+</dialog>
+
+<dialog id="week-jump-dialog" class="week-dialog">
+  <form class="modal" method="get" action="/planner">
+    <div class="modal-head">
+      <strong>选择周</strong>
+      <button class="btn ghost" type="button" data-close-week-dialog>关闭</button>
+    </div>
+    <div class="modal-body">
+      <div class="field field-picker" data-week-picker>
+        <label for="jump-week">周数</label>
+        <div class="week-picker-row">
+          <input id="jump-week" class="week-input" type="text" name="week"
+                 value="{{ data.week_label }}" required autocomplete="off"
+                 placeholder="YYYY-Www" pattern="[0-9]{4}-W[0-9]{1,2}"
+                 title="格式：YYYY-Www，例如 2026-W49">
+          <button type="button" class="btn ghost small" data-picker-trigger data-week-toggle
+                  aria-haspopup="true" aria-expanded="false">选择周</button>
+        </div>
+        <div class="picker-popover week-popover" data-picker-popover data-week-popover hidden>
+          <div class="week-calendar" data-week-calendar></div>
+        </div>
+        <p class="hint">周历按周一至周日排列；也可直接输入 YYYY-Www，例如 2026-W49。</p>
+      </div>
+      <input type="hidden" name="tag" value="{{ data.tag }}" data-planner-tag>
+    </div>
+    <div class="modal-foot">
+      <button class="btn primary" type="submit">跳转</button>
+      <button class="btn ghost" type="button" data-close-week-dialog>取消</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
+{% block scripts %}
+<script src="/static/planner_form.js" defer></script>
+<script src="/static/planner.js" defer></script>
+{% endblock %}

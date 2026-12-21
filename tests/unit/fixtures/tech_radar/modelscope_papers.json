@@ -1,0 +1,66 @@
+{
+  "Code": 200,
+  "Data": {
+    "Papers": [
+      {
+        "Id": 389166,
+        "ArxivId": "2609.39030",
+        "Title": "SURE-EVAL: A Systematic and Unified Agentic Framework for Reproducible Evaluation",
+        "AbstractCn": "本文提出 SURE-EVAL，一个用于可复现评估的智能体框架。",
+        "AbstractEn": "We propose SURE-EVAL, an agentic framework for reproducible evaluation.",
+        "Authors": "Jing Peng,Junhao Du,Yixuan Wang,Bowen Wang",
+        "PublishDate": "2026-11-20T00:00:00Z",
+        "ArxivUrl": "https://arxiv.org/abs/2609.39030",
+        "PdfUrl": "https://arxiv.org/pdf/2609.39030",
+        "ImpactScore": 430,
+        "Star": 4.5,
+        "InnovationScore": 450,
+        "TechnicalDepthScore": 460,
+        "Type": [
+          "语音处理",
+          "智能体框架"
+        ],
+        "ModelDomain": "语音处理、自然语言处理、模型评估",
+        "CodeLink": "https://github.com/example/sure-eval",
+        "ModelName": "SURE-EVAL"
+      },
+      {
+        "Id": 1,
+        "ArxivId": "1909.09034",
+        "Title": "Training Robust Deep Neural Networks via Adversarial Noise Propagation",
+        "AbstractCn": "旧论文。",
+        "AbstractEn": "An old paper.",
+        "Authors": "Old Author",
+        "PublishDate": "2020-12-23T00:00:00Z",
+        "ArxivUrl": "https://arxiv.org/abs/1909.09034",
+        "PdfUrl": "https://arxiv.org/pdf/1909.09034",
+        "ImpactScore": 460,
+        "Star": 4.5,
+        "Type": [
+          "机器学习"
+        ],
+        "ModelDomain": "机器学习"
+      },
+      {
+        "Id": 389168,
+        "ArxivId": "2611.26745",
+        "Title": "MomentMem: Memorizing Key Moments for Robot Manipulation",
+        "AbstractCn": "机器人操作论文。",
+        "AbstractEn": "A robot manipulation paper.",
+        "Authors": "A Author,B Author",
+        "PublishDate": "2026-11-23T00:00:00Z",
+        "ArxivUrl": "https://arxiv.org/abs/2611.26745",
+        "PdfUrl": "https://arxiv.org/pdf/2611.26745",
+        "ImpactScore": 440,
+        "Star": 4.5,
+        "Type": [
+          "机器人"
+        ],
+        "ModelDomain": "机器人"
+      }
+    ],
+    "TotalCount": 350261
+  },
+  "Message": "",
+  "Success": true
+}

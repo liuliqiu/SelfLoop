@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}周总结 · Task Center{% endblock %}
+{% block heading %}周总结{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="/planner">周计划</a>
+  <a class="btn primary" href="/summaries/new">新建独立总结</a>
+{% endblock %}
+{% block content %}
+{% if suggestions %}
+<section class="panel">
+  <div class="panel-head">
+    <h2>可以建立父总结</h2>
+    <span class="muted small">只包含已结束的总结；点击后确认连续区间</span>
+  </div>
+  <div class="suggestion-list">
+    {% for item in suggestions %}
+    <a class="suggestion" href="/summaries/{{ item.target_id }}/create-parent?start_id={{ item.start_id }}&end_id={{ item.end_id }}">
+      <span class="kind-badge">{{ item.level_label }}</span>
+      <strong>{{ item.label }}</strong>
+      <span class="muted small">{{ item.count }} 个已结束总结 · {{ item.period_start }} ~ {{ item.period_end }}</span>
+      <span class="suggestion-arrow">创建 →</span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>根总结</h2>
+    <span class="muted small">{{ summaries|length }} 个</span>
+  </div>
+  {% if summaries %}
+  <div class="summary-list">
+    {% for summary in summaries %}
+    <article class="summary-card">
+      <div class="summary-card-head">
+        <div>
+          <a class="summary-title" href="/summaries/{{ summary.id }}">{{ summary.title }}</a>
+          <div class="summary-meta">
+            <span class="kind-badge">{{ summary.period_kind_label }}</span>
+            <span>{{ summary.period_start }} ~ {{ summary.period_end }}</span>
+            {% if summary.child_count %}<span>{{ summary.child_count }} 个子总结</span>{% endif %}
+            <span>{{ summary.source_label }}</span>
+            {% if summary.generation == 'ai' %}
+            <span class="ai-badge">AI 汇总</span>
+            {% elif summary.ai_status in ['failed', 'disabled'] %}
+            <span class="ai-badge warn">规则汇总</span>
+            {% endif %}
+          </div>
+        </div>
+        <div class="summary-card-actions">
+          <a class="btn small" href="/summaries/{{ summary.id }}">查看</a>
+          {% if summary.period_end < today %}
+          <a class="btn small ghost" href="/summaries/{{ summary.id }}/create-parent">创建父总结</a>
+          <a class="btn small ghost" href="/summaries/{{ summary.id }}/append">追加</a>
+          {% endif %}
+        </div>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty">
+    <h2>还没有周总结</h2>
+    <p>在周计划中添加卡片后，每周首次访问会自动汇总上一周；也可以手动生成或新建独立总结。</p>
+    <a class="btn primary" href="/planner">去周计划</a>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

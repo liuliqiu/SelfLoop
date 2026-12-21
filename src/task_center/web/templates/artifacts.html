@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}结果文件 · Task Center{% endblock %}
+{% block heading %}结果文件{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="/uploads">上传 Markdown</a>
+  {% if not config.safe_mode %}<a class="btn ghost" href="/links">链接点击</a>{% endif %}
+{% endblock %}
+{% block content %}
+<section class="panel">
+  <div class="panel-head">
+    <h2>{{ data.root_name }}</h2>
+    <span class="muted small">
+      {% for root in data.roots %}
+        <a href="/artifacts?path={{ root.path|urlencode }}">{{ root.name }}</a>{% if not loop.last %} · {% endif %}
+      {% endfor %}
+    </span>
+  </div>
+  <p class="muted small">
+    <a href="/artifacts">根目录</a>
+    {% if data.relative %} / {{ data.relative }}{% endif %}
+    {% if data.parent %}<a class="btn small ghost" href="/artifacts?path={{ data.parent|urlencode }}">上一级</a>{% endif %}
+  </p>
+  {% for warning in data.warnings %}<div class="alert warn">{{ warning }}</div>{% endfor %}
+  {% if data.entries %}
+  <table class="table">
+    <thead><tr><th>名称</th><th>类型</th><th>大小</th><th>修改时间</th></tr></thead>
+    <tbody>
+    {% for entry in data.entries %}
+      <tr>
+        <td>
+          {% if entry.kind == 'directory' %}
+            <a class="strong" href="/artifacts?path={{ entry.path|urlencode }}">{{ entry.name }}/</a>
+          {% else %}
+            <a class="strong" href="/artifacts/view?path={{ entry.path|urlencode }}">{{ entry.name }}</a>
+          {% endif %}
+        </td>
+        <td>{{ '目录' if entry.kind == 'directory' else entry.suffix }}</td>
+        <td>{{ entry.size|bytes if entry.kind == 'file' else '—' }}</td>
+        <td>{{ entry.mtime|local }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty">
+    <p>这个目录还没有可查看的结果文件。</p>
+    <p class="muted small">支持 Markdown、JSON、文本、日志、CSV、HTML、XML；原始数据库和二进制文件不展示。</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

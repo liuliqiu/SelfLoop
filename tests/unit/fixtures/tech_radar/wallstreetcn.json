@@ -1,0 +1,82 @@
+{
+  "code": 20000,
+  "message": "OK",
+  "data": {
+    "item_count": 5,
+    "items": [
+      {
+        "resource_type": "article",
+        "resource_owner": "inhouse",
+        "resource": {
+          "id": 3785952,
+          "title": "谁对黄仁勋“下黑手”？鲁比奥还是Anthropic？",
+          "uri": "https://wallstreetcn.com/articles/3785952",
+          "content_short": "英伟达创始人黄仁勋离职背后疑为一场精心策划的“猎杀”。",
+          "display_time": 1794710554,
+          "author": {
+            "display_name": "鲍奕龙",
+            "id": 120000004827
+          },
+          "categories": [
+            {"property_key": "global", "property_name": ""},
+            {"property_key": "finance", "property_name": ""},
+            {"property_key": "ai", "property_name": ""},
+            {"property_key": "us-shares", "property_name": ""}
+          ],
+          "source_name": "",
+          "is_paid": false,
+          "vip_type": ""
+        }
+      },
+      {
+        "resource_type": "article",
+        "resource_owner": "inhouse",
+        "resource": {
+          "id": 3785940,
+          "title": "美股却逆势反弹：华尔街上演“无票可卖”式逼空！",
+          "uri": "",
+          "content_short": "<p>CPI 与 PPI 连续超预期，<b>美股</b>却逆势收涨。</p>",
+          "display_time": 1794645241,
+          "author": {
+            "display_name": "张雅琦",
+            "id": 120000004773
+          },
+          "categories": [
+            {"property_key": "shares", "property_name": ""},
+            {"property_key": "bonds", "property_name": ""}
+          ],
+          "source_name": "新华社",
+          "is_paid": true,
+          "vip_type": "gold"
+        }
+      },
+      {
+        "resource_type": "live",
+        "resource_owner": "inhouse",
+        "resource": {
+          "id": 1,
+          "title": "不该被收录的快讯",
+          "uri": "https://wallstreetcn.com/livenews/1"
+        }
+      },
+      {
+        "resource_type": "article",
+        "resource_owner": "inhouse",
+        "resource": {
+          "id": "",
+          "title": "缺少 id 的条目",
+          "uri": "https://wallstreetcn.com/articles/missing"
+        }
+      },
+      {
+        "resource_type": "article",
+        "resource_owner": "inhouse",
+        "resource": {
+          "id": 3785952,
+          "title": "重复条目",
+          "uri": "https://wallstreetcn.com/articles/3785952"
+        }
+      }
+    ]
+  }
+}

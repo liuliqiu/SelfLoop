@@ -1,0 +1,24 @@
+{
+  "hits": [
+    {
+      "objectID": "50467087",
+      "title": "Jensen Huang resigns",
+      "url": "https://example.com/nvidia-ceo",
+      "author": "lldb",
+      "points": 1234,
+      "num_comments": 456,
+      "created_at_i": 1794655160,
+      "story_text": null
+    },
+    {
+      "objectID": "50467100",
+      "title": "Show HN: A local-first agent framework",
+      "url": null,
+      "author": "agentdev",
+      "points": 321,
+      "num_comments": 45,
+      "created_at_i": 1794655000,
+      "story_text": "An open source agent framework with MCP tool use."
+    }
+  ]
+}

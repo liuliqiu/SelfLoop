@@ -1,0 +1,36 @@
+{
+  "data": [
+    {
+      "type": "hot_list_feed",
+      "id": "0_1",
+      "target": {
+        "id": 2105016991765509602,
+        "title": "S16 总决赛 BLG 3:1 击败 GEN，如何评价？",
+        "url": "https://api.zhihu.com/questions/2105016991765509602",
+        "type": "question",
+        "created": 1794655160,
+        "answer_count": 1585,
+        "follower_count": 1910,
+        "excerpt": "决胜局前期 Ruler 霞在下路连续击杀。",
+        "author": {"name": "用户"}
+      },
+      "detail_text": "5742 万热度"
+    },
+    {
+      "type": "hot_list_feed",
+      "id": "1_2",
+      "target": {
+        "id": 2105214731573096596,
+        "title": "如何评价大模型智能体的发展趋势？",
+        "url": "https://api.zhihu.com/questions/2105214731573096596",
+        "type": "question",
+        "created": 1794702305,
+        "answer_count": 92,
+        "follower_count": 148,
+        "excerpt": "智能体与工具调用成为热点。",
+        "author": {"name": "用户"}
+      },
+      "detail_text": "957 万热度"
+    }
+  ]
+}
