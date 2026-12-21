@@ -13,7 +13,12 @@ from task_center.ai import AiError, ParentSummaryAI
 from task_center.config import Config
 from task_center.errors import AppError, ConflictError, NotFoundError, ValidationError
 from task_center.markdown import render_markdown
-from task_center.services import health
+from task_center.review_sections import (
+    ReviewContext,
+    ReviewSection,
+    collect_review_sections,
+    strip_review_sections,
+)
 from task_center.services.planner import (
     KIND_LABELS,
     TOP_TAGS,
@@ -185,6 +190,36 @@ async def create_standalone_summary(
     return summary_dict(summary)
 
 
+async def _collect_review_section_lines(
+    config: Config,
+    *,
+    week: str,
+    start: date,
+    end: date,
+    entries: list[Any] | None = None,
+    metrics: dict[str, Any] | None = None,
+) -> list[str]:
+    ctx = ReviewContext(
+        week=week,
+        start=start,
+        end=end,
+        config=config,
+        data_dir=config.health.weekly_dir,
+        entries=tuple(entries or ()),
+        metrics=metrics,
+    )
+    sections = await collect_review_sections(ctx)
+    return _render_review_sections(sections)
+
+
+def _render_review_sections(sections: list[ReviewSection]) -> list[str]:
+    lines: list[str] = []
+    for section in sections:
+        for line in section.content.splitlines():
+            lines.append(line)
+    return lines
+
+
 async def generate_weekly_summary(
     db: Database,
     config: Config,
@@ -198,7 +233,14 @@ async def generate_weekly_summary(
     metrics = await resolve_week_metrics(db, start)
     existing_for_verify = await summary_for_period(db, start, end)
     source_content = existing_for_verify.content if existing_for_verify is not None else ""
-    health_data = health.load_week_health(config.health.weekly_dir, week_label(start))
+    review_section_lines = await _collect_review_section_lines(
+        config,
+        week=week_label(start),
+        start=start,
+        end=end,
+        entries=entries,
+        metrics=metrics,
+    )
     content = build_weekly_content(
         title,
         start,
@@ -207,7 +249,7 @@ async def generate_weekly_summary(
         timezone=config.timezone,
         metrics=metrics,
         source_content=source_content,
-        health_data=health_data,
+        review_section_lines=review_section_lines,
     )
     now = now_iso()
     async with db.write_lock, db.session() as session:
@@ -659,7 +701,7 @@ def build_parent_content(title: str, start: date, end: date, children: list[dict
     for _top, label in TOP_TAGS.items():
         sections = []
         for child in children:
-            body = _extract_section(health.strip_health_sections(str(child["content"])), label)
+            body = _extract_section(strip_review_sections(str(child["content"])), label)
             if body:
                 sections.append((child, body))
                 used.add(str(child["id"]))
@@ -683,7 +725,7 @@ def build_parent_content(title: str, start: date, end: date, children: list[dict
             lines.append("")
             lines.append(f"> {child['period_start']} ~ {child['period_end']}")
             lines.append("")
-            lines.append(demote_headings(health.strip_health_sections(str(child["content"])), 2))
+            lines.append(demote_headings(strip_review_sections(str(child["content"])), 2))
             lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
@@ -694,7 +736,7 @@ def _parent_prompt(title: str, start: date, end: date, children: list[dict[str, 
         parts.append(f"## 子总结：{child['title']}")
         parts.append(f"周期：{child['period_start']} ~ {child['period_end']}")
         parts.append("")
-        parts.append(health.strip_health_sections(str(child["content"])))
+        parts.append(strip_review_sections(str(child["content"])))
         parts.append("")
     parts.append("请按 tag 形成 ## 工作 / ## 生活 和必要的 ### 子标签，汇总以上子总结。")
     return "\n".join(parts)
@@ -927,13 +969,13 @@ def _append_prompt(child: dict[str, Any], parent: dict[str, Any]) -> str:
             f"追加后周期：{parent['new_start']} ~ {parent['new_end']}",
             "",
             "## 现有父总结正文",
-            health.strip_health_sections(str(parent["content"])) or "(空)",
+            strip_review_sections(str(parent["content"])) or "(空)",
             "",
             "## 新增子总结",
             f"标题：{child['title']}",
             f"周期：{child['period_start']} ~ {child['period_end']}",
             "",
-            health.strip_health_sections(str(child["content"])),
+            strip_review_sections(str(child["content"])),
             "",
             "请保留现有 tag 结构，把新增子总结合并进父总结，输出完整正文。",
         ]
@@ -1105,7 +1147,9 @@ async def append_health_section(
     summary = await summary_for_period(db, start, end)
     if summary is None:
         raise NotFoundError(f"{label} 没有周总结", code="summary_not_found")
-    has_section = health.has_health_append_section(summary.content)
+    from task_center.services import review_health
+
+    has_section = review_health.has_health_append_section(summary.content)
     if has_section and not update:
         return {
             "status": "exists",
@@ -1113,8 +1157,8 @@ async def append_health_section(
             "summary": summary_dict(summary),
             "section": "",
         }
-    payload = health.load_week_health(config.health.weekly_dir, label)
-    section = health.render_append_section(payload)
+    payload = review_health.load_week_health(config.health.weekly_dir, label)
+    section = review_health.render_append_section(payload)
     if dry_run:
         return {
             "status": "dry_run",
@@ -1124,7 +1168,7 @@ async def append_health_section(
             "replaced": has_section,
         }
     if has_section:
-        content = health.replace_health_append_section(summary.content, section)
+        content = review_health.replace_health_append_section(summary.content, section)
         updated = await update_summary(db, summary.id, title=summary.title, content=content)
         return {
             "status": "updated",
@@ -1157,14 +1201,20 @@ async def regenerate_summary(
         start = week_start(parse_date(summary.period_start))
         entries = await list_week_entries(db, start)
         end = week_end(start)
-        health_data = health.load_week_health(config.health.weekly_dir, week_label(start))
+        review_section_lines = await _collect_review_section_lines(
+            config,
+            week=week_label(start),
+            start=start,
+            end=end,
+            entries=entries,
+        )
         content = build_weekly_content(
             summary.title,
             start,
             end,
             entries,
             timezone=config.timezone,
-            health_data=health_data,
+            review_section_lines=review_section_lines,
         )
         stamp = now_iso()
         async with db.write_lock, db.session() as session:

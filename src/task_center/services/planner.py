@@ -493,18 +493,21 @@ def build_weekly_content(
     metrics: dict[str, Any] | None = None,
     source_content: str | None = None,
     health_data: dict[str, Any] | None = None,
+    review_section_lines: list[str] | None = None,
 ) -> str:
     del timezone
     collected = planner_metrics.collect_week_metrics_from_manual(entries, metrics)
     conflicts = planner_metrics.verify_metrics(collected, source_content or "")
     lines = [f"# {title}", "", f"> {start.isoformat()} ~ {end.isoformat()}", ""]
-    lines.extend(
-        planner_metrics.render_week_data_section(
-            collected,
-            conflicts,
-            health_data=health_data,
-        )
+    week_data = planner_metrics.render_week_data_section(
+        collected,
+        conflicts,
+        health_data=health_data,
+        include_health=review_section_lines is None,
     )
+    if review_section_lines:
+        week_data = [*week_data[:-1], *review_section_lines, *week_data[-1:]]
+    lines.extend(week_data)
     grouped: dict[str, dict[str, list[PlannerEntry]]] = {}
     for entry in entries:
         top, sub = tag_parts(entry.tag)
