@@ -1,0 +1,40 @@
+id: selfdev-20261222-selfloop-review-sections
+kind: feature
+difficulty: 4
+input: |
+  在 SelfLoop 仓库实现规划 P1 第一条“缝”：`ReviewSectionProvider` SPI + 周总结去耦合。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $1.8。
+
+  背景：仓库是自旧 task_center 迁入的基线 + P0 文档（见 docs/adr、docs/planning）。要求**不改行为、不改 URL/CLI/config、不删旧测试**，只做接口缝。
+  关键文件：`src/task_center/services/planner_summaries.py`（直接 import `task_center.services.health` 和 `task_center.ai` 等）、`src/task_center/services/health.py`（render_week_data_health_lines / render_week_data_run_lines 等）、`src/task_center/services/planner.py`、`src/task_center/services/planner_metrics.py`、`src/task_center/api/app.py`（构造/调用）、`tests/unit/test_planner_summaries.py`、`tests/unit/test_health.py`、`tests/api/*` 等。先读这些。
+
+  要求：
+  1. 新增最小 SPI/注册模块（如 `src/task_center/review_sections.py` 或 `src/task_center/plugins/review_sections.py`）：
+     - `ReviewSection` dataclass/模型：最小字段 id/title/content/order/source_refs?/allow_ai_rewrite? 等（可扩展但保持简洁）；
+     - `ReviewSectionProvider` Protocol：`async def section(ctx) -> ReviewSection | list[ReviewSection] | None`（或等价合理接口，ctx 传 week/start/end/config/data_dir/payload 等需要的信息）；
+     - 注册/获取机制：`register_review_section_provider`, `get_review_section_providers`, `clear/reset`（测试用），支持默认内置 provider；无 provider/禁用时优雅降级（不报错）。
+  2. 把周总结中 Garmin/健康/跑步动态区块改由 `ReviewSectionProvider` 提供：
+     - 将现有 `health.render_week_data_health_lines` / `render_week_data_run_lines`（或实际调用的函数）封装为默认内置 provider（可放在 health 模块或 providers 模块），输出内容/顺序/格式与现在周总结完全一致（现有 `test_planner_summaries.py`/`test_health.py` 相关断言必须保持通过）。
+     - `services/planner_summaries.py` 不再直接 `import task_center.services.health`（也不要 import visuals/weekly_visuals；检查是否还直接 import `task_center.ai`：若保留 AI 汇总调用，至少把 `health` 依赖改为 SPI，AI 可作为后续 P4 网关的注入点，若容易也可抽象为可选注入 provider/summarizer，但不得改变行为；在报告中列出实际移除的依赖）。
+     - 无 health provider 时周总结仍能生成（无健康/跑步行），不崩溃；默认注册时现有健康行内容/顺序不变。
+  3. 添加架构守卫测试（如 `tests/unit/test_architecture_guards.py`）：用 `ast` 扫描 `src/task_center/services/planner_summaries.py`，断言不 import `task_center.services.health`、`task_center.services.visuals_scenes`、`task_center.services.weekly_visuals`（按实际模块）；断言 `review_sections` 无循环 import/可独立导入。加测试：禁用/清空 providers 后生成周总结无健康行；注册默认 provider 后包含健康行。
+  4. 更新 docs（如 `docs/adr/ADR-002-plugin-spi-and-contributions.md` 或新增 P1 说明/README 简短段落）记录 `ReviewSectionProvider` 设计、默认 provider 与禁用方式。
+  5. 验证：`uv sync --all-groups && uv run pytest -q`（613+ tests 全绿）、`uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy src scripts`。
+  完成后列出改动文件与依赖检查结果。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 1.8
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

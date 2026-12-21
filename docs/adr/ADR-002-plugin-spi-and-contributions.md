@@ -93,6 +93,17 @@ config_schema = "review"
 
 **进程内 Python 插件是受信任代码。** `capabilities` 声明仅用于审计与展示，不构成权限边界；插件可以访问进程内一切资源。不受信任的扩展未来走子进程/独立服务（不在本 ADR 范围）。文档与 UI 中不得把 `capabilities` 描述为“沙箱”或“安全隔离”。
 
+### 2.7 P1 落地：`ReviewSectionProvider`（最小缝）
+
+- 模块：`task_center.review_sections`（无循环依赖，可独立导入）。
+  - `ReviewSection`：`id`、`title`、`content`、`order`、`source_refs`、`allow_ai_rewrite`；
+  - `ReviewContext`：`week`、`start`、`end`、`config`、`data_dir`、`payload`、`entries`、`metrics`；
+  - `ReviewSectionProvider` Protocol：`async def section(ctx) -> ReviewSection | list[ReviewSection] | None`；
+  - 注册 API：`register_review_section_provider`、`get_review_section_providers`、`clear_review_section_providers`、`reset_review_section_providers`、`collect_review_sections`、`strip_review_sections`。
+- 默认内置 provider：`task_center.services.review_health.HealthReviewSectionProvider`，只负责把现有 Garmin 健康/跑步动态渲染为 `garmin.health` section，输出行内容、顺序、格式与旧版周总结一致；同时实现 `strip_managed_content` 供父总结/追加流程剥离健康块。
+- 周总结 `services/planner_summaries.py` 不再直接依赖 `services.health`，只通过 `review_sections` 收集区块；无 provider（例如 `clear_review_section_providers()`）时优雅降级，仍生成 `## 本周数据` 但不含健康/跑步行。provider 抛异常时记录日志并跳过，不拖垮周总结。
+- 禁用方式：测试/嵌入式可通过 `clear_review_section_providers()` 禁用到下次 `reset_review_section_providers()`；调用 `reset_review_section_providers()` 恢复默认内置 provider。现有配置键、URL、CLI 不变。
+
 ## 3. 后果
 
 - P1：定义 `ReviewSectionProvider`、`JobHandler` 协议；把周总结的 Garmin 健康行/跑步动态改为贡献点；调度器改为调用 handler 而非仅 `Task`（保持现有任务行为一致）；加 import 扫描测试与“无 Garmin/visuals 插件也能启动”的基线测试（先用开关模拟）。

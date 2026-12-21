@@ -677,6 +677,7 @@ def render_week_data_section(
     conflicts: list[dict[str, Any]] | None = None,
     *,
     health_data: dict[str, Any] | None = None,
+    include_health: bool = True,
 ) -> list[str]:
     """Render the fixed, machine-readable ``## 本周数据`` block."""
     lines = [
@@ -701,8 +702,9 @@ def render_week_data_section(
         line = str(conflict.get("line") or "")
         if line:
             lines.append(line)
-    lines.extend(health.render_week_data_health_lines(health_data))
-    lines.extend(health.render_week_data_run_lines(health_data))
+    if include_health:
+        lines.extend(health.render_week_data_health_lines(health_data))
+        lines.extend(health.render_week_data_run_lines(health_data))
     lines.append("")
     return lines
 
