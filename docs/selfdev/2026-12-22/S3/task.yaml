@@ -1,0 +1,38 @@
+id: selfdev-20261222-selfloop-plugin-skeleton
+kind: feature
+difficulty: 4
+input: |
+  在 SelfLoop 仓库实现规划 P2 起步：最小插件清单/注册表骨架。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $1.5。
+
+  背景：SelfLoop 基线 + P0 ADR + S1/S2 SPI 缝已完成；要求**不改现有行为/URL/CLI/配置兼容、不把现有模块拆成独立插件包**，只加插件发现/启停/清单最小骨架。
+  关键文件：`src/task_center/config.py`（配置加载/分节）、`src/task_center/cli/main.py`（Typer 命令）、`src/task_center/api/app.py`/web 导航（doctor/health 可选）、`docs/adr/ADR-002-plugin-spi-and-contributions.md`、`tests/unit/test_config.py`、`tests/unit/test_cli_serve.py`、`pyproject.toml`；按需读 `src/task_center/review_sections.py`/`jobs.py` 已有 SPI。
+
+  要求：
+  1. 新增最小 kernel 插件模块（如 `src/task_center/plugins.py` 或 `src/task_center/kernel/plugins.py`）：
+     - `PluginManifest`（Pydantic 或 dataclass + 校验）：id(kebab)、name、version、api_version（如 "1"）、description?、entrypoint?/module?、requires?（插件 id/版本约束简单校验）、capabilities?（storage/ui/ai 布尔或 dict）、contributions?（可选 dict/列表）、enabled? 等最小字段；
+     - `PluginRegistry`：发现 plugin entry points（Python `importlib.metadata.entry_points(group="task_center.plugins")`）+ 本地 `plugins/` 目录（如 root/plugins/*/plugin.toml 或 *.toml，选择简单方案并文档）；加载/校验/依赖排序/启用/禁用/失败隔离（单个插件 manifest 加载错误记录 error 不影响其他插件/服务启动）；提供 `list()`/`get()`/`errors()`/`register()` 等；
+     - 配置 `[plugins]` 节可选（如 enabled/disabled 列表或 `[plugins.<id>] enabled=false`；默认不配置时兼容旧 config，不强制未知字段； `Config` 增加可选 plugins 配置或读 raw；避免破坏 strict 测试）；支持 env 覆盖简单（可选）。
+     - 生命周期边界：不宣称沙箱；加载失败只禁用/记录并在 doctor 提示；不自动从 Web 安装。
+  2. CLI：新增 `task-center plugin list`（表格/JSON 可选：id/version/api_version/status/source/error）与可选 `task-center plugin info <id>`（enable/disable 可基于配置或 registry 内存态最小实现；若只能展示/说明如何配置也可，但 list/info 必须可用）；`doctor` 输出插件错误/禁用提示（无插件时正常）；`init` 生成的配置可包含注释的 `[plugins]` 示例（可选）；help/README 说明。
+  3. 测试（新增 `tests/unit/test_plugins.py` / CLI 测试）：manifest 校验（合法/非法 id/version/api_version/requires）；发现本地 plugins 目录（可用临时目录/临时 entry point mock）与 entry_points 发现（可 mock）；依赖缺失/版本不满足/加载失败隔离（errors 有记录，其他插件仍加载）；禁用/enable 配置；空列表不崩；`task-center plugin list/info` CLI 输出；无插件启动/现有 config/CLI 不破坏；现有 631 tests 全绿。
+  4. 文档：更新 ADR-002 或新增 docs/plugins.md（manifest 字段/发现方式/本地 plugins 目录/配置示例/失败隔离/不宣称沙箱/模板示例），README 加插件命令/目录说明；可提供 `plugins/example/plugin.toml` 示例（默认禁用或文档示例，ensure tests/list not broken）。
+  5. 验证：`uv sync --all-groups && uv run pytest -q`、`uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy src scripts`。
+  完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 1.5
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

@@ -1,0 +1,741 @@
+"""Minimal kernel plugin manifest and registry skeleton (P2 start).
+
+This module adds *discovery*, *manifest validation*, *dependency ordering*,
+*enable/disable* and *failure isolation* for plugins.  It deliberately does
+**not** load plugin code for local ``plugin.toml`` files and does **not**
+claim any sandbox: in-process Python plugins are trusted code and the
+``capabilities`` field is informational only.
+
+Sources discovered by :class:`PluginRegistry`:
+
+* local files: ``<plugins_dir>/<id>/plugin.toml`` and ``<plugins_dir>/*.toml``;
+* Python entry points in group ``task_center.plugins`` whose object resolves to
+  a :class:`PluginManifest`, a mapping, or a callable returning one.
+
+Failures are isolated per plugin: an invalid manifest or dependency problem is
+recorded in :meth:`PluginRegistry.errors` and never prevents other plugins or
+the service from starting.
+"""
+
+from __future__ import annotations
+
+import importlib.metadata
+import logging
+import re
+import tomllib
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from task_center.config import Config, PluginsConfig
+
+LOGGER = logging.getLogger(__name__)
+
+API_VERSION = "1"
+ENTRY_POINT_GROUP = "task_center.plugins"
+MANIFEST_FILENAME = "plugin.toml"
+
+SOURCE_LOCAL = "local"
+SOURCE_ENTRY_POINT = "entry_point"
+SOURCE_REGISTERED = "registered"
+
+STATUS_ENABLED = "enabled"
+STATUS_DISABLED = "disabled"
+STATUS_ERROR = "error"
+
+_ID_RE = re.compile(r"^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$")
+_VERSION_RE = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:[-+][0-9A-Za-z.-]+)?$")
+_REQUIRE_RE = re.compile(
+    r"^([a-z][a-z0-9]*(?:-[a-z0-9]+)*)(?:(>=|<=|==|>|<)\s*(\d+(?:\.\d+){0,2}))?$"
+)
+_API_VERSION_RE = re.compile(r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?$")
+_MODULE_RE = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*(?::[A-Za-z_][A-Za-z0-9_]*)?$"
+)
+
+
+class PluginManifestError(ValueError):
+    """Raised when a plugin manifest cannot be loaded or validated."""
+
+
+@dataclass(frozen=True)
+class PluginRecord:
+    """One discovered plugin plus its computed lifecycle status."""
+
+    id: str
+    manifest: PluginManifest | None
+    source: str
+    status: str
+    error: str | None = None
+    path: str | None = None
+    enabled: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        manifest = self.manifest
+        return {
+            "id": self.id,
+            "name": manifest.name if manifest is not None else self.id,
+            "version": manifest.version if manifest is not None else "",
+            "api_version": manifest.api_version if manifest is not None else "",
+            "description": manifest.description if manifest is not None else "",
+            "status": self.status,
+            "source": self.source,
+            "enabled": self.enabled,
+            "error": self.error,
+            "path": self.path,
+            "requires": list(manifest.requires) if manifest is not None else [],
+            "capabilities": dict(manifest.capabilities) if manifest is not None else {},
+            "contributions": _contributions_to_json(manifest) if manifest is not None else {},
+        }
+
+
+def _contributions_to_json(manifest: PluginManifest) -> dict[str, Any] | list[Any]:
+    if isinstance(manifest.contributions, dict):
+        return dict(manifest.contributions)
+    return list(manifest.contributions)
+
+
+def _api_version_compatible(value: str) -> bool:
+    match = _API_VERSION_RE.fullmatch(value)
+    if match is None:
+        return False
+    return int(match.group(1)) == int(API_VERSION)
+
+
+def _parse_version(value: str) -> tuple[int, int, int]:
+    """Parse a semver-ish string into a comparable numeric triple."""
+
+    core = value.split("+", 1)[0].split("-", 1)[0]
+    parts = core.split(".")
+    if not 1 <= len(parts) <= 3 or not all(part.isdigit() for part in parts):
+        raise PluginManifestError(f"无效的版本号: {value!r}")
+    numbers = [int(part) for part in parts]
+    while len(numbers) < 3:
+        numbers.append(0)
+    return numbers[0], numbers[1], numbers[2]
+
+
+@dataclass(frozen=True)
+class PluginRequirement:
+    """One parsed ``requires`` entry such as ``capture>=1.0``."""
+
+    plugin_id: str
+    operator: str | None = None
+    version: str | None = None
+
+    def satisfied_by(self, version: str) -> bool:
+        if self.operator is None or self.version is None:
+            return True
+        current = _parse_version(version)
+        expected = _parse_version(self.version)
+        if self.operator == ">=":
+            return current >= expected
+        if self.operator == "<=":
+            return current <= expected
+        if self.operator == ">":
+            return current > expected
+        if self.operator == "<":
+            return current < expected
+        return current == expected
+
+
+def parse_requirement(text: str) -> PluginRequirement:
+    """Parse a ``requires`` entry (``id`` or ``id<op><version>``)."""
+
+    if not isinstance(text, str):
+        raise PluginManifestError("requires 条目必须是字符串")
+    raw = text.strip()
+    match = _REQUIRE_RE.fullmatch(raw)
+    if match is None:
+        raise PluginManifestError(
+            f"无效的 requires 条目: {text!r}（示例: 'capture' 或 'capture>=1.0'）"
+        )
+    plugin_id, operator, version = match.groups()
+    if operator is not None and version is not None:
+        _parse_version(version)
+    return PluginRequirement(plugin_id=plugin_id, operator=operator, version=version)
+
+
+def _normalize_capabilities(value: Any) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise PluginManifestError("capabilities 必须是表")
+    normalized: dict[str, Any] = {}
+    for key, item in value.items():
+        if not isinstance(key, str) or not key.strip():
+            raise PluginManifestError("capabilities 的键必须是非空字符串")
+        if isinstance(item, bool):
+            normalized[key] = item
+        elif isinstance(item, Mapping):
+            normalized[key] = dict(item)
+        else:
+            raise PluginManifestError(f"capabilities.{key} 必须是布尔值或表")
+    return normalized
+
+
+def _normalize_contributions(value: Any) -> dict[str, Any] | list[Any]:
+    if value is None:
+        return {}
+    if isinstance(value, Mapping):
+        return dict(value)
+    if isinstance(value, list):
+        return list(value)
+    raise PluginManifestError("contributions 必须是表或数组")
+
+
+def _optional_str(data: Mapping[str, Any], key: str) -> str | None:
+    value = data.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise PluginManifestError(f"{key} 必须是字符串")
+    stripped = value.strip()
+    return stripped or None
+
+
+@dataclass(frozen=True)
+class PluginManifest:
+    """Minimal plugin manifest validated on construction."""
+
+    id: str
+    name: str
+    version: str
+    api_version: str = API_VERSION
+    description: str = ""
+    entrypoint: str | None = None
+    module: str | None = None
+    requires: tuple[str, ...] = ()
+    capabilities: dict[str, Any] = field(default_factory=dict)
+    contributions: dict[str, Any] | list[Any] = field(default_factory=dict)
+    enabled: bool = True
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.id, str) or _ID_RE.fullmatch(self.id) is None:
+            raise PluginManifestError(
+                f"无效的插件 id: {self.id!r}（须为 kebab-case，例如 'tech-radar'）"
+            )
+        if not isinstance(self.name, str) or not self.name.strip():
+            raise PluginManifestError("插件 name 不能为空")
+        if not isinstance(self.version, str) or _VERSION_RE.fullmatch(self.version) is None:
+            raise PluginManifestError(
+                f"无效的插件 version: {self.version!r}（须为 semver，如 0.1.0）"
+            )
+        if not isinstance(self.api_version, str) or not self.api_version.strip():
+            raise PluginManifestError("插件 api_version 不能为空")
+        if not _api_version_compatible(self.api_version.strip()):
+            raise PluginManifestError(
+                f"不兼容的插件 api_version: {self.api_version!r}（当前内核支持 {API_VERSION}）"
+            )
+        if self.description is None:
+            description = ""
+        elif isinstance(self.description, str):
+            description = self.description
+        else:
+            raise PluginManifestError("description 必须是字符串")
+        for key, value in (("entrypoint", self.entrypoint), ("module", self.module)):
+            if value is not None and (
+                not isinstance(value, str) or _MODULE_RE.fullmatch(value) is None
+            ):
+                raise PluginManifestError(f"无效的 {key}: {value!r}（须为 module:attr 形式）")
+        if isinstance(self.requires, str):
+            raise PluginManifestError("requires 必须是字符串数组")
+        requires = tuple(self.requires)
+        for item in requires:
+            parse_requirement(item)
+        capabilities = _normalize_capabilities(self.capabilities)
+        contributions = _normalize_contributions(self.contributions)
+        if not isinstance(self.enabled, bool):
+            raise PluginManifestError("enabled 必须是布尔值")
+        object.__setattr__(self, "name", self.name.strip())
+        object.__setattr__(self, "version", self.version.strip())
+        object.__setattr__(self, "api_version", self.api_version.strip())
+        object.__setattr__(self, "description", description.strip())
+        object.__setattr__(self, "requires", requires)
+        object.__setattr__(self, "capabilities", capabilities)
+        object.__setattr__(self, "contributions", contributions)
+
+    @classmethod
+    def from_mapping(cls, data: Mapping[str, Any], *, context: str = "") -> PluginManifest:
+        """Build a manifest from a TOML-like mapping.
+
+        Both flat files (fields at top level) and the ADR-002 shape with a
+        ``[plugin]`` table are accepted.  Unknown keys are ignored for forward
+        compatibility; invalid field values raise :class:`PluginManifestError`.
+        """
+
+        if not isinstance(data, Mapping):
+            raise PluginManifestError("插件清单必须是表")
+        prefix = f"{context}: " if context else ""
+        raw: Mapping[str, Any] = data
+        plugin_table = data.get("plugin")
+        if plugin_table is not None:
+            if not isinstance(plugin_table, Mapping):
+                raise PluginManifestError(f"{prefix}[plugin] 必须是表")
+            merged: dict[str, Any] = {
+                key: value
+                for key, value in data.items()
+                if key not in {"plugin", "capabilities", "contributions"}
+            }
+            merged.update(plugin_table)
+            for key in ("capabilities", "contributions"):
+                if key not in merged and key in data:
+                    merged[key] = data[key]
+            raw = merged
+
+        plugin_id = raw.get("id")
+        if not isinstance(plugin_id, str) or not plugin_id.strip():
+            raise PluginManifestError(f"{prefix}缺少插件 id")
+        version = raw.get("version")
+        if not isinstance(version, str) or not version.strip():
+            raise PluginManifestError(f"{prefix}缺少插件 version")
+        name_value = raw.get("name", plugin_id)
+        if not isinstance(name_value, str):
+            raise PluginManifestError(f"{prefix}name 必须是字符串")
+        api_value = raw.get("api_version", API_VERSION)
+        if not isinstance(api_value, str):
+            raise PluginManifestError(f"{prefix}api_version 必须是字符串")
+        description_value = raw.get("description", "")
+        if description_value is None:
+            description_value = ""
+        if not isinstance(description_value, str):
+            raise PluginManifestError(f"{prefix}description 必须是字符串")
+        enabled_value = raw.get("enabled", True)
+        if not isinstance(enabled_value, bool):
+            raise PluginManifestError(f"{prefix}enabled 必须是布尔值")
+        requires_value = raw.get("requires", [])
+        if not isinstance(requires_value, list) or not all(
+            isinstance(item, str) for item in requires_value
+        ):
+            raise PluginManifestError(f"{prefix}requires 必须是字符串数组")
+        try:
+            return cls(
+                id=plugin_id.strip(),
+                name=name_value,
+                version=version,
+                api_version=api_value,
+                description=description_value,
+                entrypoint=_optional_str(raw, "entrypoint"),
+                module=_optional_str(raw, "module"),
+                requires=tuple(requires_value),
+                capabilities=raw.get("capabilities", {}),
+                contributions=raw.get("contributions", {}),
+                enabled=enabled_value,
+            )
+        except PluginManifestError as exc:
+            raise PluginManifestError(f"{prefix}{exc}") from exc
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "version": self.version,
+            "api_version": self.api_version,
+            "description": self.description,
+            "entrypoint": self.entrypoint,
+            "module": self.module,
+            "requires": list(self.requires),
+            "capabilities": dict(self.capabilities),
+            "contributions": _contributions_to_json(self),
+            "enabled": self.enabled,
+        }
+
+
+@dataclass
+class _Candidate:
+    manifest: PluginManifest
+    source: str
+    path: str | None = None
+
+
+class PluginRegistry:
+    """Discover, validate and order plugins without executing plugin code.
+
+    Discovery is explicit via :meth:`discover` so callers decide when to scan
+    the filesystem or entry points.  Every failure is recorded per plugin in
+    :meth:`errors`; a failing plugin never aborts discovery.
+    """
+
+    def __init__(
+        self,
+        *,
+        plugins_dir: Path | None = None,
+        config: PluginsConfig | None = None,
+    ) -> None:
+        self._plugins_dir = plugins_dir
+        self._config = config or PluginsConfig()
+        self._records: dict[str, PluginRecord] = {}
+        self._errors: dict[str, str] = {}
+        self._order: list[str] = []
+
+    @classmethod
+    def from_config(cls, config: Config) -> PluginRegistry:
+        """Create a registry using ``<project_root>/plugins`` and ``[plugins]``."""
+
+        return cls(plugins_dir=config.project_root / "plugins", config=config.plugins)
+
+    @property
+    def plugins_dir(self) -> Path | None:
+        return self._plugins_dir
+
+    def discover(
+        self,
+        *,
+        entry_points: Iterable[importlib.metadata.EntryPoint] | None = None,
+    ) -> list[PluginRecord]:
+        """Discover local manifests and entry points, then resolve statuses."""
+
+        self._records.clear()
+        self._errors.clear()
+        self._order.clear()
+
+        candidates: dict[str, _Candidate] = {}
+        for path in self._iter_local_manifest_paths():
+            try:
+                manifest = self._load_local_manifest(path)
+            except Exception as exc:  # isolate per plugin failure
+                key = f"local:{path}"
+                message = f"本地插件清单加载失败: {exc}"
+                self._errors[key] = message
+                self._records[key] = PluginRecord(
+                    id=key,
+                    manifest=None,
+                    source=SOURCE_LOCAL,
+                    status=STATUS_ERROR,
+                    error=message,
+                    path=str(path),
+                )
+                continue
+            self._add_candidate(candidates, manifest, source=SOURCE_LOCAL, path=str(path))
+
+        if entry_points is None:
+            entry_points = importlib.metadata.entry_points(group=ENTRY_POINT_GROUP)
+        for entry_point in entry_points:
+            name = getattr(entry_point, "name", "<unknown>")
+            try:
+                manifest = _manifest_from_entry_point(entry_point)
+            except Exception as exc:  # isolate per plugin failure
+                key = f"entrypoint:{name}"
+                message = f"entry point 插件加载失败: {exc}"
+                self._errors[key] = message
+                self._records[key] = PluginRecord(
+                    id=key,
+                    manifest=None,
+                    source=SOURCE_ENTRY_POINT,
+                    status=STATUS_ERROR,
+                    error=message,
+                )
+                continue
+            self._add_candidate(candidates, manifest, source=SOURCE_ENTRY_POINT, path=None)
+
+        self._finalize(candidates)
+        return self.list()
+
+    def _iter_local_manifest_paths(self) -> list[Path]:
+        root = self._plugins_dir
+        if root is None or not root.is_dir():
+            return []
+        paths: list[Path] = []
+        try:
+            children = sorted(root.iterdir())
+        except OSError as exc:
+            key = f"local:{root}"
+            message = f"无法读取插件目录: {exc}"
+            self._errors[key] = message
+            self._records[key] = PluginRecord(
+                id=key,
+                manifest=None,
+                source=SOURCE_LOCAL,
+                status=STATUS_ERROR,
+                error=message,
+                path=str(root),
+            )
+            return []
+        for child in children:
+            if child.is_dir():
+                candidate = child / MANIFEST_FILENAME
+                if candidate.is_file():
+                    paths.append(candidate)
+            elif child.is_file() and child.suffix == ".toml":
+                paths.append(child)
+        return paths
+
+    def _load_local_manifest(self, path: Path) -> PluginManifest:
+        try:
+            data = tomllib.loads(path.read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            raise PluginManifestError(f"无法读取 {path}: {exc}") from exc
+        return PluginManifest.from_mapping(data, context=str(path))
+
+    def _add_candidate(
+        self,
+        candidates: dict[str, _Candidate],
+        manifest: PluginManifest,
+        *,
+        source: str,
+        path: str | None,
+    ) -> None:
+        if manifest.id in candidates:
+            existing = candidates[manifest.id]
+            key = f"duplicate:{manifest.id}:{source}"
+            message = (
+                f"重复的插件 id {manifest.id!r}（已由 {existing.source} 提供，"
+                f"忽略来自 {source} 的定义）"
+            )
+            self._errors[key] = message
+            self._records[key] = PluginRecord(
+                id=key,
+                manifest=manifest,
+                source=source,
+                status=STATUS_ERROR,
+                error=message,
+                path=path,
+            )
+            return
+        candidates[manifest.id] = _Candidate(manifest=manifest, source=source, path=path)
+
+    def _is_enabled(self, manifest: PluginManifest) -> bool:
+        config = self._config
+        if manifest.id in config.overrides:
+            return config.overrides[manifest.id]
+        if manifest.id in config.disabled:
+            return False
+        if config.enabled:
+            return manifest.id in config.enabled
+        return manifest.enabled
+
+    def _finalize(self, candidates: dict[str, _Candidate]) -> None:
+        manifests = {plugin_id: cand.manifest for plugin_id, cand in candidates.items()}
+        enabled_map = {
+            plugin_id: self._is_enabled(manifest) for plugin_id, manifest in manifests.items()
+        }
+        problems: dict[str, str] = {}
+
+        # Direct dependency problems: missing, disabled, or version mismatch.
+        # Disabled plugins are not loaded, so their dependencies are not checked.
+        for plugin_id, manifest in manifests.items():
+            if not enabled_map[plugin_id]:
+                continue
+            for raw_requirement in manifest.requires:
+                requirement = parse_requirement(raw_requirement)
+                target = manifests.get(requirement.plugin_id)
+                if target is None:
+                    problems.setdefault(
+                        plugin_id,
+                        f"缺少依赖插件: {requirement.plugin_id}（来自 {raw_requirement}）",
+                    )
+                    continue
+                if not enabled_map.get(requirement.plugin_id, False):
+                    problems.setdefault(plugin_id, f"依赖插件已被禁用: {requirement.plugin_id}")
+                    continue
+                if not requirement.satisfied_by(target.version):
+                    problems.setdefault(
+                        plugin_id,
+                        f"依赖版本不满足: {raw_requirement}（当前 {target.version}）",
+                    )
+
+        # Cycle detection over declared dependencies present in the manifest set.
+        cycle_members: set[str] = set()
+        visiting: list[str] = []
+        visited: set[str] = set()
+
+        def visit(plugin_id: str) -> None:
+            if plugin_id in visited:
+                return
+            if plugin_id in visiting:
+                start = visiting.index(plugin_id)
+                cycle_members.update(visiting[start:])
+                return
+            visiting.append(plugin_id)
+            for raw_requirement in manifests[plugin_id].requires:
+                requirement = parse_requirement(raw_requirement)
+                if requirement.plugin_id in manifests:
+                    visit(requirement.plugin_id)
+            visiting.pop()
+            visited.add(plugin_id)
+
+        for plugin_id in sorted(manifests):
+            visit(plugin_id)
+        for plugin_id in cycle_members:
+            problems.setdefault(plugin_id, "插件依赖存在循环")
+
+        # Propagate failures: a plugin depending on an errored plugin also errors.
+        changed = True
+        while changed:
+            changed = False
+            for plugin_id, manifest in manifests.items():
+                if plugin_id in problems:
+                    continue
+                for raw_requirement in manifest.requires:
+                    requirement = parse_requirement(raw_requirement)
+                    if requirement.plugin_id in problems:
+                        problems[plugin_id] = f"依赖插件加载失败: {requirement.plugin_id}"
+                        changed = True
+                        break
+
+        # Topological order for healthy enabled plugins (deterministic by id).
+        healthy_enabled = sorted(
+            plugin_id
+            for plugin_id in manifests
+            if plugin_id not in problems and enabled_map[plugin_id]
+        )
+        ordered: list[str] = []
+        placed: set[str] = set()
+        remaining = list(healthy_enabled)
+        while remaining:
+            progressed = False
+            for plugin_id in list(remaining):
+                deps = {parse_requirement(item).plugin_id for item in manifests[plugin_id].requires}
+                # Dependencies that are disabled/errored are handled above as errors,
+                # so every dependency of a healthy plugin is in healthy_enabled.
+                if deps <= placed:
+                    ordered.append(plugin_id)
+                    placed.add(plugin_id)
+                    remaining.remove(plugin_id)
+                    progressed = True
+            if not progressed:
+                # Should be unreachable after cycle detection; isolate defensively.
+                for plugin_id in remaining:
+                    problems[plugin_id] = "插件依赖存在循环"
+                break
+
+        for plugin_id in ordered:
+            candidate = candidates[plugin_id]
+            self._add_record(
+                PluginRecord(
+                    id=plugin_id,
+                    manifest=candidate.manifest,
+                    source=candidate.source,
+                    status=STATUS_ENABLED,
+                    error=None,
+                    path=candidate.path,
+                    enabled=True,
+                )
+            )
+
+        for plugin_id in sorted(set(manifests) - set(ordered) - set(problems)):
+            candidate = candidates[plugin_id]
+            self._add_record(
+                PluginRecord(
+                    id=plugin_id,
+                    manifest=candidate.manifest,
+                    source=candidate.source,
+                    status=STATUS_DISABLED,
+                    error=None,
+                    path=candidate.path,
+                    enabled=False,
+                )
+            )
+
+        for plugin_id in sorted(problems):
+            message = problems[plugin_id]
+            candidate = candidates[plugin_id]
+            self._errors[plugin_id] = message
+            self._add_record(
+                PluginRecord(
+                    id=plugin_id,
+                    manifest=candidate.manifest,
+                    source=candidate.source,
+                    status=STATUS_ERROR,
+                    error=message,
+                    path=candidate.path,
+                    enabled=False,
+                )
+            )
+
+    def _add_record(self, record: PluginRecord) -> None:
+        self._records[record.id] = record
+        if record.id not in self._order:
+            self._order.append(record.id)
+        # Keep error records visible in the list (sorted) even when they were
+        # recorded during raw discovery rather than during dependency resolution.
+        for key in sorted(self._records):
+            if self._records[key].status == STATUS_ERROR and key not in self._order:
+                self._order.append(key)
+
+    def register(
+        self,
+        manifest: PluginManifest,
+        *,
+        source: str = SOURCE_REGISTERED,
+        path: str | None = None,
+        enabled: bool | None = None,
+    ) -> PluginRecord:
+        """Register a manifest in memory (no imports, no dependency resolution)."""
+
+        is_enabled = self._is_enabled(manifest) if enabled is None else enabled
+        record = PluginRecord(
+            id=manifest.id,
+            manifest=manifest,
+            source=source,
+            status=STATUS_ENABLED if is_enabled else STATUS_DISABLED,
+            error=None,
+            path=path,
+            enabled=is_enabled,
+        )
+        self._records[manifest.id] = record
+        self._errors.pop(manifest.id, None)
+        if manifest.id not in self._order:
+            self._order.append(manifest.id)
+        return record
+
+    def set_enabled(self, plugin_id: str, enabled: bool) -> PluginRecord:
+        """Toggle a discovered plugin's in-memory status.
+
+        Configuration (``[plugins.<id>] enabled`` or ``[plugins] disabled``) is
+        the persistent source of truth; this only changes the current registry.
+        """
+
+        record = self._records.get(plugin_id)
+        if record is None:
+            raise KeyError(plugin_id)
+        if record.status == STATUS_ERROR:
+            raise ValueError(f"插件 {plugin_id} 加载失败，不能启用/禁用: {record.error}")
+        updated = PluginRecord(
+            id=record.id,
+            manifest=record.manifest,
+            source=record.source,
+            status=STATUS_ENABLED if enabled else STATUS_DISABLED,
+            error=record.error,
+            path=record.path,
+            enabled=enabled,
+        )
+        self._records[plugin_id] = updated
+        return updated
+
+    def list(self) -> list[PluginRecord]:
+        """Return plugin records in dependency order (healthy enabled first)."""
+
+        return [self._records[key] for key in self._order if key in self._records]
+
+    def get(self, plugin_id: str) -> PluginRecord | None:
+        return self._records.get(plugin_id)
+
+    def errors(self) -> dict[str, str]:
+        """Return ``{plugin id or source key: error message}`` for failed loads."""
+
+        return dict(self._errors)
+
+
+def _manifest_from_entry_point(entry_point: importlib.metadata.EntryPoint) -> PluginManifest:
+    target: Any = entry_point.load()
+    if isinstance(target, PluginManifest):
+        return target
+    if callable(target):
+        target = target()
+    if isinstance(target, PluginManifest):
+        return target
+    if isinstance(target, Mapping):
+        return PluginManifest.from_mapping(target, context=f"entry point {entry_point.name}")
+    raise PluginManifestError(
+        f"entry point 必须返回 PluginManifest、映射或可调用对象，实际为 {type(target).__name__}"
+    )
+
+
+def load_plugins(config: Config) -> PluginRegistry:
+    """Convenience helper: build and discover a registry from ``config``."""
+
+    registry = PluginRegistry.from_config(config)
+    registry.discover()
+    return registry

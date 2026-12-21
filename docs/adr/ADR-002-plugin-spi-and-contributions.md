@@ -115,6 +115,15 @@ config_schema = "review"
 - 调度器（`scheduler/manager.py`）不再直接创建 Run：tick 解析到期 schedule → 构造 `JobContext` → 通过 `handler_id_for_schedule(schedule)` 取 handler（默认为 `automation.argv`；当前不改数据库 schema，schedule 对象可选暴露 `handler_id` 字段即可覆盖）→ 调用 `handler.run(ctx)` → 按 `JobResult` 应用现有的成功/跳过/错误/禁用策略。未知 handler id 记录错误并禁用该 schedule；handler 抛异常被捕获，不拖垮 tick，并按既有“调度内部错误”语义处理。
 - 未来插件接入：在插件 `contributions.job_handlers` 中声明 handler id，启动时调用 `register_job_handler(handler_id, handler_instance)`；handler 只通过公开服务接口读写数据，不直接写 SQL/起子进程。现有 Task cron 配置、URL、CLI、状态机与 queued/running/executor 逻辑均不变。
 
+### 2.9 P2 起步落地：最小清单/注册表骨架
+
+- 模块：`task_center.plugins`（无循环依赖，可独立导入）：
+  - `PluginManifest`：`id`（kebab-case）、`name`、`version`（semver）、`api_version`（当前兼容 `"1"`）、`description?`、`entrypoint?`/`module?`、`requires?`（`id` 或 `id>=x.y` 简单约束）、`capabilities?`（布尔/嵌套表，仅展示审计）、`contributions?`（表或数组，原样保留）、`enabled?`；构造与 `from_mapping()` 均校验；接受 `[plugin]` 表或扁平写法。
+  - `PluginRegistry`：`discover()` 扫描本地 `plugins/<id>/plugin.toml`、`plugins/*.toml` 与 `importlib.metadata.entry_points(group="task_center.plugins")`；校验清单、检查 `requires`（缺失/禁用/版本不满足/环）、依赖排序、按配置启用/禁用、失败隔离；提供 `list()`/`get()`/`errors()`/`register()`/`set_enabled()`；`load_plugins(config)` 便捷函数。
+  - 配置 `[plugins]`：可选 `enabled` 白名单、`disabled` 列表、`[plugins.<id>].enabled` 覆盖；env `TASK_CENTER_PLUGINS_ENABLED`/`TASK_CENTER_PLUGINS_DISABLED`（逗号分隔）；缺省保持旧行为。
+  - CLI：`task-center plugin list [--json]`、`task-center plugin info <id> [--json]`、`plugin enable/disable <id>`（仅当前内存态并提示配置写法）；`doctor` 输出插件统计、错误与禁用提示，无插件时正常。
+- 边界：本地清单只解析不导入插件代码；entry point 仅解析清单对象；不迁移/不自动挂载贡献点/不宣称沙箱/不从 Web 安装。详见 [docs/plugins.md](../plugins.md)。
+
 ## 3. 后果
 
 - P1：定义 `ReviewSectionProvider`、`JobHandler` 协议；把周总结的 Garmin 健康行/跑步动态改为贡献点；调度器改为调用 handler 而非仅 `Task`（保持现有任务行为一致）；加 import 扫描测试与“无 Garmin/visuals 插件也能启动”的基线测试（先用开关模拟）。
