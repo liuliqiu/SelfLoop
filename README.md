@@ -10,6 +10,10 @@
 > - **设计事实来源**：SelfLoop 的新架构决策以 `docs/adr/`（ADR-001 ~ ADR-006）与 `docs/planning/` 下的规划输入为准；`docs/01`–`docs/21` 为旧 Task Center 历史设计，在新 ADR 与旧文档冲突时以新 ADR 为准。术语见 [docs/glossary.md](docs/glossary.md)。
 > - **本次不改业务代码**：`src/task_center/` 保持基线现状，`--full` 安全模式、无鉴权等现状在 ADR-005 中给出迁移目标，尚未实现。
 >
+> **P1 已落地的插件缝**（行为/URL/CLI/配置/状态机均保持不变）：
+> - `ReviewSectionProvider`（`task_center.review_sections`）：周总结通过贡献点收集区块，默认内置 `HealthReviewSectionProvider`，可通过 `register_review_section_provider` / `clear_review_section_providers` / `reset_review_section_providers` 管理。
+> - `JobHandler`（`task_center.jobs`）：调度器 tick 不再直接创建 Run，而是构造 `JobContext` 并调用注册的 handler；默认 handler 为 `automation.argv`（封装现有 Task → queued Run 行为）。未来插件可通过 `register_job_handler(handler_id, handler)` 接入自定义异步 handler，详见 [ADR-002](docs/adr/ADR-002-plugin-spi-and-contributions.md) §2.8。
+>
 > 以下为原 Task Center README 内容（安装 / 运行 / 配置 / 开发指导保持不变）。
 
 本地优先的脚本与任务中心：把一条已经跑通的 shell 命令导入为可复用脚本，管理参数与任务，在本地 Web 界面中选择文件/目录并主动执行，然后查看输入、输出、错误和简洁摘要。

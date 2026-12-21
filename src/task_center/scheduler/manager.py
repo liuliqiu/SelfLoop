@@ -11,6 +11,13 @@ from datetime import UTC, datetime
 from task_center.config import Config
 from task_center.errors import ConflictError, QueueFullError, ValidationError
 from task_center.executor.manager import ExecutorManager
+from task_center.jobs import (
+    JOB_STATUS_SKIPPED,
+    JOB_STATUS_SUCCESS,
+    JobContext,
+    get_job_handler,
+    handler_id_for_schedule,
+)
 from task_center.scheduler.cron import CronError, next_run_after
 from task_center.services import runs, schedules, tasks
 from task_center.storage.db import Database
@@ -173,26 +180,40 @@ class SchedulerManager:
                 )
                 result.errors += 1
                 continue
-            if await runs.has_active_task(self.db, task.id):
-                await schedules.record_error(
-                    self.db,
+            handler_id = handler_id_for_schedule(schedule)
+            handler = get_job_handler(handler_id)
+            if handler is None:
+                logger.error(
+                    "未知的 JobHandler: task=%s handler=%s",
                     schedule.task_id,
-                    "上一次运行仍在排队/运行中，本次定时触发已跳过",
-                    at,
+                    handler_id,
                 )
-                result.skipped += 1
+                await schedules.disable_with_error(
+                    self.db, schedule.task_id, f"未知的 JobHandler: {handler_id}", at
+                )
+                result.errors += 1
                 continue
+            ctx = JobContext(
+                job_id=schedule.task_id,
+                handler_id=handler_id,
+                task_id=task.id,
+                script_id=script.id,
+                cron=schedule.cron,
+                scheduled_for=due_text,
+                next_run_at=next_text,
+                trigger_time=at,
+                timezone=self.config.timezone,
+                allow_dangerous=bool(schedule.allow_dangerous),
+                last_fire_at=schedule.last_fire_at,
+                db=self.db,
+                config=self.config,
+                executor=self.executor,
+                task=task,
+                script=script,
+                schedule=schedule,
+            )
             try:
-                await runs.create_run(
-                    self.db,
-                    self.config,
-                    self.executor,
-                    script=script,
-                    params={},
-                    task=task,
-                    requested_from="schedule",
-                    confirm_dangerous=bool(schedule.allow_dangerous),
-                )
+                job_result = await handler.run(ctx)
             except QueueFullError as exc:
                 await schedules.record_error(self.db, schedule.task_id, f"运行队列已满: {exc}", at)
                 result.errors += 1
@@ -210,12 +231,24 @@ class SchedulerManager:
                 )
                 result.errors += 1
                 continue
-            await schedules.record_success(self.db, schedule.task_id, at)
-            result.fired += 1
-            logger.info(
-                "定时触发: task=%s cron=%s next=%s",
-                schedule.task_id,
-                schedule.cron,
-                next_text,
-            )
+            if job_result.status == JOB_STATUS_SUCCESS:
+                await schedules.record_success(self.db, schedule.task_id, at)
+                result.fired += 1
+                logger.info(
+                    "定时触发: task=%s cron=%s next=%s",
+                    schedule.task_id,
+                    schedule.cron,
+                    next_text,
+                )
+            elif job_result.status == JOB_STATUS_SKIPPED:
+                message = job_result.message or "本次定时触发已跳过"
+                await schedules.record_error(self.db, schedule.task_id, message, at)
+                result.skipped += 1
+            else:
+                message = job_result.message or "调度内部错误，本次运行未创建"
+                if job_result.disable_schedule:
+                    await schedules.disable_with_error(self.db, schedule.task_id, message, at)
+                else:
+                    await schedules.record_error(self.db, schedule.task_id, message, at)
+                result.errors += 1
         return result

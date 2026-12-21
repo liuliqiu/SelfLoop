@@ -1,0 +1,40 @@
+id: selfdev-20261222-selfloop-jobhandler
+kind: feature
+difficulty: 4
+input: |
+  在 SelfLoop 仓库实现规划 P1 第二条“缝”：`JobHandler` 协议 + 调度器抽象。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $1.8。
+
+  背景：SelfLoop 基线 + P0 ADR + S1 ReviewSectionProvider 已完成；要求**不改现有 Task cron 行为/URL/CLI/配置/状态机，不删旧测试**，只加 handler 抽象，当前只注册 automation 默认 handler。
+  关键文件：`src/task_center/scheduler/manager.py`（当前调度 tick 创建 queued Run）、`src/task_center/scheduler/cron.py`、`src/task_center/services/schedules.py`、`src/task_center/services/runs.py`、`src/task_center/services/tasks.py`、`src/task_center/executor/manager.py`、`src/task_center/config.py`、`src/task_center/api/app.py`（启动 scheduler）；测试 `tests/unit/test_scheduler.py`、`tests/unit/test_cron.py`、`tests/unit/test_cli_serve.py` 等。先读这些。
+
+  要求：
+  1. 定义 `JobHandler` 协议（建议新模块 `src/task_center/jobs.py` 或 `src/task_center/plugins/jobs.py`）：
+     - `JobContext` dataclass：最小字段如 job_id / handler_id / tenant/owner?（当前单用户可留空/owner_id? 暂不做用户）/ schedule（task_id/cron/next/last）/ task/script?/config/trigger_time 等必要信息，保持简单；
+     - `JobResult` dataclass：minimal status/outcome?/run_id?/message? 等；
+     - `JobHandler` Protocol：`async def run(ctx: JobContext) -> JobResult` 或合理签名；`JobHandlerRegistry`（register/get/list/clear 测试用），默认注册内置 handler id `"automation.argv"`（封装现有 Task→Run 创建/执行行为，或调度器触发的现有逻辑）。
+  2. 调度器改造：
+     - scheduler tick 从“直接创建 queued Run”改为解析到期 schedule → 构造 JobContext → 调用注册的 JobHandler（默认 `automation.argv` handler 负责创建现有 Task Run；保持现有行为/状态/并发/跳过/错过策略/成功策略/错误信息/日志完全相同）；
+     - 支持 schedule 指定/默认 handler id（可在内存/常量层指定默认 `automation.argv`，无需改数据库 schema；若提供可选字段需兼容旧库迁移，但不要求）；未知/失败 handler 记录错误并按现有 schedule error/disable 语义处理，不拖垮 tick；
+     - 保持现有 queued/running/executor 逻辑与 API/CLI 完全不变；现有 scheduler/task/run 测试全部通过。
+  3. 测试（新增 `tests/unit/test_job_handlers.py` 或扩展 test_scheduler）：注册 mock handler 并调度触发可记录 JobContext 调用/返回 JobResult（或通过 scheduler 测试）；默认 automation handler 仍创建 Run；未知 handler/异常处理；registry register/get/list/reset；现有 619 tests 全绿。
+  4. 更新 docs（ADR-002 Plugin SPI 章节/或新增 P1 文档/README 简短段落）说明 JobHandler 协议、默认 handler 与未来插件接入方式。
+  5. 验证：`uv sync --all-groups && uv run pytest -q`、`uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy src scripts`。
+  完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 1.8
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace
