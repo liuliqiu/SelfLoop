@@ -50,6 +50,22 @@ class VisualsConfig:
 
 
 @dataclass(frozen=True)
+class PluginsConfig:
+    """Optional ``[plugins]`` settings for the plugin skeleton.
+
+    All fields are optional so an existing configuration without a
+    ``[plugins]`` section keeps the legacy behavior.  ``[plugins.<id>]`` tables
+    are stored verbatim in ``configs`` and only their optional ``enabled``
+    boolean is interpreted by the kernel plugin registry.
+    """
+
+    enabled: tuple[str, ...] = ()
+    disabled: tuple[str, ...] = ()
+    overrides: dict[str, bool] = field(default_factory=dict)
+    configs: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class HealthConfig:
     """Garmin health data directory used by planner summaries."""
 
@@ -91,6 +107,7 @@ class Config:
     ai: AiConfig = field(default_factory=AiConfig)
     visuals: VisualsConfig = field(default_factory=VisualsConfig)
     health: HealthConfig = field(default_factory=HealthConfig)
+    plugins: PluginsConfig = field(default_factory=PluginsConfig)
 
     @property
     def db_url(self) -> str:
@@ -147,6 +164,42 @@ def _env_bool(name: str, default: bool) -> bool:
     if normalized in {"0", "false", "no", "off"}:
         return False
     raise ConfigError(f"{name} 必须是布尔值")
+
+
+def _plugin_id_list(value: Any, label: str) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+        raise ConfigError(f"{label} 必须是字符串数组")
+    return tuple(dict.fromkeys(item.strip() for item in value if item.strip()))
+
+
+def _load_plugins_config(section: dict[str, Any]) -> PluginsConfig:
+    enabled = _plugin_id_list(section.get("enabled", []), "plugins.enabled")
+    disabled = _plugin_id_list(section.get("disabled", []), "plugins.disabled")
+    overrides: dict[str, bool] = {}
+    configs: dict[str, dict[str, Any]] = {}
+    for key, value in section.items():
+        if key in {"enabled", "disabled"}:
+            continue
+        if not isinstance(value, dict):
+            raise ConfigError(f"plugins.{key} 必须是表")
+        configs[key] = dict(value)
+        if "enabled" in value:
+            if not isinstance(value["enabled"], bool):
+                raise ConfigError(f"plugins.{key}.enabled 必须是布尔值")
+            overrides[key] = value["enabled"]
+    env_enabled = os.environ.get("TASK_CENTER_PLUGINS_ENABLED")
+    if env_enabled is not None:
+        enabled = _plugin_id_list(
+            [item.strip() for item in env_enabled.split(",") if item.strip()],
+            "TASK_CENTER_PLUGINS_ENABLED",
+        )
+    env_disabled = os.environ.get("TASK_CENTER_PLUGINS_DISABLED")
+    if env_disabled is not None:
+        extra = [item.strip() for item in env_disabled.split(",") if item.strip()]
+        disabled = tuple(dict.fromkeys([*disabled, *extra]))
+    return PluginsConfig(enabled=enabled, disabled=disabled, overrides=overrides, configs=configs)
 
 
 def _load_ai_config(section: dict[str, Any]) -> AiConfig:
@@ -363,6 +416,8 @@ def load_config(
         raise ConfigError("health.data_dir 必须是非空字符串")
     health = HealthConfig(data_dir=_resolve_path(project_root, health_dir_value))
 
+    plugins = _load_plugins_config(_toml_section(data, "plugins"))
+
     log_level = str(core.get("log_level", "INFO")).upper()
     open_browser = bool(server.get("open_browser", True))
     safe_mode = True
@@ -408,6 +463,7 @@ def load_config(
         ai=ai,
         visuals=visuals,
         health=health,
+        plugins=plugins,
     )
     config.ensure_dirs()
     return config
@@ -469,6 +525,16 @@ output_dir = "output/visuals"
 [health]
 # Garmin 健康数据根目录；fetch_garmin.py --out 和 weekly/<ISO周>.json 都在这里
 data_dir = "var/health"
+
+[plugins]
+# 可选插件骨架配置；不配置时与旧版行为一致。
+# 发现方式：<项目根>/plugins/<id>/plugin.toml（或 plugins/*.toml）与
+# Python entry points（group = "task_center.plugins"）。
+# disabled = ["example"]
+# enabled = []
+
+# [plugins.example]
+# enabled = true
 """
 
 

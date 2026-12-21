@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import socket
 import sys
@@ -19,6 +20,7 @@ from task_center import __version__
 from task_center.api.app import create_app
 from task_center.config import ConfigError, init_project, load_config
 from task_center.errors import AppError
+from task_center.plugins import PluginRecord, PluginRegistry, load_plugins
 from task_center.services import (
     health_runs,
     planner_metrics,
@@ -46,6 +48,8 @@ metrics_app = typer.Typer(help="管理周指标覆盖值。", no_args_is_help=Tr
 app.add_typer(metrics_app, name="metrics")
 health_app = typer.Typer(help="Garmin 健康数据与周总结。", no_args_is_help=True)
 app.add_typer(health_app, name="health")
+plugin_app = typer.Typer(help="查看/启停内核插件（最小骨架，不宣称沙箱）。", no_args_is_help=True)
+app.add_typer(plugin_app, name="plugin")
 
 
 @app.callback()
@@ -627,6 +631,123 @@ def verify_week(
         raise typer.Exit(code)
 
 
+def _plugin_registry_or_exit() -> PluginRegistry:
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    return load_plugins(config)
+
+
+def _plugin_rows(registry: PluginRegistry) -> list[dict[str, Any]]:
+    return [record.to_dict() for record in registry.list()]
+
+
+@plugin_app.command("list")
+def plugin_list(
+    json_output: Annotated[bool, typer.Option("--json", help="以 JSON 输出")] = False,
+) -> None:
+    """List discovered plugins with version, api_version, status, source and error."""
+    registry = _plugin_registry_or_exit()
+    rows = _plugin_rows(registry)
+    if json_output:
+        typer.echo(json.dumps({"plugins": rows, "errors": registry.errors()}, ensure_ascii=False))
+        return
+    if not rows:
+        typer.echo("未发现插件（plugins/ 目录或 task_center.plugins entry points 为空）")
+        return
+    header = f"{'ID':<24} {'VERSION':<10} {'API':<5} {'STATUS':<9} {'SOURCE':<12} ERROR"
+    typer.echo(header)
+    for row in rows:
+        typer.echo(
+            f"{row['id']:<24} {row['version']:<10} {row['api_version']:<5} "
+            f"{row['status']:<9} {row['source']:<12} {row['error'] or ''}".rstrip()
+        )
+
+
+def _print_plugin_info(record: PluginRecord) -> None:
+    manifest = record.manifest
+    typer.echo(f"id: {record.id}")
+    if manifest is not None:
+        typer.echo(f"name: {manifest.name}")
+        typer.echo(f"version: {manifest.version}")
+        typer.echo(f"api_version: {manifest.api_version}")
+        if manifest.description:
+            typer.echo(f"description: {manifest.description}")
+        if manifest.requires:
+            typer.echo(f"requires: {', '.join(manifest.requires)}")
+        capabilities = manifest.capabilities
+        if capabilities:
+            typer.echo(f"capabilities: {json.dumps(capabilities, ensure_ascii=False)}")
+        contributions = manifest.contributions
+        if contributions:
+            typer.echo(f"contributions: {json.dumps(contributions, ensure_ascii=False)}")
+    typer.echo(f"status: {record.status}")
+    typer.echo(f"source: {record.source}")
+    if record.path:
+        typer.echo(f"path: {record.path}")
+    if record.error:
+        typer.echo(f"error: {record.error}")
+
+
+@plugin_app.command("info")
+def plugin_info(
+    plugin_id: Annotated[str, typer.Argument(help="插件 id，例如 example")],
+    json_output: Annotated[bool, typer.Option("--json", help="以 JSON 输出")] = False,
+) -> None:
+    """Show details for one discovered plugin."""
+    registry = _plugin_registry_or_exit()
+    record = registry.get(plugin_id)
+    if record is None:
+        typer.echo(f"错误: 未找到插件 {plugin_id}", err=True)
+        raise typer.Exit(1)
+    if json_output:
+        typer.echo(json.dumps(record.to_dict(), ensure_ascii=False))
+        return
+    _print_plugin_info(record)
+
+
+@plugin_app.command("enable")
+def plugin_enable(
+    plugin_id: Annotated[str, typer.Argument(help="插件 id")],
+) -> None:
+    """Enable a plugin for this process (persist via [plugins.<id>] enabled=true)."""
+    registry = _plugin_registry_or_exit()
+    try:
+        record = registry.set_enabled(plugin_id, True)
+    except KeyError:
+        typer.echo(f"错误: 未找到插件 {plugin_id}", err=True)
+        raise typer.Exit(1) from None
+    except ValueError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"{record.id}: {record.status}")
+    typer.echo(
+        f"提示: 如需持久生效，请在 task-center.toml 写入 [plugins.{plugin_id}] enabled = true"
+    )
+
+
+@plugin_app.command("disable")
+def plugin_disable(
+    plugin_id: Annotated[str, typer.Argument(help="插件 id")],
+) -> None:
+    """Disable a plugin for this process (persist via [plugins.<id>] enabled=false)."""
+    registry = _plugin_registry_or_exit()
+    try:
+        record = registry.set_enabled(plugin_id, False)
+    except KeyError:
+        typer.echo(f"错误: 未找到插件 {plugin_id}", err=True)
+        raise typer.Exit(1) from None
+    except ValueError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"{record.id}: {record.status}")
+    typer.echo(
+        f"提示: 如需持久生效，请在 task-center.toml 写入 [plugins.{plugin_id}] enabled = false"
+    )
+
+
 @app.command()
 def doctor() -> None:
     """Check configuration, directories, database, roots, and port."""
@@ -668,6 +789,29 @@ def doctor() -> None:
             check(True, "监听端口", f"{config.host}:{config.port}")
         except OSError as exc:
             check(False, "监听端口", f"{config.host}:{config.port} ({exc})")
+
+    try:
+        registry = load_plugins(config)
+    except Exception as exc:  # plugin discovery must never crash doctor
+        check(False, "插件", f"插件发现失败: {exc}")
+    else:
+        records = registry.list()
+        errors = registry.errors()
+        if not records and not errors:
+            check(True, "插件", "未发现插件")
+        else:
+            failed = [record for record in records if record.status == "error"]
+            disabled = [record for record in records if record.status == "disabled"]
+            check(
+                not errors,
+                "插件",
+                f"{len(records)} 个（启用 {sum(1 for r in records if r.status == 'enabled')}，"
+                f"禁用 {len(disabled)}，错误 {len(failed)}）",
+            )
+            for plugin_id, message in sorted(errors.items()):
+                typer.echo(f"[WARN] 插件 {plugin_id}: {message}（已隔离，不影响服务启动）")
+            for record in disabled:
+                typer.echo(f"[WARN] 插件 {record.id}: 已禁用（可通过 [plugins.{record.id}] 启用）")
 
     if failures:
         raise typer.Exit(1)

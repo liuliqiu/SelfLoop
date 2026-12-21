@@ -14,6 +14,8 @@
 > - `ReviewSectionProvider`（`task_center.review_sections`）：周总结通过贡献点收集区块，默认内置 `HealthReviewSectionProvider`，可通过 `register_review_section_provider` / `clear_review_section_providers` / `reset_review_section_providers` 管理。
 > - `JobHandler`（`task_center.jobs`）：调度器 tick 不再直接创建 Run，而是构造 `JobContext` 并调用注册的 handler；默认 handler 为 `automation.argv`（封装现有 Task → queued Run 行为）。未来插件可通过 `register_job_handler(handler_id, handler)` 接入自定义异步 handler，详见 [ADR-002](docs/adr/ADR-002-plugin-spi-and-contributions.md) §2.8。
 >
+> **P2 起步（最小插件骨架）**：新增 `task_center.plugins`（`PluginManifest` / `PluginRegistry`）与 `task-center plugin list|info|enable|disable`，支持从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现插件、校验清单、依赖排序、启停与失败隔离；`[plugins]` 配置可选，旧配置保持兼容；`doctor` 会提示插件错误/禁用状态。进程内插件是受信任代码，**不宣称沙箱**；不自动从 Web 安装。详见 [docs/plugins.md](docs/plugins.md)。
+>
 > 以下为原 Task Center README 内容（安装 / 运行 / 配置 / 开发指导保持不变）。
 
 本地优先的脚本与任务中心：把一条已经跑通的 shell 命令导入为可复用脚本，管理参数与任务，在本地 Web 界面中选择文件/目录并主动执行，然后查看输入、输出、错误和简洁摘要。
@@ -78,9 +80,24 @@ uv run task-center serve --full --open
 
 ```bash
 uv run task-center version
-uv run task-center doctor          # 检查配置、目录、数据库、允许根、端口
+uv run task-center doctor          # 检查配置、目录、数据库、允许根、端口、插件状态
+uv run task-center plugin list     # 列出发现的插件（--json 可机读）
+uv run task-center plugin info example
 uv run task-center serve --no-open --port 8876
 ```
+
+插件目录：项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`），以及 Python entry points（group `task_center.plugins`）。可选配置：
+
+```toml
+[plugins]
+# enabled = ["example"]   # 白名单；不写则按清单 enabled 默认
+# disabled = ["example"]
+
+# [plugins.example]
+# enabled = false
+```
+
+插件最小骨架不宣称沙箱（进程内插件是受信任代码），也不从 Web 自动安装；示例见 `plugins/example/plugin.toml` 与 [docs/plugins.md](docs/plugins.md)。
 
 ## 配置
 
