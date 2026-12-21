@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}新建任务 · Task Center{% endblock %}
+{% block heading %}新建任务{% endblock %}
+{% block actions %}<a class="btn ghost" href="/tasks">返回任务</a>{% endblock %}
+{% block content %}
+<p class="muted">选择一个脚本，填写参数并保存为任务。</p>
+{% if scripts %}
+<div class="card-grid">
+  {% for script in scripts %}
+  <a class="select-card" href="/tasks/new?script_id={{ script.id }}">
+    <strong>{{ script.name }}</strong>
+    <span class="muted">{{ script.description or script.executable }}</span>
+    <span class="pill">{{ script.param_count }} 个参数</span>
+  </a>
+  {% endfor %}
+</div>
+{% else %}
+<div class="empty">
+  <p>还没有脚本。</p>
+  <a class="btn primary" href="/scripts/import">先导入脚本</a>
+</div>
+{% endif %}
+{% endblock %}

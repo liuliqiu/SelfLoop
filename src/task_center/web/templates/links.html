@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}链接点击 · Task Center{% endblock %}
+{% block heading %}链接点击{% endblock %}
+{% block actions %}<a class="btn ghost" href="/artifacts">结果文件</a>{% endblock %}
+{% block content %}
+<p class="muted">报告里的代理链接被点击后会计数；按点击次数排序。旧报告需要重新生成才会写入代理链接。</p>
+{% if data["items"] %}
+<table class="table">
+  <thead><tr><th>标题 / 链接</th><th>来源</th><th>点击</th><th>最近点击</th><th></th></tr></thead>
+  <tbody>
+  {% for item in data["items"] %}
+    <tr>
+      <td>
+        <a class="strong" href="{{ item.proxy_path }}" rel="noreferrer">{{ item.title or item.url }}</a>
+        <div class="muted small mono">{{ item.url }}</div>
+      </td>
+      <td class="mono small">{{ item.source or '—' }}</td>
+      <td>{{ item.click_count }}</td>
+      <td>
+        {{ item.last_clicked_at|local }}
+        {% if item.first_clicked_at %}<div class="muted small">首次 {{ item.first_clicked_at|local }}</div>{% endif %}
+      </td>
+      <td class="row-actions">
+        <button class="btn small ghost" type="button" data-copy="{{ base_url }}{{ item.proxy_path }}">复制代理链接</button>
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="muted small">共 {{ data.total }} 个链接，显示前 {{ data["items"]|length }} 个。</p>
+{% else %}
+<div class="empty">
+  <h2>还没有链接数据</h2>
+  <p>重新生成技术雷达周报，或通过 <code>POST /api/v1/links</code> 登记链接后，点击代理链接会出现在这里。</p>
+  <a class="btn primary" href="/artifacts">查看结果文件</a>
+</div>
+{% endif %}
+{% endblock %}

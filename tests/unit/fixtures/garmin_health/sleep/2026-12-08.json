@@ -1,0 +1,16 @@
+{
+  "dailySleepDTO": {
+    "id": 1002,
+    "calendarDate": "2026-12-08",
+    "sleepTimeSeconds": 24000,
+    "napTimeSeconds": 0,
+    "sleepStartTimestampGMT": 1796655900000,
+    "sleepEndTimestampGMT": 1796684400000,
+    "deepSleepSeconds": null,
+    "lightSleepSeconds": 14400,
+    "remSleepSeconds": null,
+    "awakeSleepSeconds": 1200,
+    "sleepScores": null
+  },
+  "remSleepData": false
+}

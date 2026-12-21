@@ -1,0 +1,44 @@
+id: selfdev-20261222-selfloop-baseline-p0
+kind: feature
+difficulty: 4
+input: |
+  在 SelfLoop 新项目仓库做基线迁移 + P0 设计文档。最多 100 轮；**读必要文件后尽快动手写文档**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $1.5。
+
+  背景：workspace 已从旧 `task_center` 当前工作树复制而来（保留 SelfLoop 的 MIT LICENSE），`docs/planning/` 下已放 `规划输入说明.md`、`task-center-overview.md`、`SelfLoop多用户与AI协作架构建议-简化版.md`、`SVG架构图生成规范与改造指南.md`。这是一个新项目（SelfLoop），本次 P0 只做文档/基线，**不要改 `src/task_center/` 业务代码、不要重命名包/CLI**（包名/模块/CLI/URL/config 保持 `task-center`/`task_center` 兼容）。
+
+  任务：
+  1. 基线清理/准备：
+     - 确认没有 `.env`/SQLite/日志/缓存/真实密钥运行数据进入待提交内容（`var/` 等仍被忽略即可；不要删除旧 `.gitignore` 规则）。
+     - `README.md` 顶部加 SelfLoop 定位说明（SelfLoop = 原 Task Center 的插件化/AI 原生化重构，当前为基线迁移阶段 P0/P1，MIT，旧 task_center 保持运行；保留旧 README 的安装/运行/配置/开发关键指导，不删除）。
+     - `AGENTS.md` 顶部加简短 SelfLoop 迁移说明（P0/P1 边界、MIT、以 docs/adr 与 planning 为准；保留旧规范）。
+  2. 写 P0 文档（全部中文，放在 workspace）：
+     - `docs/adr/ADR-001-domain-boundaries.md`：领域边界（automation / capture / review / 集成）与单进程单 SQLite 决策、模块隔离原因。
+     - `docs/adr/ADR-002-plugin-spi-and-contributions.md`：PluginManifest/API 版本/贡献点集合（JobHandler/CaptureSource/ReviewSectionProvider/AITool/PromptProvider/UISlot/APIRoute/CLICommand/ConfigSchema 最小版）、发现（entry points + 本地 plugins/）与启停、失败隔离、不宣称沙箱。
+     - `docs/adr/ADR-003-boundary-decisions-and-rollup.md`：BoundaryDecision 语义（跨月周 prev/next 默认周一所在月、多年块 3/4/5 年与锚点、用户决定优先于默认、只影响上卷归属、可审计/可重算、覆盖率/缺口、只汇总已确认子复盘）。
+     - `docs/adr/ADR-004-spaces-ownership-and-isolation.md`：按简化版 v2：**1 账号 = 1 空间**；`User.type=human|agent`；`users.created_by` 记录 AI 创建者/负责人；所有数据表带 `owner_id`（唯一主人）+ `actor_id`；默认私有/空间隔离，读别人只能靠投递副本或显式授权；AI 空间只读透明仅对创建者/负责人开放，其他人类/admin 不可读；不采用 Workspace/Membership/RBAC 权限矩阵；服务/仓储按 owner_id 强制过滤 + 架构/隔离测试；旧单用户数据迁移到默认人类账号空间；文件按空间存放。
+     - `docs/adr/ADR-005-identity-auth-and-agent-spaces.md`：人类密码哈希+session+CSRF+登录；AI 账号 API token+工具白名单；去掉 `--full` 安全模式由登录+归属校验替代（可保留应急只读）；**决定 3（2026-12-21 修订）：AI 空间只读透明仅创建者/负责人可见，其他人类不可读；AI 不能读人类/其他 AI 空间除非收到副本；可读不可改 AI 原始数据除非收到副本/显式授权；admin 不默认绕过**；AI 空间有周期/Review/计划项与每周活动（复用 Request/Run/Deliverable/Delivery 查询，展示形态建议写为“复用周期/Review 视图 + AI 活动列表”并标待定）；loopback/TLS/审计 actor_id。
+     - `docs/adr/ADR-006-delivery-copy-and-requests.md`：Delivery 副本是唯一共享机制；记录来源/投递人/时间/类型/origin；副本独立单向原件不动不自动同步；无写回标记（要回传再投一次）；投递不需接收确认（收到即生效记 Delivery）；Request 投递给 AI 请求状态 pending→running→done/failed，完成后结果副本投回；Deliverables/Deliveries/schema 关键字段（us/users、requests、deliverables、deliveries、各业务表 owner_id/actor_id）；不做多人同时编辑/锁/合并；明确不采用 Workspace/Membership/权限矩阵/Connection/Assignment 状态机/租约/Inbox/Handoff；记录 4 个已确认决定 + 可见性修订。
+     - `docs/glossary.md`：Period/Review/Intent/Capture/Evidence/PlanItem/Artifact/Run/BoundaryDecision/JobHandler/User/Space/Owner/Actor/Request/Deliverable/Delivery/AI Weekly 等，明确简化版 v2 为准，不采用 Tenant/Workspace/Membership/Connection 概念。
+     - `docs/open-source-scope.md`：MIT 许可证（LICENSE 已存在）、开源核心/一方插件 vs 个人/私有插件边界、真实数据/提示词/来源配置/密钥不入仓、许可证说明。
+     - `docs/migration-strategy.md`：旧 schema v5 9 表保留只读/适配器读旧写新/分插件分批/双写窗口/可回滚；旧项目 `/home/omar/code/task_center` 保持运行；旧单用户数据归默认人类账号空间；AI 配置迁移；URL/CLI/config 兼容策略。
+     - `docs/planning/selfloop-baseline-checklist.md`：回传规划说明 §0.3 核对表（仓库路径、旧 main commit 0a3e7c5 + 工作树变更、包/模块布局、schema v5、planner_summaries 直接 import health/ai 等实际引用清单、调度器只接 Task/Run 现状、配置键、测试数量、CLI/页面、无 docs/adr、许可证 MIT）+ 差异清单/影响。
+  3. 验证：只跑一次 `uv sync --all-groups && uv run pytest -q`（预期约 613 tests，若因基线环境失败如实记录，不要删测试）、`uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy src scripts`；确认文档基本格式通过（ruff/format 主要针对 py，不改源码则不应破坏）。
+  完成后列出改动文件与测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 1.5
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

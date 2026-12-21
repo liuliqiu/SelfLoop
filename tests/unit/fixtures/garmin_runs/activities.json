@@ -1,0 +1,45 @@
+[
+  {
+    "activityId": 900001,
+    "activityName": "fixture run with dynamics",
+    "startTimeLocal": "2026-12-07 18:00:00",
+    "startTimeGMT": "2026-12-07 10:00:00",
+    "activityType": {
+      "typeKey": "running"
+    },
+    "distance": 2000.0,
+    "duration": 600.0,
+    "averageHR": 150,
+    "maxHR": 160,
+    "calories": 120,
+    "elevationGain": 12.0,
+    "averageRunningCadenceInStepsPerMinute": 180.0
+  },
+  {
+    "activityId": 900002,
+    "activityName": "fixture treadmill run",
+    "startTimeLocal": "2026-12-08 07:30:00",
+    "startTimeGMT": "2026-12-07 23:30:00",
+    "activityType": {
+      "typeKey": "treadmill_running"
+    },
+    "distance": 3000.0,
+    "duration": 1000.0,
+    "averageHR": 140,
+    "maxHR": 150,
+    "calories": 180,
+    "elevationGain": 0.0,
+    "averageRunningCadenceInStepsPerMinute": 176.0
+  },
+  {
+    "activityId": 900003,
+    "activityName": "fixture ride",
+    "startTimeLocal": "2026-12-08 09:00:00",
+    "startTimeGMT": "2026-12-08 01:00:00",
+    "activityType": {
+      "typeKey": "cycling"
+    },
+    "distance": 10000.0,
+    "duration": 1800.0
+  }
+]

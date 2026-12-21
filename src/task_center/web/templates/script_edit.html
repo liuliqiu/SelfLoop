@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}编辑 {{ script.name }} · Task Center{% endblock %}
+{% block heading %}编辑脚本{% endblock %}
+{% block actions %}<a class="btn ghost" href="/scripts/{{ script.id }}">取消</a>{% endblock %}
+{% block content %}
+<form method="post" action="/scripts/{{ script.id }}/edit" class="stack">
+  <section class="panel">
+    <div class="form-grid">
+      <div class="field"><label>名称 *</label><input name="name" value="{{ script.name }}" maxlength="128" required></div>
+      <div class="field"><label>描述</label><input name="description" value="{{ script.description }}" maxlength="2000"></div>
+      <div class="field"><label>工作目录 *</label><input name="cwd" value="{{ script.cwd }}" required></div>
+      <div class="field"><label>超时（秒）</label><input name="timeout_seconds" type="number" min="0" value="{{ script.timeout_seconds }}"></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="panel-head"><h2>参数</h2><span class="muted small">修改结构前请确认模板仍引用这些参数</span></div>
+    {% for param in script.params %}
+    <div class="param-edit-row">
+      <input type="hidden" name="param__{{ param.id }}__key_old" value="{{ param.key }}">
+      <div class="field"><label>key</label><input name="param__{{ param.id }}__key" value="{{ param.key }}" pattern="[a-z][a-z0-9_]{0,31}" required></div>
+      <div class="field"><label>显示名</label><input name="param__{{ param.id }}__label" value="{{ param.label }}" maxlength="50" required></div>
+      <div class="field"><label>类型</label>
+        <select name="param__{{ param.id }}__type">
+          {% for value in ['text','number','boolean','select','path'] %}<option value="{{ value }}" {% if param.type == value %}selected{% endif %}>{{ value }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field"><label>默认值</label><input name="param__{{ param.id }}__default" value="{{ param|default_text }}" class="mono"></div>
+      <div class="field"><label>路径类型</label>
+        <select name="param__{{ param.id }}__path_kind">
+          {% for value in ['any','file','directory'] %}<option value="{{ value }}" {% if param.path_kind == value %}selected{% endif %}>{{ value }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="field"><label>候选值（逗号分隔）</label><input name="param__{{ param.id }}__choices" value="{{ param.choices|choices_text }}"></div>
+      <div class="field"><label>描述</label><input name="param__{{ param.id }}__description" value="{{ param.description }}"></div>
+      <div class="checks">
+        <label class="check"><input type="checkbox" name="param__{{ param.id }}__required" {% if param.required %}checked{% endif %}> 必填</label>
+        <label class="check"><input type="checkbox" name="param__{{ param.id }}__multiple" {% if param.multiple %}checked{% endif %}> 多值</label>
+        <label class="check"><input type="checkbox" name="param__{{ param.id }}__must_exist" {% if param.must_exist %}checked{% endif %}> 必须存在</label>
+        <label class="check"><input type="checkbox" name="param__{{ param.id }}__require_parent" {% if param.require_parent %}checked{% endif %}> 父目录存在</label>
+      </div>
+    </div>
+    {% endfor %}
+    {% if not script.params %}<p class="muted">无参数。</p>{% endif %}
+  </section>
+
+  <div class="row"><button class="btn primary" type="submit">保存修改</button><a class="btn ghost" href="/scripts/{{ script.id }}">取消</a></div>
+</form>
+{% endblock %}

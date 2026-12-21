@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}最新结果 · Task Center{% endblock %}
+{% block heading %}最新结果{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="/uploads">上传 Markdown</a>
+  <a class="btn ghost" href="/artifacts">结果文件</a>
+{% endblock %}
+{% block content %}
+{% if data.result %}
+  {% set result = data.result %}
+  <section class="panel">
+    <div class="panel-head">
+      <h2>{{ result.week }}</h2>
+      <span class="muted small">当前周 {{ data.current_week }}</span>
+    </div>
+    {% if not result.is_current %}
+    <div class="alert warn">当前周没有可用结果，展示最近一周：{{ result.week }}。</div>
+    {% endif %}
+    {% if result.kind == 'summary' %}
+    <div class="alert">该周没有分类分册，展示周报总览。</div>
+    {% endif %}
+    <p class="muted small">
+      {% if result.folder %}
+      <a class="btn small ghost" href="/artifacts?path={{ result.folder|urlencode }}">查看文件夹</a>
+      {% endif %}
+    </p>
+    <div class="result-grid">
+      {% for item in result.files %}
+      <article class="result-card">
+        <h3><a href="/artifacts/view?path={{ item.path|urlencode }}">{{ item.title }}</a></h3>
+        <div class="muted small">{{ item.name }} · {{ item.size|bytes }} · {{ item.mtime|local }}</div>
+        {% if item.meta %}<pre class="result-meta">{{ item.meta }}</pre>{% endif %}
+      </article>
+      {% endfor %}
+    </div>
+  </section>
+{% else %}
+  <div class="empty">
+    <h2>还没有可用的结果</h2>
+    <p>在 <code>output/{{ data.current_week }}/radar-{{ data.current_week }}/</code> 下生成 Markdown 分册后，这里会显示最新一周的结果。</p>
+    <a class="btn primary" href="/artifacts">查看结果文件</a>
+  </div>
+{% endif %}
+{% endblock %}

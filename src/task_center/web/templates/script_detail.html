@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+{% block title %}{{ script.name }} · Task Center{% endblock %}
+{% block heading %}{{ script.name }}{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="/scripts">返回脚本</a>
+  <a class="btn" href="/scripts/{{ script.id }}/edit">编辑</a>
+  {% if not script.archived_at %}<a class="btn primary" href="/scripts/{{ script.id }}/run">立即运行</a>{% endif %}
+{% endblock %}
+{% block content %}
+{% if script.archived_at %}<div class="alert warn">该脚本已归档，不能运行。</div>{% endif %}
+<div class="detail-grid">
+  <section class="panel">
+    <h2>基本信息</h2>
+    <dl class="kv">
+      <dt>可执行文件</dt><dd><code>{{ script.executable }}</code></dd>
+      <dt>工作目录</dt><dd><code>{{ script.cwd }}</code></dd>
+      <dt>超时</dt><dd>{{ script.timeout_seconds }} 秒</dd>
+      <dt>版本</dt><dd>v{{ script.version }} <span class="muted small">{{ script.content_hash[:12] }}</span></dd>
+      <dt>最近运行</dt><dd>{{ script.last_run_at|local }}</dd>
+      <dt>运行次数</dt><dd>{{ script.run_count }}</dd>
+    </dl>
+    {% if script.description %}<p>{{ script.description }}</p>{% endif %}
+    {% if script.warnings %}
+    <div class="alert warn">
+      {% for warning in script.warnings %}<div>{{ warning }}</div>{% endfor %}
+    </div>
+    {% endif %}
+    <div class="row">
+      <form method="post" action="/scripts/{{ script.id }}/duplicate">
+        <button class="btn small" type="submit">复制脚本</button>
+      </form>
+      <form method="post" action="/scripts/{{ script.id }}/archive" data-confirm="归档脚本会同时归档其任务，确定？">
+        <button class="btn danger small" type="submit">归档脚本</button>
+      </form>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>参数</h2>
+    {% if script.params %}
+    <table class="table compact">
+      <thead><tr><th>key</th><th>显示名</th><th>类型</th><th>必填</th><th>默认值</th></tr></thead>
+      <tbody>
+      {% for param in script.params %}
+        <tr>
+          <td><code>{{ param.key }}</code></td>
+          <td>{{ param.label }}</td>
+          <td>{{ param.type }}{% if param.multiple %} · 多值{% endif %}{% if param.type == 'path' %} · {{ param.path_kind }}{% endif %}</td>
+          <td>{{ '是' if param.required else '否' }}</td>
+          <td class="mono small">{{ param.default if param.default is not none else '—' }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    {% else %}<p class="muted">无参数。</p>{% endif %}
+  </section>
+</div>
+
+<section class="panel">
+  <h2>导入命令</h2>
+  <pre class="code-block">{{ script.source_command or '（无）' }}</pre>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>任务</h2><a class="muted" href="/tasks/new?script_id={{ script.id }}">创建任务 →</a></div>
+  {% if tasks %}
+  <table class="table"><thead><tr><th>名称</th><th>最近运行</th><th>运行次数</th><th></th></tr></thead>
+    <tbody>{% for task in tasks %}<tr><td><a href="/tasks/{{ task.id }}">{{ task.name }}</a></td><td>{{ task.last_run_at|local }}</td><td>{{ task.run_count }}</td><td><a class="btn small ghost" href="/tasks/{{ task.id }}/run">运行</a></td></tr>{% endfor %}</tbody>
+  </table>
+  {% else %}<p class="muted">还没有任务。</p>{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>最近运行</h2><a class="muted" href="/runs?script_id={{ script.id }}">全部 →</a></div>
+  {% if runs %}
+  <table class="table"><thead><tr><th>状态</th><th>开始</th><th>耗时</th><th>摘要</th></tr></thead>
+    <tbody>{% for run in runs %}<tr><td><span class="badge {{ run.status|status_class }}">{{ run.status|status_label }}</span></td><td><a href="/runs/{{ run.id }}">{{ run.created_at|local }}</a></td><td>{{ run.duration_ms|duration }}</td><td class="summary-cell">{{ run.summary_text or '—' }}</td></tr>{% endfor %}</tbody>
+  </table>
+  {% else %}<p class="muted">还没有运行。</p>{% endif %}
+</section>
+{% endblock %}

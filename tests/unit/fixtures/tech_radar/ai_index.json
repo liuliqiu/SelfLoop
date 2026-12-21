@@ -1,0 +1,43 @@
+{
+  "code": 0,
+  "msg": "success",
+  "data": {
+    "total": 2,
+    "list": [
+      {
+        "paper_id": "100#2605.29713",
+        "title": "The Little Book of Generative AI Foundations",
+        "authors": [
+          {"author_id": "a1", "display_name": "Tianhua Chen"},
+          {"author_id": "a2", "display_name": "Alice Example"}
+        ],
+        "institution": "Example University",
+        "institutions": ["Example University"],
+        "pub_date": "2026-05-28",
+        "cited_by_count": 12,
+        "journal_name": "arXiv.org",
+        "landing_page_url": "https://arxiv.org/abs/2605.29713",
+        "pdf_url": "https://arxiv.org/pdf/2605.29713",
+        "abstract": "本书介绍生成式人工智能的数学基础与扩散模型。",
+        "domains": ["Generative AI"],
+        "sub_domains": ["Diffusion Models"],
+        "strategic_tags": ["diffusion_models"],
+        "index_stats": {"total_index": 4033, "twitter_index": 3578}
+      },
+      {
+        "paper_id": "100#2606.00001",
+        "title": "The Hitchhiker's Guide to Agentic AI",
+        "authors": [{"author_id": "a3", "display_name": "Bob Agent"}],
+        "institutions": ["Agent Lab"],
+        "pub_date": "2026-06-01",
+        "cited_by_count": 3,
+        "landing_page_url": "https://arxiv.org/abs/2606.00001",
+        "abstract": "A survey of agentic workflows and tool use.",
+        "domains": ["Foundation Models & LLMs"],
+        "sub_domains": ["Agentic LLMs & Tool Use"],
+        "strategic_tags": ["agent_tool_use", "multi_agent_reinforcement_learning"],
+        "index_stats": {"total_index": 2500}
+      }
+    ]
+  }
+}

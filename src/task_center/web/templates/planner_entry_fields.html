@@ -1,0 +1,64 @@
+<div class="form-grid planner-entry-grid">
+  <div class="field field-picker">
+    <label for="entry_date">日期</label>
+    <button type="button" class="picker-field" data-picker-trigger data-date-trigger
+            aria-haspopup="true" aria-expanded="false">
+      <span class="picker-value" data-date-display>{{ form.entry_date }}</span>
+      <span class="picker-caret" aria-hidden="true">▾</span>
+    </button>
+    <input id="entry_date" class="native-control" type="date" name="entry_date"
+           value="{{ form.entry_date }}" required>
+    <div class="picker-popover" data-picker-popover data-date-popover hidden>
+      <div data-date-picker></div>
+    </div>
+  </div>
+  <div class="field field-picker field-time">
+    <label>时间段（可选）</label>
+    <button type="button" class="picker-field" data-picker-trigger data-time-trigger
+            aria-haspopup="true" aria-expanded="false">
+      <span class="picker-value" data-time-display>未设置</span>
+      <span class="picker-caret" aria-hidden="true">▾</span>
+    </button>
+    <div class="time-range native-control">
+      <input type="time" name="start_time" value="{{ form.start_time }}"
+             data-raw-value="{{ form.start_time }}" aria-label="开始时间">
+      <span class="muted">–</span>
+      <input type="time" name="end_time" value="{{ form.end_time }}"
+             data-raw-value="{{ form.end_time }}" aria-label="结束时间">
+    </div>
+    <div class="picker-popover time-popover" data-picker-popover data-time-popover hidden>
+      <div class="time-grid" data-time-grid></div>
+      <div class="time-summary" data-time-summary></div>
+      <div class="picker-actions">
+        <button type="button" class="btn ghost small" data-time-clear hidden>清除</button>
+        <button type="button" class="btn primary small" data-time-done>确定</button>
+      </div>
+    </div>
+  </div>
+  <div class="field field-full">
+    <label for="tag_input">标签</label>
+    <input id="tag_input" name="tag_input" list="tag-options" maxlength="80"
+           value="{{ form.tag_input }}" placeholder="例如：生活/开发" autocomplete="off">
+    <datalist id="tag-options">
+      {% for top in tag_options.tops %}
+        <option value="{{ top.label }}"></option>
+        {% for sub in top.subtags %}
+        <option value="{{ top.label }}/{{ sub.label }}"></option>
+        {% endfor %}
+      {% endfor %}
+    </datalist>
+    <div class="tag-picks" data-tag-chips>
+      {% for top in tag_options.tops %}
+      <button type="button" class="tag-pick" data-tag-pick="{{ top.label }}" aria-pressed="false">{{ top.label }}</button>
+        {% for sub in top.subtags %}
+        <button type="button" class="tag-pick" data-tag-pick="{{ top.label }}/{{ sub.label }}" aria-pressed="false">{{ top.label }}/{{ sub.label }}</button>
+        {% endfor %}
+      {% endfor %}
+    </div>
+    <p class="hint">点击已有标签直接填入；再次点击当前标签可清空；也可手动输入新标签。</p>
+  </div>
+  <div class="field field-full">
+    <label for="content">内容（Markdown）</label>
+    <textarea id="content" name="content" rows="10" maxlength="20000" required placeholder="支持 Markdown，不需要写标题">{{ form.content }}</textarea>
+  </div>
+</div>

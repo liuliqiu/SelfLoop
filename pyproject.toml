@@ -1,0 +1,83 @@
+[project]
+name = "task-center"
+version = "0.4.0"
+description = "Local-first task orchestration center for scripts and programs."
+readme = "README.md"
+authors = [
+    { name = "liuliqiu", email = "llq17501@gmail.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "aiosqlite>=0.20.0",
+    "croniter>=5.0.1",
+    "fastapi>=0.115.0",
+    "garmin-fit-sdk>=21.223.0",
+    "garth>=0.5,<0.6",
+    "ipython>=9.19.1",
+    "jinja2>=3.1.6",
+    "markdown-it-py>=4.0.0",
+    "pydantic>=2.9.0",
+    "pydantic-settings>=2.5.2",
+    "python-multipart>=0.0.33",
+    "pyyaml>=6.0.2",
+    "rich>=13.9.0",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "typer>=0.15.0",
+    "uvicorn[standard]>=0.32.0",
+]
+
+[dependency-groups]
+dev = [
+    "httpx>=0.27.2",
+    "mypy>=1.13.0",
+    "pytest>=8.3.3",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov>=6.0.0",
+    "ruff>=0.8.0",
+    "types-pyyaml>=6.0.12.20240917",
+]
+
+[project.scripts]
+task-center = "task_center.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.11.6,<0.12.0"]
+build-backend = "uv_build"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests", "scripts"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src", "scripts"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["croniter", "croniter.*"]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["garth", "garth.*"]
+follow_imports = "skip"
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-ra"
+
+[tool.coverage.run]
+source = ["task_center"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true

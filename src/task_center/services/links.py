@@ -1,0 +1,158 @@
+"""Outbound link registry, proxy identifiers, and aggregate click tracking."""
+
+from __future__ import annotations
+
+import secrets
+from typing import Any
+from urllib.parse import urlsplit
+
+from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
+
+from task_center.errors import ConflictError, NotFoundError, ValidationError
+from task_center.storage.db import Database
+from task_center.storage.models import Link
+from task_center.timeutil import now_iso
+
+MAX_URL_LENGTH = 4096
+MAX_TITLE_LENGTH = 500
+MAX_SOURCE_LENGTH = 500
+
+
+def validate_url(raw: str) -> str:
+    text = raw.strip()
+    if not text:
+        raise ValidationError("链接不能为空", code="invalid_link")
+    if len(text) > MAX_URL_LENGTH:
+        raise ValidationError("链接过长", code="invalid_link")
+    if any(char.isspace() or ord(char) < 32 for char in text):
+        raise ValidationError("链接不能包含空白或控制字符", code="invalid_link")
+    try:
+        parsed = urlsplit(text)
+    except ValueError as exc:
+        raise ValidationError(f"链接无法解析: {exc}", code="invalid_link") from exc
+    if parsed.scheme not in {"http", "https"}:
+        raise ValidationError("只支持 http/https 链接", code="invalid_link")
+    if not parsed.hostname:
+        raise ValidationError("链接缺少 host", code="invalid_link")
+    if parsed.username is not None or parsed.password is not None:
+        raise ValidationError("链接不能包含用户名或密码", code="invalid_link")
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValidationError("链接端口无效", code="invalid_link") from exc
+    return text
+
+
+def proxy_path(link_id: str) -> str:
+    return f"/l/{link_id}"
+
+
+def link_dict(link: Link) -> dict[str, Any]:
+    return {
+        "id": link.id,
+        "url": link.url,
+        "title": link.title,
+        "source": link.source,
+        "created_at": link.created_at,
+        "click_count": int(link.click_count),
+        "first_clicked_at": link.first_clicked_at,
+        "last_clicked_at": link.last_clicked_at,
+        "proxy_path": proxy_path(link.id),
+    }
+
+
+async def ensure_link(
+    db: Database, *, url: str, title: str = "", source: str = ""
+) -> tuple[dict[str, Any], bool]:
+    clean_url = validate_url(url)
+    clean_title = (title or "").strip()[:MAX_TITLE_LENGTH]
+    clean_source = (source or "").strip()[:MAX_SOURCE_LENGTH]
+    async with db.write_lock, db.session() as session:
+        existing = await session.scalar(
+            select(Link).where(Link.url == clean_url, Link.source == clean_source)
+        )
+        if existing is not None:
+            if clean_title and not existing.title:
+                existing.title = clean_title
+                await session.commit()
+            return link_dict(existing), False
+        link = Link(
+            id=f"l_{secrets.token_hex(8)}",
+            url=clean_url,
+            title=clean_title,
+            source=clean_source,
+            created_at=now_iso(),
+            click_count=0,
+        )
+        session.add(link)
+        try:
+            await session.commit()
+        except IntegrityError as exc:
+            await session.rollback()
+            existing = await session.scalar(
+                select(Link).where(Link.url == clean_url, Link.source == clean_source)
+            )
+            if existing is None:
+                raise ConflictError("链接登记冲突，请重试", code="link_conflict") from exc
+            return link_dict(existing), False
+        return link_dict(link), True
+
+
+async def get_link(db: Database, link_id: str) -> Link:
+    async with db.session() as session:
+        link = await session.get(Link, link_id)
+    if link is None:
+        raise NotFoundError("链接不存在", code="link_not_found")
+    return link
+
+
+async def record_click(db: Database, link_id: str) -> Link | None:
+    now = now_iso()
+    async with db.write_lock, db.session() as session:
+        result = await session.execute(
+            update(Link)
+            .where(Link.id == link_id)
+            .values(
+                click_count=Link.click_count + 1,
+                first_clicked_at=func.coalesce(Link.first_clicked_at, now),
+                last_clicked_at=now,
+            )
+        )
+        await session.commit()
+        if not getattr(result, "rowcount", 0):
+            return None
+        return await session.get(Link, link_id)
+
+
+async def list_links(
+    db: Database,
+    *,
+    limit: int = 200,
+    offset: int = 0,
+    source: str | None = None,
+) -> dict[str, Any]:
+    limit = max(1, min(limit, 500))
+    offset = max(0, offset)
+    filters = []
+    if source:
+        filters.append(Link.source == source)
+    async with db.session() as session:
+        total = int(
+            (
+                await session.execute(select(func.count()).select_from(Link).where(*filters))
+            ).scalar_one()
+        )
+        result = await session.execute(
+            select(Link)
+            .where(*filters)
+            .order_by(
+                Link.click_count.desc(),
+                Link.last_clicked_at.desc(),
+                Link.created_at.desc(),
+            )
+            .limit(limit)
+            .offset(offset)
+        )
+        items = [link_dict(link) for link in result.scalars()]
+    return {"items": items, "total": total, "limit": limit, "offset": offset}

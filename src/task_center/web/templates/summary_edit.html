@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}编辑总结 · Task Center{% endblock %}
+{% block heading %}编辑总结{% endblock %}
+{% block actions %}<a class="btn ghost" href="/summaries/{{ summary.id }}">返回详情</a>{% endblock %}
+{% block content %}
+<section class="panel planner-form">
+  {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+  <p class="muted small">周期：{{ summary.period_start }} ~ {{ summary.period_end }}（{{ summary.period_kind }}）</p>
+  <form method="post" action="/summaries/{{ summary.id }}/edit">
+    <div class="field">
+      <label for="title">标题</label>
+      <input id="title" name="title" maxlength="200" value="{{ summary.title }}" required>
+    </div>
+    <div class="field">
+      <label for="content">内容（Markdown）</label>
+      <textarea id="content" name="content" rows="20">{{ summary.content }}</textarea>
+    </div>
+    <div class="row">
+      <button class="btn primary" type="submit">保存</button>
+      <a class="btn ghost" href="/summaries/{{ summary.id }}">取消</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

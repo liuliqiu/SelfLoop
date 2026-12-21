@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}出错了 · Task Center{% endblock %}
+{% block heading %}出错了{% endblock %}
+{% block content %}
+<div class="empty">
+  <h2>{{ error.message if error.message is defined else error }}</h2>
+  <p class="muted">状态码 {{ status_code }}</p>
+  <a class="btn primary" href="/">返回概览</a>
+</div>
+{% endblock %}

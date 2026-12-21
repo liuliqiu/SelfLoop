@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html><body>
+<div id="2611.31228" class="panel paper" keywords="steer,confidence,reasoning,error,situ,models,uncertainty,fail,llama,points">
+            <h2 class="title">
+                <a href="https://arxiv.org/abs/2611.31228" target="_blank" title="1/485"><span class="index notranslate">#1</span></a>
+                <a id="title-2611.31228" class="title-link notranslate" href="/arxiv/2611.31228" target="_blank">Language Models Steer on Injected Uncertainty Tokens, but Fail to Self-Monitor In Situ</a>
+                <a id="pdf-2611.31228" class="title-pdf notranslate" onclick="togglePdf('2611.31228', this)" data="https://arxiv.org/pdf/2611.31228">[PDF<sup id="pdf-stars-2611.31228"></sup>]</a>
+                <a id="copy-2611.31228" class="title-copy notranslate" onclick="copyToClipboard('2611.31228')">[Copy]</a>
+                <a id="kimi-2611.31228" class="title-kimi notranslate" onclick="toggleKimi('2611.31228', this)">[Kimi<sup id="kimi-stars-2611.31228"></sup>]</a>
+                <a id="rel-2611.31228" class="title-rel notranslate" onclick="openRelatedPapers('2611.31228')">[REL]</a>
+            </h2>
+            <p id="authors-2611.31228" class="metainfo authors notranslate"><strong>Author</strong>:
+                <a class="author notranslate" href="https://arxiv.org/search/?searchtype=author&amp;query=Daniel Theron" target="_blank">Daniel Theron</a>
+            </p>
+            <p id="summary-2611.31228" class="summary notranslate">Prompting language models to verbalize stepwise numerical confidence during generation is an increasingly popular approach for triggering backtracking and error correction in agentic reasoning. This strategy presupposes two capabilities: (1) in-situ monitoring fidelity (does confidence drop when an error occurs?) and (2) downstream steering control (does an uncertainty token causally steer the model to repair its error?). We evaluated four open-weights models (Qwen2.5-7B, Llama-3.1-8B, Mistral-7B, and Phi-4, 14.7B) across 15,200 math benchmark attempts, isolating 2,017 reasoning errors within each model&#039;s capability frontier. Applying 27,568 counterfactual continuations across these failure points, we demonstrate a consistent decoupling between monitoring and control. On monitoring, all four models fail to detect their own errors. Verbalized confidence does not distinguish mistake steps from sound reasoning, yielding near-chance within-position AUROCs between 0.500 and 0.561. Even at a model&#039;s first reasoning error, trajectory confidence remains saturated at 95.1% to 99.9%, with noticeable drops ($\ge 10$ points) appearing on fewer than 9% of errors in Llama and under 1.6% in the other three models. In contrast, models respond readily to external uncertainty: injecting a low-confidence tag (10%) at the error step significantly increases downstream correction across all models (+3.7 to +22.5 points over format-matched 95% certainty; all $p \le 0.0022$), reaching up to 38.5% under active rethinking instructions. However, injecting doubt onto already-correct steps causes models to discard valid reasoning, reducing solve rates by up to 22.8 points. Inference-time self-correction is thus bottlenecked by in-situ error detection rather than downstream repair capacity: models readily steer toward recovery when prompted with doubt, yet fail to self-monitor during generation.</p>
+            <p id="subjects-2611.31228" class="metainfo subjects"><strong>Subject</strong>:
+                <span class="interact-item" style="margin:0">
+                    <a class="subject-1" href="/arxiv/cs.AI" target="_blank">Artificial Intelligence</a>
+                    <i class="fa fa-plus-circle right-top" onclick="WatchOrExclude('cs.AI', '+', this)" title="Add to watch list" value='cs.AI'></i>
+                    <i class="fa fa-minus-circle right-bottom" onclick="WatchOrExclude('cs.AI', '-', this)" title="Add to exclusion list" value='cs.AI'></i>
+                </span>
+            </p>
+            <p id="date-2611.31228" class="metainfo date"><strong>Publish</strong>: <span class="date-data">2026-11-23 18:58:52 UTC</span></p>
+            <div id="pdf-container-2611.31228" class="pdf-container" style="display:none"></div>
+            <div id="kimi-container-2611.31228" class="kimi-container notranslate" style="display:none"></div>
+            <hr id="fold-2611.31228" onclick="foldPdfKimi('2611.31228', this)" class="hr hr-fold"></hr>
+        </div>
+        
+<div id="2611.31215" class="panel paper" keywords="evidence,exploration,purposeful,spatial,seeking,reasoning,vlms,questions,vision,reason">
+            <h2 class="title">
+                <a href="https://arxiv.org/abs/2611.31215" target="_blank" title="2/485"><span class="index notranslate">#2</span></a>
+                <a id="title-2611.31215" class="title-link notranslate" href="/arxiv/2611.31215" target="_blank">Seeking in Space: Benchmarking Purposeful Active Exploration of Vision-Language Models for Spatial Reasoning</a>
+                <a id="pdf-2611.31215" class="title-pdf notranslate" onclick="togglePdf('2611.31215', this)" data="https://arxiv.org/pdf/2611.31215">[PDF<sup id="pdf-stars-2611.31215"></sup>]</a>
+                <a id="copy-2611.31215" class="title-copy notranslate" onclick="copyToClipboard('2611.31215')">[Copy]</a>
+                <a id="kimi-2611.31215" class="title-kimi notranslate" onclick="toggleKimi('2611.31215', this)">[Kimi<sup id="kimi-stars-2611.31215"></sup>]</a>
+                <a id="rel-2611.31215" class="title-rel notranslate" onclick="openRelatedPapers('2611.31215')">[REL]</a>
+            </h2>
+            <p id="authors-2611.31215" class="metainfo authors notranslate"><strong>Authors</strong>:
+                <a class="author notranslate" href="https://arxiv.org/search/?searchtype=author&amp;query=Xiwei Liu" target="_blank">Xiwei Liu</a>,
+                <a class="author notranslate" href="https://arxiv.org/search/?searchtype=author&amp;query=Yulong Li" target="_blank">Yulong Li</a>,
+                <a class="author notranslate" href="https://arxiv.org/search/?searchtype=author&amp;query=Xuhui Li" target="_blank">Xuhui Li</a>,
+                <a class="author notranslate" href="https://arxiv.org/search/?searchtype=author&amp;query=Xinlin Zhuang" target="_blank">Xinlin Zhuang</a>,
+                <a class="author notranslate" href="https://arxiv.org/search/?searchtype=author&amp;query=Zhixiang Lu" target="_blank">Zhixiang Lu</a>,
+                <a class="author notranslate" href="https://arxiv.org/search/?searchtype=author&amp;query=Haolin Yang" target="_blank">Haolin Yang</a>,
+                <a class="author notranslate" href="https://arxiv.org/search/?searchtype=author&amp;query=Jianxu Chen" target="_blank">Jianxu Chen</a>,
+                <a class="author notranslate" href="https://arxiv.org/search/?searchtype=author&amp;query=Yifan Lu" target="_blank">Yifan Lu</a>,
+                <a class="author notranslate" href="https://arxiv.org/search/?searchtype=author&amp;query=Zhiran Zhang" target="_blank">Zhiran Zhang</a>,
+                <a class="author notranslate" href="https://arxiv.org/search/?searchtype=author&amp;query=Yutong Xie" target="_blank">Yutong Xie</a>
+            </p>
+            <p id="summary-2611.31215" class="summary notranslate">Humans explore unfamiliar spaces with purpose, deciding where to look until they have gathered the evidence a spatial question requires. However, can vision-language models (VLMs), which reason increasingly well over curated images and videos, also seek in space when the evidence is not handed to them? We present ActSpace-Bench, a benchmark of 994 questions across 234 exploration episodes in 72 real-scanned indoor scenes, where a model starts from a single view, navigates real captured frames, and must gather evidence before answering. To assess whether such exploration is purposeful, we introduce a controlled evaluation protocol that fixes each model as the reasoner and compares its own exploration against a same-budget random walk and an oracle route, separating evidence seeking from spatial reasoning. Every question is verified to require exploration and answered from 3D annotations, masked-evidence questions test whether models know when to abstain, and over 95% of sampled questions are confirmed correct by human verification. Evaluations of 23 proprietary, open-weight, and spatially specialized VLMs reveal that the strongest models do seek evidence with purpose but lose much of it to limited memory, whereas weaker and specialized models explore no better than a random walk or fail to reason over the evidence they are given, pointing to memory and evidence-grounded reasoning as the next targets for active spatial intelligence.</p>
+            <p id="subjects-2611.31215" class="metainfo subjects"><strong>Subject</strong>:
+                <span class="interact-item" style="margin:0">
+                    <a class="subject-1" href="/arxiv/cs.AI" target="_blank">Artificial Intelligence</a>
+                    <i class="fa fa-plus-circle right-top" onclick="WatchOrExclude('cs.AI', '+', this)" title="Add to watch list" value='cs.AI'></i>
+                    <i class="fa fa-minus-circle right-bottom" onclick="WatchOrExclude('cs.AI', '-', this)" title="Add to exclusion list" value='cs.AI'></i>
+                </span>
+            </p>
+            <p id="date-2611.31215" class="metainfo date"><strong>Publish</strong>: <span class="date-data">2026-11-23 18:55:44 UTC</span></p>
+            <div id="pdf-container-2611.31215" class="pdf-container" style="display:none"></div>
+            <div id="kimi-container-2611.31215" class="kimi-container notranslate" style="display:none"></div>
+            <hr id="fold-2611.31215" onclick="foldPdfKimi('2611.31215', this)" class="hr hr-fold"></hr>
+        </div>
+        
+</body></html>

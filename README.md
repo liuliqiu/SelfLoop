@@ -1,0 +1,255 @@
+# Task Center
+
+> **SelfLoop 项目说明（P0/P1 基线迁移阶段）**
+>
+> SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：目标是把通用的「周期复盘 + 自动化执行」内核与个人/集成功能（技术雷达、Garmin 健康/跑步、visuals 出图、服务器同步等）通过插件 SPI 与贡献点解耦，让 AI 作为默认引擎进入「意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」闭环。
+>
+> - **当前阶段**：基线迁移 **P0（文档/基线）与 P1（做缝：先解耦、不改行为）**。本仓库当前仍是可运行的 Task Center v0.4.0 基线；包名 `task-center`、Python 模块 `task_center`、CLI、URL 路径与配置键保持兼容，**不重命名**。
+> - **旧项目保持运行**：旧 `task_center`（`/home/omar/code/task_center`）继续按原方式运行与维护；本仓库从旧工作树复制而来，旧单用户数据后续迁移到默认人类账号空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
+> - **许可证**：MIT（见 [LICENSE](LICENSE)），开源范围见 [docs/open-source-scope.md](docs/open-source-scope.md)。
+> - **设计事实来源**：SelfLoop 的新架构决策以 `docs/adr/`（ADR-001 ~ ADR-006）与 `docs/planning/` 下的规划输入为准；`docs/01`–`docs/21` 为旧 Task Center 历史设计，在新 ADR 与旧文档冲突时以新 ADR 为准。术语见 [docs/glossary.md](docs/glossary.md)。
+> - **本次不改业务代码**：`src/task_center/` 保持基线现状，`--full` 安全模式、无鉴权等现状在 ADR-005 中给出迁移目标，尚未实现。
+>
+> 以下为原 Task Center README 内容（安装 / 运行 / 配置 / 开发指导保持不变）。
+
+本地优先的脚本与任务中心：把一条已经跑通的 shell 命令导入为可复用脚本，管理参数与任务，在本地 Web 界面中选择文件/目录并主动执行，然后查看输入、输出、错误和简洁摘要。
+
+> **状态：当前包版本 v0.4.0。** v0.1.0 已实现；v0.1.1 支持 `cd`/解释器/`uv run`/`--help` 参数命名；v0.2.0 增加任务级 cron 定时；v0.2.1 增加报告链接代理、点击统计和结果文件查看；v0.2.2 默认安全阅读模式，新增最新结果页和 Markdown 上传；v0.3.0 增加定时成功策略；v0.4.0 增加周计划、周总结、父总结与可选 AI 汇总（schema v5）。v0.3.0 规划的 gc、备份、通知、指标尚未实现。定时由 `task-center serve` 进程内调度器执行；只在服务运行时生效。复杂 Bash 命令 wrapper、AI 解析器、interval/condition/YAML/自动重试仍待后续版本。`scripts/` 另含独立的技术雷达抓取/周报/服务器结果同步辅助工具。
+
+## 解决什么问题
+
+很多脚本只在终端里跑过一次，路径、参数和历史都散落着。Task Center 把这条链路收敛：
+
+- **从命令到脚本**：粘贴 `rsync ...` 或 `cd ~/code/scripts && python3 x.py ...`，自动识别工作目录、脚本路径、固定选项和参数。
+- **参数化管理**：文本、数字、开关、下拉、文件/目录、多值；可编辑默认值、必填和路径约束。
+- **本地 Web UI**：选择脚本 → 表单自动生成 → 文件/目录选择器 → 命令预览 → 执行。
+- **历史参数**：最近参数组一键填充，单字段提供历史建议。
+- **任务复用**：脚本 + 保存参数 = 任务；可命名、编辑、复制、归档、重跑。
+- **运行记录**：参数、实际 argv、cwd、stdout/stderr、退出码、耗时、错误。
+- **定时**：每个任务可配置一个 5 段 cron；显示下一次运行；错过超过 60 秒不补跑；同任务运行中跳过。
+- **简洁摘要**：成功/失败/超时/取消一行说清；rsync 可从 `--stats` 提取文件数、大小和速度。
+- **报告链接代理**：技术雷达周报链接经 Task Center `/l/{id}` 跳转并计数；`/links` 查看关注内容，`/artifacts` 查看结果文件。
+- **周计划**：周一到周日七列看板；卡片支持 Markdown、层级 tag（工作/生活 + 子标签）、可选时间段；标签 chip 筛选、前后周切换、选择周弹窗、双击就地编辑。
+- **周总结**：每周首次访问自动汇总上一周卡片，按 tag 生成 Markdown；可编辑、重新生成。父总结只能从同级、已结束、无父总结的连续区间创建，避免留下中间未归属总结；详情页以树形展示子总结。
+- **周数据可视化**：独立 `/visuals` 页面读取最近 3–12 周指标，用可选外部 imagekit 生成「体重×跑量 combo」和「按周分组训练次数 counts」两张窗口图；每周只显示技术数字。数据未记录时留空，渲染失败只提示、不影响数据表。
+- **父总结与追加**：创建父总结优先用 AI 按 tag 汇总，AI 不可用时回退规则汇总；可把已结束的相邻总结追加到父总结，由 AI 合并内容（追加必须启用 AI）。
+- **安全阅读模式**：默认只展示「最新结果 / 周计划 / 周总结 / 上传 Markdown / 结果文件 / 链接代理」，定时任务照常运行；用 `--full` 才显示管理页面。
+- **最新结果**：按当前 ISO 周向前查找 `output/<week>/radar-<week>/`，没有则自动回退最近可用周，展示分类文件头信息。
+- **Markdown 上传**：只接受 `.md`/`.markdown`，保存到独立目录，并出现在结果文件根列表。
+- **安全基线**：argv 执行、不用 shell；回环绑定、Origin/Host 校验、拒绝 `Origin: null` 写请求；文件访问限制在允许根目录。
+
+## 快速开始
+
+要求 Python 3.11+、uv 0.11+、macOS/Linux。
+
+```bash
+# 安装依赖（含开发依赖）
+uv sync --all-groups
+
+# 可选：在目标目录生成 task-center.toml 与 var/
+uv run task-center init
+
+# 默认安全阅读模式（最新结果 / 上传 / 结果文件）
+uv run task-center serve --open
+
+# 需要脚本/任务/运行管理等完整页面时
+uv run task-center serve --full --open
+```
+
+以下管理流程需要用 `serve --full` 启动；默认安全模式直接进入「最新结果」。
+
+1. 「导入脚本」粘贴一条命令：
+   ```bash
+   rsync -rltv --progress --stats "/Users/liqiuliu/Pictures/照片导出-2026/" "/Volumes/My Passport/Pictures/照片导出2/"
+   ```
+2. 确认识别结果：`-rltv`/`--progress`/`--stats` 固定，源路径多值，目标目录可不存在；可修改参数显示名、类型和默认值。
+3. 保存脚本「照片备份」。
+4. 点击「立即运行」，用文件选择器选源/目标，或套用最近参数。
+5. 运行结束后查看摘要、stdout、stderr；可把当前参数「保存为任务」以后重跑。
+6. 在任务详情页设置 cron 定时；定时只在 `task-center serve` 运行时生效。
+7. 生成技术雷达周报后，安全模式首页「最新结果」会自动展示最近一周的分类分册；「结果文件」页可查看全部文件。
+8. 需要导入/管理任务或查看运行记录时，用 `serve --full` 启动完整界面。
+
+常用命令：
+
+```bash
+uv run task-center version
+uv run task-center doctor          # 检查配置、目录、数据库、允许根、端口
+uv run task-center serve --no-open --port 8876
+```
+
+## 配置
+
+默认读取当前目录的 `task-center.toml`；`init` 会生成一份。关键配置：
+
+```toml
+[core]
+data_dir = "var"
+timezone = "Asia/Shanghai"
+
+[server]
+host = "127.0.0.1"
+port = 8765
+open_browser = true
+
+[fs]
+# 文件/目录选择器允许访问的根目录
+allowed_roots = ["~", "/Volumes"]
+
+[executor]
+max_parallel = 2
+max_queue = 50
+default_timeout = "1h"
+kill_grace = "5s"
+shutdown_grace = "10s"
+max_log_bytes = 104857600
+
+[scheduler]
+enabled = true
+tick_seconds = 5
+batch_size = 50
+missed_grace_seconds = 60
+
+[artifacts]
+# 结果文件查看页的只读根目录；默认技术雷达输出
+roots = ["var/radar"]
+# Markdown 上传的独立目录；会自动显示在“结果文件”根列表
+upload_dir = "var/radar-uploads"
+max_preview_bytes = 1048576
+upload_max_bytes = 10485760
+
+[ai]
+# 周计划父总结的可选 AI 汇总；默认关闭，不产生外发请求
+enabled = false
+provider = "openai"
+base_url = "https://api.openai.com/v1"
+model = ""
+api_key_env = "TASK_CENTER_AI_API_KEY"
+timeout_seconds = 60
+max_input_chars = 48000
+max_output_tokens = 4000
+temperature = 0.2
+prompt_version = "planner-parent-v1"
+
+[visuals]
+# 独立 /visuals 页面的可选出图工具；不配置也能启动，只是页面提示无法出图
+imagekit_path = "~/code/ai_image"
+output_dir = "output/visuals"
+```
+
+- 需要选择 `/mnt`、`/media` 等路径时加入 `allowed_roots` 并重启。
+- `/visuals` 需要外部 imagekit 与 Node；可用 `TASK_CENTER_IMAGEKIT_PATH`、`TASK_CENTER_VISUALS_OUTPUT_DIR` 覆盖配置。图片按指标哈希缓存，页面「重新生成」强制刷新。
+- 结果文件页只读，且只允许 `[artifacts].roots` 下的 Markdown/JSON/文本文件。
+- 默认安全模式只开放 `/results`、`/planner`、`/summaries`、`/visuals`、`/uploads`、`/artifacts`、`/api/v1/links`、`/l/{id}`；其他页面直接返回 404。`--full` 显示完整管理页面，但不改变调度器。
+- 定时只在 `task-center serve` 运行时生效；笔记本休眠/关机等同于停机，超过 `missed_grace_seconds` 不补跑。
+- 当前版本无用户鉴权，默认只监听回环地址；不要直接暴露到公网。默认安全模式进一步隐藏管理页面，但 API 仍依靠 Host/Origin 校验阻止跨站写请求。
+- 任务以当前用户身份、argv 形式执行；不支持 shell 管道/重定向/变量/未引用通配符。
+- 任务继承服务进程环境；暂不提供自定义 env UI。
+
+## 技术雷达（可选辅助工具）
+
+`scripts/` 下有一个独立于 Task Center 运行时的抓取/周报工具：抓取 GitHub Trending、AI Index、稀土掘金、Hacker News、Product Hunt、知乎热榜、华尔街见闻最多阅读榜、财联社、凤凰网，以及中指云百城新建/二手住宅价格指数（月度），保存原始响应与 Markdown 源文档，并按五个分类生成周报和过程文档。
+
+```bash
+# 每日抓取（也可逐个运行 scripts/fetch/fetch_*.py）
+uv run python scripts/fetch/fetch_daily.py
+
+# 每月抓取中指云房价指数（不进入每日任务）
+uv run python scripts/fetch/fetch_monthly.py
+
+# 生成上一周周报 + 过程文档
+uv run python scripts/report_weekly.py --week last
+
+# 从服务器同步结果到 var/radar-server（output/markdown/raw/inputs，不复制数据库）
+uv run python scripts/sync_radar.py
+
+# 从同步文件夹生成周报（不读 SQLite）
+uv run python scripts/report_weekly.py \
+  --input-dir var/radar-server --output-dir var/radar/output --week 2026-W46
+
+# 启用 Task Center 链接代理：先启动服务，再生成报告
+uv run task-center serve --no-open
+uv run python scripts/report_weekly.py --week last
+```
+
+数据默认写入 `var/radar/`；分类与目录配置见 [tech-radar.toml](tech-radar.toml)，用法见 [scripts/README.md](scripts/README.md) 和 [文档 13](docs/13-tech-radar.md)。来源分为榜单型 `list` 与内容型 `content`（目前中指云、易车）；内容型可选 OpenAI-compatible AI 摘要（默认关闭，失败回退规则摘要），周报链接指向抓取 Markdown。月度源包含中指云百城房价和易车新能源零售品牌/车企榜，易车输出品牌排行、车企排行与子品牌份额（份额分母为榜单内合计）。GitHub 无法直连时，可用 `.env` 的 `TECH_RADAR_PROXY_ENABLED` / `TECH_RADAR_PROXY_URL` 控制代理，用 `tech-radar.local.toml` 配置 SSH SOCKS5 自动隧道；也可在可直连的服务器上使用 `--no-proxy` 运行。服务器结果用 `scripts/sync_radar.py` 回传到 `var/radar-server/`，默认只同步结果文件和便携 `inputs/`、不复制 SQLite；本地周报可用 `--input-dir` 直接读取同步文件夹，并按历史周报抑制重复内容、标注数据周期，默认不按长度分节；输出为 `radar-<week>.md` 总览和 `radar-<week>/` 下的分类分册（如 `AI 算法.md`、`财经.md`）。Task Center 运行时，榜单型周报链接会写入代理 URL，并可用于点击反馈；内容型链接使用 `/artifacts/view`，需 `artifacts.roots` 覆盖数据目录；服务不可用时自动保留原始链接并给出 warning；过程文档始终保留原始链接。结果文件可在 Task Center「结果文件」页只读查看。设计见 [文档 16](docs/16-report-generation-v2.md)。
+
+## 文档
+
+设计文档是项目的唯一事实来源。**v0.1.0 以文档 10 为准，v0.2.0 定时以文档 14 为准，v0.2.1 链接代理以文档 15 为准，v0.2.2 安全阅读模式以文档 17 为准，v0.4.0 周计划/周总结以文档 18 为准**；03–07 描述长期方向。
+
+| 文档 | 内容 |
+| --- | --- |
+| [docs/10 v0.1.0 设计](docs/10-v0.1.0-design.md) | **v0.1.0 基础设计**：验收、实现状态与已知差异 |
+| [docs/README.md](docs/README.md) | 索引、术语、设计先行规则 |
+| [01 需求](docs/01-requirements.md) | 长期目标、范围、用户故事、验收标准 |
+| [02 架构](docs/02-architecture.md) | 长期架构、组件、技术选型、设计决策 |
+| [03 任务定义](docs/03-task-definition.md) | v0.2+ YAML 清单、参数、环境变量、校验 |
+| [04 调度与触发器](docs/04-scheduling-and-triggers.md) | 长期 cron/interval/condition 语义 |
+| [14 v0.2.0 最小定时](docs/14-v0.2.0-scheduling.md) | **v0.2.0**：任务级 cron、进程内调度器、schema v2 |
+| [15 v0.2.1 链接代理与结果文件](docs/15-v0.2.1-link-proxy-and-artifacts.md) | **v0.2.1**：`/l/{id}` 代理、点击统计、`/artifacts`、schema v3 |
+| [05 执行与可观测性](docs/05-execution-and-observability.md) | 长期执行、日志、重试、汇总 |
+| [06 数据模型](docs/06-data-model.md) | 长期表结构、状态机、事务 |
+| [07 接口](docs/07-interfaces.md) | 长期配置、CLI、HTTP API |
+| [08 开发指南](docs/08-development.md) | 环境、测试、代码规范、Git 流程 |
+| [09 路线图](docs/09-roadmap.md) | 版本节奏、验收标准、风险 |
+| [11 命令导入增强](docs/11-command-import-enhancement.md) | v0.1.1 cd 前缀、解释器脚本、uv run 与 --help 参数命名 |
+| [12 Bash wrapper 与 AI 解析器](docs/12-ai-parser-and-shell-wrapper.md) | 复杂命令包装、AI 生成解析插件的设计与安全约束 |
+| [13 技术雷达](docs/13-tech-radar.md) | 独立抓取/文件归档/周报/过程文档工具 |
+| [16 周报 v2](docs/16-report-generation-v2.md) | 文件输入、进展过滤、周期标注、分节、点击反馈 |
+| [17 v0.2.2 安全阅读模式](docs/17-v0.2.2-reader-mode.md) | **v0.2.2**：默认安全模式、最新结果页、Markdown 上传、`--full` |
+| [18 v0.4.0 周计划与周总结](docs/18-v0.4.0-weekly-planner.md) | **v0.4.0**：周看板、周总结、父总结连续区间、追加、AI 汇总、schema v5 |
+| [19 最近周数据可视化](docs/19-weekly-visuals.md) | **v0.4.1**：独立 `/visuals` 页面、planner 指标 → imagekit 场景、缓存与降级 |
+
+贡献者与 AI Agent 还必须阅读 [AGENTS.md](AGENTS.md)。
+
+## 项目结构
+
+```text
+.
+├── AGENTS.md
+├── README.md
+├── pyproject.toml
+├── uv.lock
+├── docs/
+├── scripts/              # 技术雷达辅助工具（独立于运行时）
+├── tech-radar.toml       # 技术雷达路径/抓取/分类配置
+├── src/task_center/
+│   ├── api/              # FastAPI app、JSON API、页面
+│   ├── parsing/          # 命令解析、参数校验、模板渲染
+│   ├── storage/          # SQLAlchemy 模型与 SQLite
+│   ├── executor/         # 子进程、日志、超时/取消、摘要
+│   ├── services/         # 脚本/任务/运行/文件选择/链接/结果文件/最新结果/上传/周计划/周总结/周数据可视化
+│   ├── web/              # Jinja2 模板 + CSS/JS
+│   └── cli/              # init/serve/doctor/version
+├── tests/                # unit / api
+└── var/                  # 运行时数据（忽略）
+```
+
+## 开发
+
+```bash
+uv sync --all-groups
+uv run task-center version
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy src scripts
+uv run pytest
+```
+
+v0.1.0 前端为 Jinja2 + 原生 JS/CSS，无 Node 构建。详细约定见 [docs/08-development.md](docs/08-development.md)。
+
+### 已知差异（v0.1.0）
+
+- 导入向导的槽位角色（固定 ↔ 参数/开关）目前只读；参数定义可编辑，需要不同命令结构时重新导入。
+- 复杂 Bash 管道/重定向暂不能导入；Bash wrapper 与 AI 解析器已设计但未实现（见文档 12）。
+- 「运行并同时保存任务」拆成「运行」和「保存为任务」两个入口。
+- 暂无自动清理/备份/通知/调度；详见文档 10 §17.2。
+
+## 设计先行
+
+任何行为变更都必须先更新 `docs/`，再实现代码；脚本/参数模型、API 路径、状态枚举和配置项属于公开契约。v0.1.0 的详细设计、工作拆分和验收标准见 [docs/10-v0.1.0-design.md](docs/10-v0.1.0-design.md)。
+
+## 许可证
+
+MIT（见 [LICENSE](LICENSE)；SelfLoop 开源范围见 [docs/open-source-scope.md](docs/open-source-scope.md)）。

@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}导入脚本 · Task Center{% endblock %}
+{% block heading %}导入脚本{% endblock %}
+{% block actions %}<a class="btn ghost" href="/scripts">返回脚本</a>{% endblock %}
+{% block content %}
+<section class="panel">
+  <div class="field">
+    <label for="command">粘贴一条已经跑通的命令</label>
+    <textarea id="command" rows="4" spellcheck="false" placeholder='rsync -rltv --progress --stats "/Users/me/Pictures/照片导出-2026/" "/Volumes/My Passport/Pictures/照片导出2/"'></textarea>
+    <p class="hint">v0.1.0 只支持单条命令；不支持管道、重定向、变量、通配符（引号内的通配符会原样传递）。</p>
+  </div>
+  <div class="row">
+    <button class="btn primary" id="parse-button" type="button">解析命令</button>
+    <label class="check">
+      <input type="checkbox" id="introspect-help">
+      读取 --help 识别参数
+    </label>
+    <span class="muted small" id="parse-status"></span>
+  </div>
+  <p class="hint">
+    勾选后会运行脚本的 --help（可能触发启动代码或 uv 环境同步）；仅命名命令中已有的带值选项，开关保持固定。
+  </p>
+  <div class="alert error" id="parse-error" hidden></div>
+</section>
+
+<section class="panel" id="parse-result" hidden>
+  <div class="panel-head">
+    <h2>解析结果</h2>
+    <span id="recipe-badge" class="pill"></span>
+  </div>
+  <div id="parse-warnings" class="alert warn" hidden></div>
+  <div id="parse-notes" class="hint" hidden></div>
+  <div id="slots" class="slots"></div>
+
+  <h3>参数</h3>
+  <div id="param-editor" class="param-editor"></div>
+
+  <h3>脚本信息</h3>
+  <div class="form-grid">
+    <div class="field">
+      <label for="script-name">名称 *</label>
+      <input id="script-name" type="text" maxlength="128">
+    </div>
+    <div class="field">
+      <label for="script-description">描述</label>
+      <input id="script-description" type="text" maxlength="2000">
+    </div>
+    <div class="field">
+      <label for="script-cwd">工作目录 *</label>
+      <div class="input-with-button">
+        <input id="script-cwd" type="text" value="{{ default_cwd }}">
+        <button class="btn small" type="button" id="choose-cwd">选择</button>
+      </div>
+      <p class="hint">相对路径脚本会自动尝试项目根目录；如仍找不到，请修改工作目录后重新解析。</p>
+    </div>
+    <div class="field">
+      <label for="script-timeout">超时（秒）</label>
+      <input id="script-timeout" type="number" min="0" value="{{ default_timeout }}">
+    </div>
+  </div>
+  <div class="row">
+    <button class="btn primary" id="save-button" type="button">保存脚本</button>
+    <span class="muted small" id="save-status"></span>
+  </div>
+</section>
+
+<div id="import-data" data-default-cwd="{{ default_cwd }}" data-default-timeout="{{ default_timeout }}"></div>
+{% endblock %}
+{% block scripts %}
+<script src="/static/fs_picker.js" defer></script>
+<script src="/static/import.js" defer></script>
+{% endblock %}

@@ -1,0 +1,597 @@
+{
+  "meta": {
+    "version": "2026-11-08",
+    "note": "一级分组：company=车企（二级为品牌）；foreign_brand=外资品牌（二级为合资/子品牌，children 为空表示单级）。聚合以 master_id / brand_id 为准。",
+    "caliber": "品牌口径；比亚迪拆王朝/海洋；鸿蒙智行按车型明细拆到赛力斯/上汽/奇瑞/北汽；尊界与长尾品牌归其他",
+    "unit": "辆"
+  },
+  "groups": [
+    {
+      "id": "byd",
+      "name": "比亚迪集团",
+      "kind": "company",
+      "children": [
+        {
+          "name": "王朝",
+          "source": "serial",
+          "from_master": 15,
+          "channel": "王朝"
+        },
+        {
+          "name": "海洋",
+          "source": "serial",
+          "from_master": 15,
+          "channel": "海洋"
+        },
+        {
+          "name": "方程豹",
+          "master_ids": [
+            732
+          ]
+        },
+        {
+          "name": "腾势",
+          "master_ids": [
+            175
+          ]
+        },
+        {
+          "name": "仰望",
+          "master_ids": [
+            689
+          ]
+        },
+        {
+          "name": "其他",
+          "source": "serial",
+          "from_master": 15,
+          "channel": "其他"
+        }
+      ]
+    },
+    {
+      "id": "leapmotor",
+      "name": "零跑",
+      "kind": "company",
+      "master_ids": [
+        301
+      ],
+      "children": []
+    },
+    {
+      "id": "geely",
+      "name": "吉利汽车集团",
+      "kind": "company",
+      "children": [
+        {
+          "name": "吉利银河",
+          "master_ids": [
+            726
+          ]
+        },
+        {
+          "name": "极氪",
+          "master_ids": [
+            450
+          ]
+        },
+        {
+          "name": "领克",
+          "master_ids": [
+            267
+          ]
+        },
+        {
+          "name": "吉利汽车",
+          "master_ids": [
+            34
+          ]
+        }
+      ]
+    },
+    {
+      "id": "tesla",
+      "name": "特斯拉",
+      "kind": "company",
+      "master_ids": [
+        189
+      ],
+      "children": []
+    },
+    {
+      "id": "saic",
+      "name": "上汽集团",
+      "kind": "company",
+      "children": [
+        {
+          "name": "五菱",
+          "master_ids": [
+            48
+          ],
+          "brand_ids": [
+            10059
+          ]
+        },
+        {
+          "name": "MG",
+          "master_ids": [
+            79
+          ]
+        },
+        {
+          "name": "尚界",
+          "source": "serial",
+          "from_master": 779,
+          "serial_tag": "SAIC尚界"
+        },
+        {
+          "name": "华境",
+          "master_ids": [
+            872
+          ]
+        },
+        {
+          "name": "智己",
+          "master_ids": [
+            439
+          ]
+        },
+        {
+          "name": "荣威",
+          "master_ids": [
+            78
+          ]
+        },
+        {
+          "name": "宝骏",
+          "master_ids": [
+            157
+          ]
+        }
+      ]
+    },
+    {
+      "id": "li",
+      "name": "理想",
+      "kind": "company",
+      "master_ids": [
+        309
+      ],
+      "children": []
+    },
+    {
+      "id": "changan",
+      "name": "长安汽车",
+      "kind": "company",
+      "children": [
+        {
+          "name": "长安启源",
+          "master_ids": [
+            740
+          ]
+        },
+        {
+          "name": "深蓝",
+          "master_ids": [
+            658
+          ]
+        },
+        {
+          "name": "阿维塔",
+          "master_ids": [
+            619
+          ]
+        },
+        {
+          "name": "长安",
+          "master_ids": [
+            136
+          ]
+        },
+        {
+          "name": "长安欧尚",
+          "master_ids": [
+            159
+          ]
+        }
+      ]
+    },
+    {
+      "id": "xpeng",
+      "name": "小鹏",
+      "kind": "company",
+      "master_ids": [
+        297
+      ],
+      "children": []
+    },
+    {
+      "id": "xiaomi",
+      "name": "小米",
+      "kind": "company",
+      "master_ids": [
+        702
+      ],
+      "children": []
+    },
+    {
+      "id": "chery",
+      "name": "奇瑞集团",
+      "kind": "company",
+      "children": [
+        {
+          "name": "奇瑞风云",
+          "master_ids": [
+            827
+          ]
+        },
+        {
+          "name": "智界",
+          "source": "serial",
+          "from_master": 779,
+          "serial_tag": "LUXEED智界"
+        },
+        {
+          "name": "iCAR",
+          "master_ids": [
+            743
+          ]
+        },
+        {
+          "name": "捷途山海",
+          "master_ids": [
+            845
+          ]
+        },
+        {
+          "name": "捷途",
+          "master_ids": [
+            296
+          ]
+        },
+        {
+          "name": "星途",
+          "master_ids": [
+            316
+          ]
+        }
+      ]
+    },
+    {
+      "id": "gac",
+      "name": "广汽集团",
+      "kind": "company",
+      "children": [
+        {
+          "name": "埃安",
+          "master_ids": [
+            295
+          ]
+        },
+        {
+          "name": "广汽传祺",
+          "master_ids": [
+            147
+          ]
+        },
+        {
+          "name": "广汽昊铂",
+          "master_ids": [
+            754
+          ]
+        }
+      ]
+    },
+    {
+      "id": "seres",
+      "name": "赛力斯集团",
+      "kind": "company",
+      "children": [
+        {
+          "name": "问界",
+          "source": "serial",
+          "from_master": 779,
+          "serial_tag": "AITO问界"
+        },
+        {
+          "name": "蓝电",
+          "master_ids": [
+            737
+          ]
+        }
+      ]
+    },
+    {
+      "id": "nio",
+      "name": "蔚来集团",
+      "kind": "company",
+      "children": [
+        {
+          "name": "蔚来",
+          "master_ids": [
+            266
+          ]
+        },
+        {
+          "name": "乐道",
+          "master_ids": [
+            757
+          ]
+        },
+        {
+          "name": "萤火虫",
+          "master_ids": [
+            804
+          ]
+        }
+      ]
+    },
+    {
+      "id": "baic",
+      "name": "北汽集团",
+      "kind": "company",
+      "children": [
+        {
+          "name": "极狐",
+          "master_ids": [
+            289
+          ]
+        },
+        {
+          "name": "北京越野",
+          "master_ids": [
+            163
+          ]
+        },
+        {
+          "name": "北京汽车",
+          "master_ids": [
+            195
+          ]
+        },
+        {
+          "name": "享界",
+          "source": "serial",
+          "from_master": 779,
+          "serial_tag": "STELATO享界"
+        }
+      ]
+    },
+    {
+      "id": "greatwall",
+      "name": "长城汽车",
+      "kind": "company",
+      "children": [
+        {
+          "name": "哈弗",
+          "master_ids": [
+            196
+          ]
+        },
+        {
+          "name": "坦克",
+          "master_ids": [
+            453
+          ]
+        },
+        {
+          "name": "魏牌",
+          "master_ids": [
+            270
+          ]
+        },
+        {
+          "name": "欧拉",
+          "master_ids": [
+            305
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dongfeng",
+      "name": "东风集团",
+      "kind": "company",
+      "children": [
+        {
+          "name": "岚图",
+          "master_ids": [
+            402
+          ]
+        },
+        {
+          "name": "东风奕派",
+          "master_ids": [
+            759
+          ]
+        },
+        {
+          "name": "东风风神",
+          "master_ids": [
+            141
+          ]
+        },
+        {
+          "name": "东风风行",
+          "master_ids": [
+            115
+          ]
+        },
+        {
+          "name": "启辰",
+          "master_ids": [
+            156
+          ]
+        }
+      ]
+    },
+    {
+      "id": "faw",
+      "name": "中国一汽",
+      "kind": "company",
+      "children": [
+        {
+          "name": "奔腾",
+          "master_ids": [
+            59
+          ]
+        },
+        {
+          "name": "红旗",
+          "master_ids": [
+            58
+          ]
+        }
+      ]
+    },
+    {
+      "id": "toyota",
+      "name": "丰田",
+      "kind": "foreign_brand",
+      "company": "丰田汽车",
+      "children": [
+        {
+          "name": "一汽丰田",
+          "master_ids": [
+            7
+          ],
+          "brand_ids": [
+            10020
+          ]
+        },
+        {
+          "name": "广汽丰田",
+          "master_ids": [
+            7
+          ],
+          "brand_ids": [
+            20057
+          ]
+        }
+      ]
+    },
+    {
+      "id": "buick",
+      "name": "别克",
+      "kind": "foreign_brand",
+      "company": "通用汽车",
+      "master_ids": [
+        127
+      ],
+      "children": []
+    },
+    {
+      "id": "volkswagen",
+      "name": "大众",
+      "kind": "foreign_brand",
+      "company": "大众集团",
+      "children": [
+        {
+          "name": "上汽大众",
+          "master_ids": [
+            8
+          ],
+          "brand_ids": [
+            20065
+          ]
+        },
+        {
+          "name": "一汽-大众",
+          "master_ids": [
+            8
+          ],
+          "brand_ids": [
+            10015
+          ]
+        },
+        {
+          "name": "大众安徽",
+          "master_ids": [
+            8
+          ],
+          "brand_ids": [
+            21108
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mazda",
+      "name": "马自达",
+      "kind": "foreign_brand",
+      "company": "马自达",
+      "master_ids": [
+        18
+      ],
+      "children": []
+    },
+    {
+      "id": "nissan",
+      "name": "日产",
+      "kind": "foreign_brand",
+      "company": "日产",
+      "master_ids": [
+        30
+      ],
+      "children": []
+    },
+    {
+      "id": "audi",
+      "name": "奥迪",
+      "kind": "foreign_brand",
+      "company": "大众集团",
+      "children": [
+        {
+          "name": "一汽奥迪",
+          "master_ids": [
+            9
+          ],
+          "brand_ids": [
+            10000
+          ]
+        },
+        {
+          "name": "奥迪AUDI",
+          "master_ids": [
+            819
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mercedes",
+      "name": "奔驰",
+      "kind": "foreign_brand",
+      "company": "梅赛德斯-奔驰集团",
+      "master_ids": [
+        2
+      ],
+      "children": []
+    },
+    {
+      "id": "bmw",
+      "name": "宝马",
+      "kind": "foreign_brand",
+      "company": "宝马集团",
+      "master_ids": [
+        3
+      ],
+      "children": []
+    },
+    {
+      "id": "honda",
+      "name": "本田",
+      "kind": "foreign_brand",
+      "company": "本田",
+      "master_ids": [
+        26
+      ],
+      "children": []
+    }
+  ],
+  "other": {
+    "name": "其他",
+    "mode": "remainder",
+    "note": "尊界与未列长尾品牌；尊界不单列"
+  }
+}

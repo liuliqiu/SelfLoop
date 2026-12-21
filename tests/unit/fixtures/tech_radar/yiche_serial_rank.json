@@ -1,0 +1,16 @@
+{
+  "status": "1",
+  "message": "成功",
+  "data": {
+    "count": 7,
+    "list": [
+      {"serialId": 1, "serialName": "秦PLUS", "num": "600", "masterId": 15, "modelTagsStatic": "比亚迪/轿车/插电混动"},
+      {"serialId": 2, "serialName": "海鸥", "num": "400", "masterId": 15, "modelTagsStatic": "比亚迪/轿车/纯电动"},
+      {"serialId": 3, "serialName": "新车型", "num": "100", "masterId": 15, "modelTagsStatic": "比亚迪/轿车/纯电动"},
+      {"serialId": 4, "serialName": "问界M9", "num": "200", "masterId": 779, "modelTagsStatic": "AITO问界/SUV/增程式"},
+      {"serialId": 5, "serialName": "尚界H5", "num": "50", "masterId": 779, "modelTagsStatic": "SAIC尚界/SUV/纯电动"},
+      {"serialId": 6, "serialName": "智界S7", "num": "40", "masterId": 779, "modelTagsStatic": "LUXEED智界/轿车/纯电动"},
+      {"serialId": 7, "serialName": "享界S9", "num": "10", "masterId": 779, "modelTagsStatic": "STELATO享界/轿车/纯电动"}
+    ]
+  }
+}

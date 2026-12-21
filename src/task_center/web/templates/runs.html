@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}运行记录 · Task Center{% endblock %}
+{% block heading %}运行记录{% endblock %}
+{% block content %}
+<form class="filter-bar" method="get" action="/runs">
+  <select name="status">
+    <option value="">全部状态</option>
+    {% for value in ['queued','running','success','failed','timed_out','cancelled','interrupted'] %}
+    <option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ value|status_label }}</option>
+    {% endfor %}
+  </select>
+  {% if script_id %}<input type="hidden" name="script_id" value="{{ script_id }}">{% endif %}
+  {% if task_id %}<input type="hidden" name="task_id" value="{{ task_id }}">{% endif %}
+  <button class="btn" type="submit">筛选</button>
+  <span class="muted small">共 {{ total }} 条</span>
+</form>
+
+{% if runs %}
+<table class="table">
+  <thead><tr><th>状态</th><th>脚本 / 任务</th><th>开始</th><th>耗时</th><th>退出码</th><th>摘要</th><th></th></tr></thead>
+  <tbody>
+  {% for run in runs %}
+    <tr>
+      <td><span class="badge {{ run.status|status_class }}">{{ run.status|status_label }}</span></td>
+      <td>
+        <a class="strong" href="/runs/{{ run.id }}">{{ run.script_name }}</a>
+        {% if run.task_name %}<div class="muted small">{{ run.task_name }}</div>{% endif %}
+        {% if run.requested_from == 'schedule' %}<span class="pill">定时</span>{% endif %}
+      </td>
+      <td>{{ run.created_at|local }}</td>
+      <td>{{ run.duration_ms|duration }}</td>
+      <td>{{ run.exit_code if run.exit_code is not none else '—' }}</td>
+      <td class="summary-cell">{{ run.summary_text or '—' }}</td>
+      <td><a class="btn small ghost" href="/runs/{{ run.id }}">详情</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+<div class="pager">
+  {% if offset > 0 %}
+  <a class="btn small" href="/runs?offset={{ [offset - limit, 0]|max }}{% if status %}&status={{ status }}{% endif %}{% if script_id %}&script_id={{ script_id }}{% endif %}{% if task_id %}&task_id={{ task_id }}{% endif %}">上一页</a>
+  {% endif %}
+  {% if offset + limit < total %}
+  <a class="btn small" href="/runs?offset={{ offset + limit }}{% if status %}&status={{ status }}{% endif %}{% if script_id %}&script_id={{ script_id }}{% endif %}{% if task_id %}&task_id={{ task_id }}{% endif %}">下一页</a>
+  {% endif %}
+</div>
+{% else %}
+<div class="empty"><p>没有符合条件的运行。</p></div>
+{% endif %}
+{% endblock %}

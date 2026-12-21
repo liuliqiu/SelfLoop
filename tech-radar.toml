@@ -1,0 +1,99 @@
+# 技术雷达独立工具配置（不参与 Task Center 运行时）
+#
+# 路径解析：
+# - home 相对本配置文件所在目录；
+# - raw_dir / markdown_dir / output_dir / database 相对 home，也可写绝对路径。
+
+[paths]
+home = "var/radar"
+raw_dir = "raw"
+markdown_dir = "markdown"
+inputs_dir = "inputs"
+output_dir = "output"
+database = "radar.db"
+
+[fetch]
+timeout_seconds = 20
+retries = 2
+delay_seconds = 1.0
+
+[proxy]
+# 是否启用代理和代理地址由 .env 控制：
+# TECH_RADAR_PROXY_ENABLED=true
+# TECH_RADAR_PROXY_URL=socks5h://127.0.0.1:1081
+hosts = [
+  "github.com", "*.github.com", "githubusercontent.com", "*.githubusercontent.com",
+  "huggingface.co", "*.huggingface.co",
+]
+auto_start = false
+ssh_target = ""
+ssh_command = "ssh"
+ssh_options = [
+  "-o", "BatchMode=yes",
+  "-o", "ExitOnForwardFailure=yes",
+  "-o", "ConnectTimeout=10",
+  "-o", "ServerAliveInterval=30",
+  "-o", "ServerAliveCountMax=3",
+]
+startup_timeout = 10.0
+
+[ai]
+# 内容型来源（目前只有中指云）的可选 AI 摘要；默认关闭。
+# 密钥放 .env：TECH_RADAR_AI_API_KEY=...
+enabled = false
+provider = "openai"
+base_url = "https://api.openai.com/v1"
+model = ""
+api_key_env = "TECH_RADAR_AI_API_KEY"
+timeout_seconds = 60
+max_input_chars = 24000
+max_output_tokens = 500
+temperature = 0.2
+prompt_version = "content-summary-v1"
+
+[yiche]
+# 默认目标为上一个自然月；可写 YYYY-MM 补抓，或用 TECH_RADAR_YICHE_MONTH 覆盖。
+month = "latest"
+
+[report]
+# 相对本配置文件所在目录
+taxonomy_file = "scripts/tech_radar/taxonomy.toml"
+per_category = 20
+per_source = 8
+# 单个分类超过该条数时拆成多个小节；0 表示不拆分。
+max_items_per_section = 0
+# 读取前 N 周历史周报，判断哪些内容已经展示过。
+history_weeks = 12
+# 点击反馈对分类配额的最大调整幅度（0 表示关闭）。
+feedback_weight = 0.15
+# suppress：抑制重复内容；include：保留并标注重复。
+repeat_policy = "suppress"
+
+[sync]
+# 从服务器回传结果：只读远端，不复制 radar.db，不删除本地文件。
+# ssh_target 留空时复用 [proxy].ssh_target。
+ssh_target = ""
+remote_home = "~/code/task_center/var/radar/"
+local_home = "var/radar-server"
+include = ["output", "markdown", "raw", "inputs"]
+timeout_seconds = 300
+# 可选；默认复用 [proxy].ssh_command / [proxy].ssh_options。
+# ssh_command = "ssh"
+# ssh_options = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+
+[sources]
+# 每日源；月度源 cih_index 由 scripts/fetch/fetch_monthly.py 显式抓取。
+enabled = [
+  "github_trending",
+  "ai_index",
+  "cool_papers",
+  "modelscope_papers",
+  "huggingface_papers",
+  "juejin",
+  "hacker_news",
+  "product_hunt",
+  "zhihu",
+  "wallstreetcn",
+  "cls",
+  "ifeng",
+]
