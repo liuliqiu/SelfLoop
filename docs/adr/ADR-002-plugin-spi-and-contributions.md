@@ -104,6 +104,17 @@ config_schema = "review"
 - 周总结 `services/planner_summaries.py` 不再直接依赖 `services.health`，只通过 `review_sections` 收集区块；无 provider（例如 `clear_review_section_providers()`）时优雅降级，仍生成 `## 本周数据` 但不含健康/跑步行。provider 抛异常时记录日志并跳过，不拖垮周总结。
 - 禁用方式：测试/嵌入式可通过 `clear_review_section_providers()` 禁用到下次 `reset_review_section_providers()`；调用 `reset_review_section_providers()` 恢复默认内置 provider。现有配置键、URL、CLI 不变。
 
+### 2.8 P1 落地：`JobHandler`（最小缝）
+
+- 模块：`task_center.jobs`（无循环依赖，可独立导入）。
+  - `JobContext` dataclass：`job_id`、`handler_id`、`task_id`、`script_id`、`cron`、`scheduled_for`、`next_run_at`、`trigger_time`、`timezone`、`allow_dangerous`、`last_fire_at`，以及 `db`、`config`、`executor`、`task`、`script`、`schedule` 上下文引用；
+  - `JobResult` dataclass：`status`（`success`/`skipped`/`error`）、`outcome`、`run_id`、`message`、`disable_schedule`；
+  - `JobHandler` Protocol：`async def run(ctx: JobContext) -> JobResult`；
+  - `JobHandlerRegistry`：`register(handler_id, handler)`、`get`、`list`、`clear`、`reset`；模块级 API 为 `register_job_handler`、`get_job_handler`、`list_job_handlers`、`clear_job_handlers`、`reset_job_handlers`。
+- 默认内置 handler：`automation.argv`（`AutomationArgvJobHandler`），调用公开 `runs.has_active_task` / `runs.create_run` 服务，保持现有 Task 定时行为：`requested_from="schedule"`、运行中跳过、`allow_dangerous` 确认、队列满/被拒绝/未知异常的既有错误与禁用语义、成功后 `record_success` 与日志完全一致。
+- 调度器（`scheduler/manager.py`）不再直接创建 Run：tick 解析到期 schedule → 构造 `JobContext` → 通过 `handler_id_for_schedule(schedule)` 取 handler（默认为 `automation.argv`；当前不改数据库 schema，schedule 对象可选暴露 `handler_id` 字段即可覆盖）→ 调用 `handler.run(ctx)` → 按 `JobResult` 应用现有的成功/跳过/错误/禁用策略。未知 handler id 记录错误并禁用该 schedule；handler 抛异常被捕获，不拖垮 tick，并按既有“调度内部错误”语义处理。
+- 未来插件接入：在插件 `contributions.job_handlers` 中声明 handler id，启动时调用 `register_job_handler(handler_id, handler_instance)`；handler 只通过公开服务接口读写数据，不直接写 SQL/起子进程。现有 Task cron 配置、URL、CLI、状态机与 queued/running/executor 逻辑均不变。
+
 ## 3. 后果
 
 - P1：定义 `ReviewSectionProvider`、`JobHandler` 协议；把周总结的 Garmin 健康行/跑步动态改为贡献点；调度器改为调用 handler 而非仅 `Task`（保持现有任务行为一致）；加 import 扫描测试与“无 Garmin/visuals 插件也能启动”的基线测试（先用开关模拟）。
