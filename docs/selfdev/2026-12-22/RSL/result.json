@@ -1,0 +1,21 @@
+{
+  "task": "RSL",
+  "traceId": "run-20261221182844-4c2dbe",
+  "outcome": "success",
+  "turns": 8,
+  "tokens": {
+    "input": 68820,
+    "output": 1713
+  },
+  "costUsd": 0.021413,
+  "latencyMs": 153002,
+  "preEstimate": {
+    "source": "fallback",
+    "difficulty": 3,
+    "expectedTurns": 6,
+    "expectedCostUsd": 0,
+    "expectedLatencyMs": 0
+  },
+  "verification": "uv sync --all-groups && uv run pytest -q (650 passed); ruff check/format; mypy src scripts",
+  "accepted": true
+}

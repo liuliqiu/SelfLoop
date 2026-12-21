@@ -1,0 +1,26 @@
+id: selfdev-20261222-selfloop-readme-sync
+kind: docs
+difficulty: 2
+input: |
+  只改 SelfLoop 的 README.md（最多 10 轮；预算上限 $0.2；不要全仓搜索/不要逐条验证命令）：
+  1. 顶部标题 `# Task Center` 改为 `# SelfLoop`（保留下方 SelfLoop 项目说明/原 Task Center README 内容）。
+  2. 在顶部 SelfLoop 说明的“当前阶段”段落补充当前 P1/P2 起步状态和测试数：当前共 650 tests（`uv run pytest -q`），P1 已落地 ReviewSectionProvider + JobHandler，P2 起步已加 PluginManifest/Registry + `task-center plugin list|info|enable|disable`。若顶部已有这些内容则只补测试数即可，不重复。
+  3. 只改 README.md；最后运行一次 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 确认全绿（650 tests）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 0.2
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

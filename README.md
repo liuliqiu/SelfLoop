@@ -1,10 +1,10 @@
-# Task Center
+# SelfLoop
 
 > **SelfLoop 项目说明（P0/P1 基线迁移阶段）**
 >
 > SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：目标是把通用的「周期复盘 + 自动化执行」内核与个人/集成功能（技术雷达、Garmin 健康/跑步、visuals 出图、服务器同步等）通过插件 SPI 与贡献点解耦，让 AI 作为默认引擎进入「意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」闭环。
 >
-> - **当前阶段**：基线迁移 **P0（文档/基线）与 P1（做缝：先解耦、不改行为）**。本仓库当前仍是可运行的 Task Center v0.4.0 基线；包名 `task-center`、Python 模块 `task_center`、CLI、URL 路径与配置键保持兼容，**不重命名**。
+> - **当前阶段**：基线迁移 **P0（文档/基线）与 P1（做缝：先解耦、不改行为）**，并已进入 P2（插件化起步）：P1 已落地 `ReviewSectionProvider` + `JobHandler`，P2 起步已加 `PluginManifest` / `PluginRegistry` 与 `task-center plugin list|info|enable|disable`。当前共 **650 tests**（`uv run pytest -q`）。本仓库当前仍是可运行的 Task Center v0.4.0 基线；包名 `task-center`、Python 模块 `task_center`、CLI、URL 路径与配置键保持兼容，**不重命名**。
 > - **旧项目保持运行**：旧 `task_center`（`/home/omar/code/task_center`）继续按原方式运行与维护；本仓库从旧工作树复制而来，旧单用户数据后续迁移到默认人类账号空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
 > - **许可证**：MIT（见 [LICENSE](LICENSE)），开源范围见 [docs/open-source-scope.md](docs/open-source-scope.md)。
 > - **设计事实来源**：SelfLoop 的新架构决策以 `docs/adr/`（ADR-001 ~ ADR-006）与 `docs/planning/` 下的规划输入为准；`docs/01`–`docs/21` 为旧 Task Center 历史设计，在新 ADR 与旧文档冲突时以新 ADR 为准。术语见 [docs/glossary.md](docs/glossary.md)。
