@@ -3,7 +3,7 @@
 {% block heading %}结果文件{% endblock %}
 {% block actions %}
   <a class="btn ghost" href="/uploads">上传 Markdown</a>
-  <a class="btn ghost" href="/links">链接点击</a>
+  {% if 'tech-radar' in loaded_plugins %}<a class="btn ghost" href="/links">链接点击</a>{% endif %}
 {% endblock %}
 {% block content %}
 <section class="panel">
