@@ -13,6 +13,7 @@
     <button class="btn small" type="submit">切换</button>
   </form>
   <form method="post" action="/visuals/refresh">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="weeks" value="{{ weeks_value }}">
     <input type="hidden" name="end" value="{{ end_week }}">
     <button class="btn primary small" type="submit">重新生成</button>

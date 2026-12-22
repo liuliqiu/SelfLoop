@@ -31,7 +31,9 @@ def test_init_and_load_config(tmp_path: Path) -> None:
     assert config.artifact_max_bytes == 1048576
     assert config.artifact_upload_dir == (tmp_path / "var" / "radar-uploads").resolve()
     assert config.artifact_upload_max_bytes == 10485760
-    assert config.safe_mode is True
+    assert config.safe_mode is False
+    assert config.session_ttl_seconds == 7 * 24 * 3600
+    assert config.cookie_secure is False
     assert config.ai.enabled is False
     assert config.ai.model == ""
     assert config.ai.api_key_env == "TASK_CENTER_AI_API_KEY"
@@ -60,14 +62,22 @@ def test_invalid_scheduler_config(tmp_path: Path, scheduler: str) -> None:
         load_config(path)
 
 
-def test_safe_mode_can_be_overridden(tmp_path: Path) -> None:
+def test_safe_mode_is_retired_and_session_config_loads(tmp_path: Path) -> None:
     from task_center.config import init_project
 
     path = init_project(tmp_path)
-    safe = load_config(path)
-    full = load_config(path, overrides={"safe_mode": False})
-    assert safe.safe_mode is True
-    assert full.safe_mode is False
+    default = load_config(path)
+    assert default.safe_mode is False
+    overridden = load_config(path, overrides={"safe_mode": True})
+    assert overridden.safe_mode is False
+    with_ttl = tmp_path / "task-center.toml"
+    with_ttl.write_text("[server]\nsession_ttl_seconds = 3600\ncookie_secure = true\n")
+    loaded = load_config(with_ttl)
+    assert loaded.session_ttl_seconds == 3600
+    assert loaded.cookie_secure is True
+    with_ttl.write_text("[server]\nsession_ttl_seconds = 5\n")
+    with pytest.raises(ConfigError):
+        load_config(with_ttl)
 
 
 def test_ai_config_can_be_enabled(tmp_path: Path) -> None:

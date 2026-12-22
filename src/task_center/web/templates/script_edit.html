@@ -4,6 +4,7 @@
 {% block actions %}<a class="btn ghost" href="/scripts/{{ script.id }}">取消</a>{% endblock %}
 {% block content %}
 <form method="post" action="/scripts/{{ script.id }}/edit" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <section class="panel">
     <div class="form-grid">
       <div class="field"><label>名称 *</label><input name="name" value="{{ script.name }}" maxlength="128" required></div>

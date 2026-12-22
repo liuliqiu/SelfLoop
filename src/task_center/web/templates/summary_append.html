@@ -28,6 +28,7 @@
   {% if plan.has_candidates %}
   <form method="post" action="/summaries/{{ plan.target.id }}/append" class="append-form"
         data-confirm="确认追加到选中的父总结？AI 汇总可能需要几秒。">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <div class="append-list">
       {% for item in plan.candidates %}
       <label class="append-option">

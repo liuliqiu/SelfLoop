@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from auth_helpers import authed_client
 from task_center.api.app import create_app
 from task_center.services import planner, planner_metrics, weekly_visuals
 from task_center.storage.db import Database
@@ -185,14 +186,18 @@ async def test_visuals_image_route_rejects_escape_and_non_png(
     assert escaped.status_code == 404
 
 
-async def test_safe_mode_allows_visuals_page(config) -> None:
+async def test_visuals_page_requires_login_and_tasks_stays_available(config) -> None:
     application = create_app(replace(config, safe_mode=True))
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://127.0.0.1:8765"
-        ) as safe_client:
-            page = await safe_client.get("/visuals")
+        ) as anonymous:
+            denied = await anonymous.get("/visuals", follow_redirects=False)
+            assert denied.status_code == 303
+            assert denied.headers["location"] == "/login?next=/visuals"
+        async with authed_client(application) as logged_in:
+            page = await logged_in.get("/visuals")
             assert page.status_code == 200
             assert "可视化" in page.text
-            assert (await safe_client.get("/tasks")).status_code == 404
+            assert (await logged_in.get("/tasks")).status_code == 200

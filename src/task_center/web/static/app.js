@@ -3,9 +3,21 @@
 
   let toastTimer = null;
 
+  function csrfToken() {
+    const meta = document.querySelector('meta[name="csrf-token"]');
+    return meta ? meta.getAttribute("content") || "" : "";
+  }
+
   async function api(path, options) {
     const opts = Object.assign({ method: "GET", headers: {} }, options || {});
     const headers = Object.assign({}, opts.headers || {});
+    const method = (opts.method || "GET").toUpperCase();
+    if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+      const token = csrfToken();
+      if (token && !headers["X-CSRF-Token"]) {
+        headers["X-CSRF-Token"] = token;
+      }
+    }
     let body = opts.body;
     if (body !== undefined && body !== null && typeof body !== "string") {
       headers["Content-Type"] = "application/json";

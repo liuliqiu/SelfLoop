@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}登录 · Task Center{% endblock %}
+{% block heading %}登录{% endblock %}
+{% block nav %}{% endblock %}
+{% block content %}
+<section class="panel login-panel">
+  {% if not has_users %}
+  <div class="alert warn">
+    还没有任何账号。请先在服务器本机终端运行：
+    <code>task-center user create &lt;name&gt; --password &lt;密码&gt;</code>
+    （首个账号会设为 admin）。
+  </div>
+  {% endif %}
+  {% if error %}<div class="alert error" role="alert">{{ error }}</div>{% endif %}
+  <form method="post" action="/login" class="stack login-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="next" value="{{ next_target }}">
+    <div class="field">
+      <label for="login-name">用户名</label>
+      <input id="login-name" name="name" type="text" value="{{ login_name }}" autocomplete="username" required autofocus>
+    </div>
+    <div class="field">
+      <label for="login-password">密码</label>
+      <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+    </div>
+    <button class="btn primary" type="submit">登录</button>
+  </form>
+</section>
+{% endblock %}

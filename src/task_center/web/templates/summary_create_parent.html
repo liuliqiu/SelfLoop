@@ -90,6 +90,7 @@
   </table>
   <form method="post" action="/summaries/{{ plan.current.id }}/create-parent" class="row"
         data-confirm="确认用以上总结创建父总结？">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="start_id" value="{{ plan.start_id }}">
     <input type="hidden" name="end_id" value="{{ plan.end_id }}">
     <button class="btn primary" type="submit" {{ 'disabled' if plan.errors or not plan.target_ended else '' }}>确认创建</button>

@@ -6,10 +6,12 @@
   <a class="btn ghost" href="/summaries/{{ summary.id }}/edit">编辑</a>
   {% if summary.source != 'manual' %}
   <form method="post" action="/summaries/{{ summary.id }}/regenerate" data-confirm="重新生成会覆盖当前内容，继续？">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <button class="btn ghost" type="submit">重新生成</button>
   </form>
   {% endif %}
   <form method="post" action="/summaries/{{ summary.id }}/delete" data-confirm="删除这个总结？子总结会回到根列表。">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <button class="btn danger ghost" type="submit">删除</button>
   </form>
 {% endblock %}

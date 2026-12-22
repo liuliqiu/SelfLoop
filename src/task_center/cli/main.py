@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import getpass
 import json
 import logging
+import os
 import socket
 import sys
 import threading
@@ -22,6 +24,7 @@ from task_center.config import ConfigError, init_project, load_config
 from task_center.errors import AppError
 from task_center.plugins import PluginRecord, PluginRegistry, load_plugins
 from task_center.services import (
+    auth,
     health_runs,
     planner_metrics,
     planner_summaries,
@@ -50,6 +53,245 @@ health_app = typer.Typer(help="Garmin 健康数据与周总结。", no_args_is_h
 app.add_typer(health_app, name="health")
 plugin_app = typer.Typer(help="查看/启停内核插件（最小骨架，不宣称沙箱）。", no_args_is_help=True)
 app.add_typer(plugin_app, name="plugin")
+user_app = typer.Typer(help="管理本地账号（人类/AI）。", no_args_is_help=True)
+app.add_typer(user_app, name="user")
+token_app = typer.Typer(help="管理 API token（明文只显示一次）。", no_args_is_help=True)
+app.add_typer(token_app, name="token")
+
+
+@user_app.command("create")
+def user_create(
+    name: Annotated[str, typer.Argument(help="用户名（唯一，<=128）")],
+    password: Annotated[
+        str | None,
+        typer.Option("--password", help="人类账号密码（AI 账号不要设置）"),
+    ] = None,
+    admin: Annotated[bool, typer.Option("--admin", help="人类账号设为 admin")] = False,
+    user_type: Annotated[
+        str,
+        typer.Option("--type", help="账号类型：human 或 agent"),
+    ] = "human",
+    created_by: Annotated[
+        str | None,
+        typer.Option("--created-by", help="创建者（AI 账号必填，必须是人类账号 id 或用户名）"),
+    ] = None,
+) -> None:
+    """Create a local user; the first human user defaults to admin."""
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    effective_password = password
+    if effective_password is None and user_type.strip().lower() == "human":
+        effective_password = os.environ.get("TASK_CENTER_USER_PASSWORD") or None
+        if effective_password is None and sys.stdin.isatty():
+            first = getpass.getpass("密码: ")
+            second = getpass.getpass("确认密码: ")
+            if first != second:
+                typer.echo("错误: 两次输入的密码不一致", err=True)
+                raise typer.Exit(2)
+            effective_password = first or None
+    if effective_password is None and user_type.strip().lower() == "human":
+        typer.echo(
+            "错误: 人类账号需要 --password（或 TASK_CENTER_USER_PASSWORD / 交互输入）",
+            err=True,
+        )
+        raise typer.Exit(2)
+
+    async def run() -> dict[str, Any]:
+        db = await Database.open(config)
+        try:
+            return await auth.create_user(
+                db,
+                name=name,
+                user_type=user_type,
+                password=effective_password,
+                admin=admin,
+                created_by=created_by,
+            )
+        finally:
+            await db.close()
+
+    try:
+        created = asyncio.run(run())
+    except AppError as exc:
+        typer.echo(f"错误: {exc.message}", err=True)
+        raise typer.Exit(1) from exc
+    except (DatabaseError, OSError) as exc:
+        typer.echo(f"错误: 数据库: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(
+        f"已创建用户: id={created['id']} name={created['name']} "
+        f"type={created['type']} role={created['role']}"
+    )
+
+
+@user_app.command("list")
+def user_list() -> None:
+    """List local users."""
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+    async def run() -> list[dict[str, Any]]:
+        db = await Database.open(config)
+        try:
+            return await auth.list_users(db)
+        finally:
+            await db.close()
+
+    try:
+        rows = asyncio.run(run())
+    except (DatabaseError, OSError) as exc:
+        typer.echo(f"错误: 数据库: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if not rows:
+        typer.echo(
+            "还没有用户。可用 task-center user create <name> --password <pw> 创建首个 admin。"
+        )
+        return
+    typer.echo(f"{'ID':<22} {'NAME':<24} {'TYPE':<6} {'ROLE':<8} {'STATUS':<8} CREATED_BY")
+    for row in rows:
+        typer.echo(
+            f"{row['id']:<22} {row['name']:<24} {row['type']:<6} {row['role']:<8} "
+            f"{row['status']:<8} {row['created_by'] or '-'}"
+        )
+
+
+@user_app.command("set-password")
+def user_set_password(
+    name: Annotated[str, typer.Argument(help="用户名")],
+    password: Annotated[str | None, typer.Option("--password", help="新密码")] = None,
+) -> None:
+    """Set a human user's password and invalidate their sessions."""
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if password is None:
+        typer.echo("错误: 必须通过 --password 提供新密码", err=True)
+        raise typer.Exit(2)
+
+    async def run() -> dict[str, Any]:
+        db = await Database.open(config)
+        try:
+            return await auth.set_password(db, name, password)
+        finally:
+            await db.close()
+
+    try:
+        updated = asyncio.run(run())
+    except AppError as exc:
+        typer.echo(f"错误: {exc.message}", err=True)
+        raise typer.Exit(1) from exc
+    except (DatabaseError, OSError) as exc:
+        typer.echo(f"错误: 数据库: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(f"已更新密码: {updated['name']} ({updated['id']})")
+
+
+@token_app.command("create")
+def token_create(
+    user: Annotated[str, typer.Argument(help="用户名或用户 id")],
+    name: Annotated[str, typer.Option("--name", help="token 标签")],
+    expires_at: Annotated[
+        str | None,
+        typer.Option("--expires-at", help="可选过期时间（ISO 8601）"),
+    ] = None,
+) -> None:
+    """Create an API token; plaintext is printed only once."""
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+    async def run() -> tuple[dict[str, Any], str]:
+        db = await Database.open(config)
+        try:
+            return await auth.create_api_token(db, user=user, name=name, expires_at=expires_at)
+        finally:
+            await db.close()
+
+    try:
+        record, plaintext = asyncio.run(run())
+    except AppError as exc:
+        typer.echo(f"错误: {exc.message}", err=True)
+        raise typer.Exit(1) from exc
+    except (DatabaseError, OSError) as exc:
+        typer.echo(f"错误: 数据库: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(f"已创建 token: id={record['id']} name={record['name']} user={record['user_id']}")
+    typer.echo(f"token（仅显示一次，请立即保存）: {plaintext}")
+
+
+@token_app.command("list")
+def token_list(user: Annotated[str, typer.Argument(help="用户名或用户 id")]) -> None:
+    """List API tokens for a user (never prints plaintext)."""
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+    async def run() -> list[dict[str, Any]]:
+        db = await Database.open(config)
+        try:
+            return await auth.list_api_tokens(db, user)
+        finally:
+            await db.close()
+
+    try:
+        rows = asyncio.run(run())
+    except AppError as exc:
+        typer.echo(f"错误: {exc.message}", err=True)
+        raise typer.Exit(1) from exc
+    except (DatabaseError, OSError) as exc:
+        typer.echo(f"错误: 数据库: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if not rows:
+        typer.echo("该用户还没有 API token。")
+        return
+    typer.echo(
+        f"{'ID':<22} {'NAME':<24} {'ACTIVE':<7} {'CREATED_AT':<19} {'LAST_USED_AT':<19} REVOKED_AT"
+    )
+    for row in rows:
+        typer.echo(
+            f"{row['id']:<22} {row['name']:<24} {row['active']!s:<7} "
+            f"{row['created_at'][:19]:<19} {(row['last_used_at'] or '-')[:19]:<19} "
+            f"{row['revoked_at'] or '-'}"
+        )
+
+
+@token_app.command("revoke")
+def token_revoke(token_id: Annotated[str, typer.Argument(help="token id")]) -> None:
+    """Revoke an API token."""
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+    async def run() -> dict[str, Any]:
+        db = await Database.open(config)
+        try:
+            return await auth.revoke_api_token(db, token_id)
+        finally:
+            await db.close()
+
+    try:
+        record = asyncio.run(run())
+    except AppError as exc:
+        typer.echo(f"错误: {exc.message}", err=True)
+        raise typer.Exit(1) from exc
+    except (DatabaseError, OSError) as exc:
+        typer.echo(f"错误: 数据库: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(f"已撤销 token: id={record['id']} revoked_at={record['revoked_at']}")
 
 
 @app.callback()
@@ -523,7 +765,8 @@ def init(
         typer.echo(f"错误: {exc}", err=True)
         raise typer.Exit(2) from exc
     typer.echo(f"已初始化配置: {path}")
-    typer.echo("下一步: task-center serve --open")
+    typer.echo("下一步: task-center user create <name> --password <密码>  （创建首个 admin 账号）")
+    typer.echo("然后: task-center serve --open")
 
 
 @app.command()
@@ -534,18 +777,17 @@ def serve(
     full: bool = typer.Option(
         False,
         "--full",
-        help="显示完整管理页面；默认安全模式只开放结果/上传/文件/代理",
+        help="兼容旧参数；安全模式已退役，所有页面登录后均可用",
     ),
     verbose: bool = typer.Option(False, "-v", "--verbose", help="DEBUG 日志"),
 ) -> None:
-    """Start the local Web UI and executor."""
+    """Start the local Web UI and executor (login required)."""
     try:
         config = load_config(
             overrides={
                 "host": host,
                 "port": port,
                 "open_browser": open_browser,
-                "safe_mode": not full,
             }
         )
     except ConfigError as exc:
@@ -557,19 +799,17 @@ def serve(
     )
     if config.host not in {"127.0.0.1", "localhost", "::1"}:
         typer.echo(
-            "警告: 当前监听非回环地址。v0.2.1 没有用户鉴权，请确保网络访问受控。",
+            "警告: 当前监听非回环地址。请确保已创建账号并登录；HTTPS 部署请设置 "
+            "TASK_CENTER_COOKIE_SECURE=1 并使用反向代理。",
             err=True,
         )
+    if full:
+        typer.echo("提示: --full 已弃用；安全模式退役，所有页面登录后均可访问。", err=True)
     app_instance = create_app(config)
     url = f"http://{config.host}:{config.port}"
     typer.echo(f"Task Center v{__version__} 启动: {url}")
     typer.echo(f"数据目录: {config.data_dir}")
-    typer.echo(
-        "界面模式: 安全模式（/results、/planner、/summaries、/uploads、"
-        "/artifacts、/l/{id}、/api/v1/links）"
-        if config.safe_mode
-        else "界面模式: 完整管理界面"
-    )
+    typer.echo("界面模式: 需登录（首次请用 task-center user create 创建账号）")
     if config.open_browser:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     try:
@@ -765,7 +1005,7 @@ def doctor() -> None:
         typer.echo(f"[{'OK' if ok else 'FAIL'}] {label}{(': ' + detail) if detail else ''}")
 
     check(True, "配置文件", str(config.config_path) if config.config_path else "使用默认配置")
-    check(True, "界面模式", "安全模式" if config.safe_mode else "完整管理界面")
+    check(True, "界面模式", "需要登录（安全模式已退役）")
     check(config.data_dir.exists(), "数据目录", str(config.data_dir))
     check(config.logs_dir.exists(), "日志目录", str(config.logs_dir))
     for root in config.allowed_roots:

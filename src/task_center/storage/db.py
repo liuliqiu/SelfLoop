@@ -21,7 +21,7 @@ from task_center.config import Config
 from task_center.storage.models import Base, SchemaMeta
 from task_center.timeutil import now_iso
 
-SCHEMA_VERSION = "5"
+SCHEMA_VERSION = "6"
 
 
 class DatabaseError(RuntimeError):
@@ -96,8 +96,8 @@ class Database:
                     .where(SchemaMeta.key == "app_version")
                     .values(value=__version__)
                 )
-            elif version == "4":
-                # v5 only adds new planner tables, which create_all already made.
+            elif version in {"4", "5"}:
+                # v5 adds planner tables, v6 adds auth tables; create_all already made them.
                 await conn.execute(
                     update(SchemaMeta)
                     .where(SchemaMeta.key == "schema_version")
