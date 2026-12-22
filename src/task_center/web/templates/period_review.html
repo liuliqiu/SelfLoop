@@ -15,6 +15,8 @@
 {% block content %}
 {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
 {% if notice %}<div class="alert warn">{{ notice }}</div>{% endif %}
+{% if ai_error %}<div class="alert error" data-ai-error>{{ ai_error }}</div>{% endif %}
+{% if ai_notice %}<div class="alert warn" data-ai-notice>{{ ai_notice }}</div>{% endif %}
 {% include "period_breadcrumb.html" %}
 
 <section class="panel">
@@ -114,15 +116,97 @@
   {% else %}
   <p>{{ form.output_text or '（未填写）' }}</p>
   {% endif %}
-  <div class="alert warn" data-ai-placeholder>
-    <strong>AI 线索（待 P4）</strong>：AI 草稿/线索将在此显示，不会覆盖人工内容。
-    {% if ai_fields %}
-    <ul>
-      {% for key, value in ai_fields.items() %}<li><strong>{{ key }}</strong>：{{ value[:200] }}</li>{% endfor %}
-    </ul>
+  <div class="alert warn" data-ai-placeholder data-ai-draft>
+    <div class="row">
+      <span class="ai-badge">AI 生成</span>
+      <strong>{{ ai_draft_status_label or 'AI 草稿（未采纳）' }}</strong>
+      {% if ai_draft and ai_draft.fallback %}<span class="badge status-warn">规则降级</span>{% endif %}
+      {% if ai_draft and ai_draft.ai_generated %}
+      <span class="muted small">{{ ai_draft.ai_generated.provider }}/{{ ai_draft.ai_generated.model }}
+        · prompt {{ ai_draft.ai_generated.prompt_id }} v{{ ai_draft.ai_generated.prompt_version }}
+        {% if ai_draft.ai_generated.invocation_id %} · 审计 {{ ai_draft.ai_generated.invocation_id }}{% endif %}
+        · {{ ai_draft.generated_at }}</span>
+      {% endif %}
+    </div>
+    {% if ai_draft %}
+      {% if ai_draft.source_ids %}
+      <div class="muted small" data-ai-sources>来源：{% for sid in ai_draft.source_ids %}<code>{{ sid }}</code>{{ '、' if not loop.last else '' }}{% endfor %}</div>
+      {% endif %}
+      {% if ai_draft.coverage %}
+      <div class="muted small">上卷覆盖率 {{ ai_draft.coverage.confirmed }}/{{ ai_draft.coverage.denominator }}（{{ ai_draft.coverage.percent }}%）
+        {% if rollup and rollup.stale %}<span class="badge status-warn">可能过期</span>{% endif %}</div>
+      {% endif %}
+      {% if ai_draft.gaps %}
+      <div class="muted small">缺口：{% for gap in ai_draft.gaps %}{{ gap.key }}（{{ gap.reason }}）{{ '、' if not loop.last else '' }}{% endfor %}</div>
+      {% endif %}
+      {% if ai_draft.notes %}
+      <ul class="small">{% for note in ai_draft.notes %}<li>{{ note }}</li>{% endfor %}</ul>
+      {% endif %}
+      {% if ai_draft.fields %}
+        {% if can_write %}
+        <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/ai/draft/adopt{{ owner_query }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <ul>
+          {% for key, value in ai_draft.fields.items() %}
+            <li><label><input type="checkbox" name="fields" value="{{ key }}" checked> <strong>{{ key }}</strong></label>：{{ value[:300] }}</li>
+          {% endfor %}
+          </ul>
+          <button class="btn small primary" type="submit">采纳勾选字段</button>
+        </form>
+        {% else %}
+        <ul>{% for key, value in ai_draft.fields.items() %}<li><strong>{{ key }}</strong>：{{ value[:300] }}</li>{% endfor %}</ul>
+        {% endif %}
+      {% endif %}
+      {% if can_write and ai_draft.status == 'pending' %}
+      <div class="row">
+        <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/ai/draft/ignore{{ owner_query }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="btn small ghost" type="submit">忽略草稿</button>
+        </form>
+        <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/ai/prepare{{ owner_query }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="btn small ghost" type="submit">重新生成 AI 草稿</button>
+        </form>
+      </div>
+      {% endif %}
+    {% else %}
+      <p class="muted small">尚无 AI 草稿：点击「生成 AI 草稿」由 AI 基于本周证据起草；AI 不可用时自动降级为规则草稿，不阻塞人工写作。</p>
+      {% if can_write %}
+      <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/ai/prepare{{ owner_query }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="btn small" type="submit">生成 AI 草稿</button>
+      </form>
+      {% endif %}
     {% endif %}
-    {% if review and review.generated_at %}<div class="muted small">规则/上卷草稿生成于 {{ review.generated_at }}</div>{% endif %}
+    {% if review and review.generated_at %}<div class="muted small">草稿生成于 {{ review.generated_at }}（人写字段始终受保护）</div>{% endif %}
   </div>
+</section>
+
+<section class="panel" id="ai-coach">
+  <div class="panel-head"><h2>输出陪练 <span class="ai-badge">AI 生成</span></h2>
+    <span class="muted small">AI 提问/找缺口，不直接写你的输出；需你主动触发</span></div>
+  {% if can_write %}
+  <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/ai/coach{{ owner_query }}" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <textarea name="message" rows="2" placeholder="例如：帮我看输出里有没有缺例子/矛盾？"></textarea>
+    <div class="row"><button class="btn small primary" type="submit">开始陪练</button></div>
+  </form>
+  {% else %}
+  <p class="muted small">只读空间：不能发起陪练。</p>
+  {% endif %}
+  {% if coach_messages %}
+  <div class="stack" data-ai-coach-messages>
+    {% for msg in coach_messages %}
+    <div class="small">
+      <strong>{{ '我' if msg.role == 'user' else 'AI 陪练' }}</strong>
+      {% if msg.role != 'user' %}<span class="ai-badge">AI 生成</span>{% endif %}
+      <div>{{ msg.content }}</div>
+    </div>
+    {% endfor %}
+  </div>
+  {% else %}
+  <p class="muted small">暂无陪练对话。</p>
+  {% endif %}
 </section>
 
 <section class="panel">
@@ -155,6 +239,50 @@
   {% endif %}
   {% if open_items %}
   <p class="muted small">未完成计划项：{% for item in open_items %}{{ item.title }}{{ '、' if not loop.last else '' }}{% endfor %}</p>
+  {% endif %}
+</section>
+
+<section class="panel" id="ai-plan-suggestions">
+  <div class="panel-head"><h2>AI 计划建议 <span class="ai-badge">AI 生成</span></h2>
+    <span class="muted small">仅建议，不自动创建 PlanItem；需人工采纳</span></div>
+  {% if can_write %}
+  <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/ai/plan-suggest{{ owner_query }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <button class="btn small" type="submit">生成本周重点建议</button>
+  </form>
+  {% endif %}
+  {% if ai_suggestions %}
+  {% for suggestion in ai_suggestions %}
+  <div class="stack" data-ai-suggestion="{{ suggestion.id }}">
+    <div class="row">
+      <span class="badge {{ 'status-success' if suggestion.status == 'accepted' else ('status-muted' if suggestion.status == 'ignored' else 'status-warn') }}">{{ {'pending': '待采纳', 'accepted': '已采纳', 'ignored': '已忽略'}.get(suggestion.status, suggestion.status) }}</span>
+      {% if suggestion.ai_generated %}<span class="ai-badge">AI 生成</span>{% endif %}
+      {% if suggestion.ai_meta and suggestion.ai_meta.fallback %}<span class="badge status-warn">规则降级</span>{% endif %}
+    </div>
+    {% if suggestion.ai_meta and suggestion.ai_meta.ai_generated %}
+    <div class="muted small">{{ suggestion.ai_meta.ai_generated.provider }}/{{ suggestion.ai_meta.ai_generated.model }} · prompt {{ suggestion.ai_meta.ai_generated.prompt_id }} v{{ suggestion.ai_meta.ai_generated.prompt_version }}</div>
+    {% endif %}
+    <ul>
+      {% for item in suggestion["items"] %}
+      <li><strong>{{ item.title }}</strong>{% if item.detail %} <span class="muted small">{{ item.detail[:160] }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% if can_write and suggestion.status == 'pending' %}
+    <div class="row">
+      <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/ai/suggestion/{{ suggestion.id }}/adopt{{ owner_query }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="btn small primary" type="submit">采纳并创建计划项</button>
+      </form>
+      <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/ai/suggestion/{{ suggestion.id }}/ignore{{ owner_query }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="btn small ghost" type="submit">忽略</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+  {% endfor %}
+  {% else %}
+  <p class="muted small">暂无计划建议。</p>
   {% endif %}
 </section>
 

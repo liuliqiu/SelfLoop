@@ -23,6 +23,7 @@ from task_center.api.pages import form_text as _form_text
 from task_center.api.state import AppState
 from task_center.errors import AppError, ValidationError
 from task_center.services import (
+    ai_workflows,
     captures,
     period_actions,
     period_home,
@@ -48,6 +49,15 @@ def _context(request: Request, page: str, **extra: Any) -> dict[str, Any]:
 
 def _owner_query(owner_id: str | None) -> str:
     return "?" + urlencode({"owner_id": owner_id}) if owner_id else ""
+
+
+def _gateway(state: AppState) -> Any:
+    injected = getattr(state, "ai_gateway", None)
+    if injected is not None:
+        return injected
+    from task_center.ai_gateway import AIGateway
+
+    return AIGateway(state.config.ai, db=state.database)
 
 
 def _error_page(
@@ -80,7 +90,11 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         today = local_today(state.config)
         try:
             home = await period_home.build_home_context(
-                state.database, actor=actor, today=today, owner_id=owner_id
+                state.database,
+                actor=actor,
+                today=today,
+                owner_id=owner_id,
+                gateway=_gateway(state),
             )
         except AppError as exc:
             return _error_page(
@@ -118,6 +132,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 actor=actor,
                 today=local_today(state.config),
                 owner_id=owner_id,
+                gateway=_gateway(state),
             )
             return _error_page(
                 templates,
@@ -471,6 +486,8 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         key: str,
         owner_id: str | None,
         ensure: bool = True,
+        ai_notice: str = "",
+        ai_error: str = "",
     ) -> dict[str, Any]:
         period, target, can_write = await period_home.resolve_period_view(
             state.database, actor=actor, kind=kind, key=key, owner_id=owner_id, ensure=ensure
@@ -525,8 +542,27 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             can_write=can_write,
             owner_id=owner_id,
         )
+        from task_center.services import ai_workflows
+
+        ai_suggestions: list[dict[str, Any]] = []
+        try:
+            ai_suggestions = await ai_workflows.list_suggestions(
+                state.database,
+                kind="plan",
+                period_id=str(period["id"]),
+                actor=actor,
+                owner_id=target,
+                limit=5,
+            )
+        except AppError:
+            ai_suggestions = []
+        coach_messages = list(context.get("coach_messages") or [])
         context.update(
             {
+                "ai_suggestions": ai_suggestions,
+                "coach_messages": coach_messages,
+                "ai_notice": ai_notice,
+                "ai_error": ai_error,
                 "kind_label": period_home.kind_label(kind),
                 "review_status_label": review_cadence.review_status_label(status),
                 "status": status,
@@ -799,6 +835,181 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             )
         return RedirectResponse(_review_url(kind, key, owner_id, skipped=1), status_code=303)
 
+    @router.post("/periods/{kind}/{key}/ai/prepare")
+    async def period_ai_prepare(request: Request, kind: str, key: str) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            period, target, _can_write = await period_home.resolve_period_view(
+                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
+            )
+            gateway = _gateway(state)
+            if kind == "week":
+                result = await ai_workflows.prepare_weekly_review(
+                    state.database,
+                    str(period["key"]),
+                    gateway,
+                    actor=actor,
+                    owner_id=target,
+                    today=local_today(state.config),
+                )
+            else:
+                result = await ai_workflows.prepare_review_draft(
+                    state.database,
+                    str(period["id"]),
+                    gateway,
+                    actor=actor,
+                    owner_id=target,
+                    kind=f"{kind}_review",
+                )
+        except AppError as exc:
+            return RedirectResponse(
+                _review_url(kind, key, owner_id, ai_error=exc.message), status_code=303
+            )
+        status = str(result.get("status") or "")
+        if status == "ok":
+            notice = "AI 草稿已生成（未采纳，不会覆盖人工内容）"
+        elif status == "disabled":
+            notice = "AI 已关闭：已生成规则降级草稿"
+        elif status == "unchanged":
+            notice = "复盘已确认/跳过，未修改"
+        else:
+            notice = f"AI 不可用（{result.get('error') or status}）：已生成规则降级草稿"
+        return RedirectResponse(_review_url(kind, key, owner_id, ai_notice=notice), status_code=303)
+
+    @router.post("/periods/{kind}/{key}/ai/draft/{action}")
+    async def period_ai_draft_decision(
+        request: Request, kind: str, key: str, action: str
+    ) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        form = await request.form()
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            period, target, _can_write = await period_home.resolve_period_view(
+                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
+            )
+            review = await reviews.get_or_create_review(
+                state.database, str(period["id"]), actor=actor, owner_id=target
+            )
+            chosen = [str(value) for value in form.getlist("fields") if str(value)]
+            await reviews.decide_ai_draft(
+                state.database,
+                str(review["id"]),
+                action=action,
+                fields=chosen or None,
+                actor=actor,
+                owner_id=target,
+            )
+        except AppError as exc:
+            return RedirectResponse(
+                _review_url(kind, key, owner_id, ai_error=exc.message), status_code=303
+            )
+        notice = "已采纳 AI 草稿字段到人工字段" if action == "adopt" else "已忽略 AI 草稿"
+        return RedirectResponse(_review_url(kind, key, owner_id, ai_notice=notice), status_code=303)
+
+    @router.post("/periods/{kind}/{key}/ai/coach")
+    async def period_ai_coach(request: Request, kind: str, key: str) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        form = await request.form()
+        message = _form_text(form, "message").strip()
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            period, target, _can_write = await period_home.resolve_period_view(
+                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
+            )
+            review = await reviews.get_or_create_review(
+                state.database, str(period["id"]), actor=actor, owner_id=target
+            )
+            result = await ai_workflows.coach(
+                state.database,
+                str(review["id"]),
+                message,
+                _gateway(state),
+                actor=actor,
+                owner_id=target,
+            )
+        except AppError as exc:
+            return RedirectResponse(
+                _review_url(kind, key, owner_id, ai_error=exc.message), status_code=303
+            )
+        if not result.get("ok"):
+            error = str(result.get("error") or result.get("status") or "AI 不可用")
+            return RedirectResponse(
+                _review_url(kind, key, owner_id, ai_error=f"陪练不可用：{error}"), status_code=303
+            )
+        return RedirectResponse(
+            _review_url(kind, key, owner_id, ai_notice="陪练已回复（AI 生成，仅建议不写入输出）"),
+            status_code=303,
+        )
+
+    @router.post("/periods/{kind}/{key}/ai/plan-suggest")
+    async def period_ai_plan_suggest(request: Request, kind: str, key: str) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            period, target, _can_write = await period_home.resolve_period_view(
+                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
+            )
+            await ai_workflows.suggest_plan(
+                state.database,
+                str(period["id"]),
+                _gateway(state),
+                actor=actor,
+                owner_id=target,
+            )
+        except AppError as exc:
+            return RedirectResponse(
+                _review_url(kind, key, owner_id, ai_error=exc.message), status_code=303
+            )
+        return RedirectResponse(
+            _review_url(kind, key, owner_id, ai_notice="已生成计划建议（仅建议，需人工采纳创建）"),
+            status_code=303,
+        )
+
+    @router.post("/periods/{kind}/{key}/ai/suggestion/{suggestion_id}/{action}")
+    async def period_ai_suggestion_decision(
+        request: Request, kind: str, key: str, suggestion_id: str, action: str
+    ) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        form = await request.form()
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            _p, target, _can_write = await period_home.resolve_period_view(
+                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
+            )
+            if action == "adopt":
+                raw_indexes = [
+                    int(value) for value in form.getlist("indexes") if str(value).strip().isdigit()
+                ]
+                await ai_workflows.adopt_plan_suggestions(
+                    state.database,
+                    suggestion_id,
+                    indexes=raw_indexes or None,
+                    actor=actor,
+                    owner_id=target,
+                )
+                notice = "已采纳 AI 计划建议并创建计划项"
+            else:
+                await ai_workflows.ignore_suggestion(
+                    state.database, suggestion_id, actor=actor, owner_id=target
+                )
+                notice = "已忽略 AI 计划建议"
+        except AppError as exc:
+            return RedirectResponse(
+                _review_url(kind, key, owner_id, ai_error=exc.message), status_code=303
+            )
+        return RedirectResponse(_review_url(kind, key, owner_id, ai_notice=notice), status_code=303)
+
     @router.post("/periods/{kind}/{key}/rollup")
     async def period_rollup(request: Request, kind: str, key: str) -> Response:
         state = _state(request)
@@ -820,8 +1031,12 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 key=str(parent_key),
                 owner_id=owner_id,
             )
-            result = await rollup.generate_rollup_draft(
-                state.database, str(parent["id"]), actor=actor, owner_id=parent_target
+            result = await ai_workflows.generate_rollup_draft(
+                state.database,
+                str(parent["id"]),
+                _gateway(state),
+                actor=actor,
+                owner_id=parent_target,
             )
         except AppError as exc:
             context = await _build_review_context(

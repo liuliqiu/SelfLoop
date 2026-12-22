@@ -71,7 +71,7 @@
         <option value="upload">upload</option>
       </select></div>
     <div class="row"><button class="btn primary" type="submit">捕获</button>
-      <span class="muted small">AI 分类（待 P4）</span></div>
+      <span class="muted small">AI 分类在收件箱页触发（建议不自动改）</span></div>
   </form>
   {% else %}
   <p class="muted">只读空间：不能在此创建捕获项。</p>
@@ -94,7 +94,9 @@
   <div class="stat-grid">
     <div class="stat-card"><span class="stat-label">请求</span><a href="/requests">查看请求</a></div>
     <div class="stat-card"><span class="stat-label">交付</span><a href="/deliveries">查看交付</a></div>
-    <div class="stat-card"><span class="stat-label">AI 建议</span><span class="muted">AI 建议（待 P4）</span></div>
+    <div class="stat-card"><span class="stat-label">AI 建议</span>
+      <span class="muted small">状态 {{ {'disabled': '已关闭', 'ready': '就绪', 'missing_key': '缺 key', 'unconfigured': '未配置'}.get(home.ai_state.state, home.ai_state.state) }}</span>
+      <a href="/ai/audit">AI 审计/反馈</a></div>
     <div class="stat-card"><span class="stat-label">上卷</span>
       <a href="{{ home.calendar_href }}">周期日历/上卷</a></div>
   </div>

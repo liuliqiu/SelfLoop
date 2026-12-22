@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}AI 审计与反馈 · Task Center{% endblock %}
+{% block heading %}AI 状态 / 审计 / 反馈{% endblock %}
+{% block content %}
+{% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+{% if notice %}<div class="alert warn">{{ notice }}</div>{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><h2>AI 状态（只读）</h2>
+    <span class="badge {{ 'status-success' if ai_status.state == 'ready' else ('status-warn' if ai_status.enabled else 'status-muted') }}">{{ {'ready': '就绪', 'disabled': '已关闭（应急开关）', 'missing_key': '缺 API key', 'unconfigured': '未配置模型'}.get(ai_status.state, ai_status.state) }}</span></div>
+  <p class="muted small">默认开启；应急关闭：<code>[ai].enabled = false</code> 或 <code>TASK_CENTER_AI_ENABLED=false</code>。密钥只从环境变量读取，不落库。</p>
+  <table class="table compact">
+    <thead><tr><th>Profile</th><th>Provider</th><th>Model</th><th>Key</th></tr></thead>
+    <tbody>
+    {% for profile in ai_status.profiles %}
+      <tr><td>{{ profile.name }}</td><td>{{ profile.provider }}</td><td>{{ profile.model or '—' }}</td><td>{{ '可用' if profile.key_available else '缺失' }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>最近 AI 调用审计</h2>
+    <span class="muted small">仅记录 prompt/模型/tokens/成本/来源引用，不存储原始输入输出</span></div>
+  {% if invocations %}
+  <table class="table compact">
+    <thead><tr><th>时间</th><th>Prompt</th><th>状态</th><th>Provider/Model</th><th>Tokens</th><th>成本</th><th>反馈</th></tr></thead>
+    <tbody>
+    {% for row in invocations %}
+      <tr>
+        <td>{{ row.created_at }}</td>
+        <td>{{ row.prompt_id }} v{{ row.prompt_version }}</td>
+        <td><span class="badge {{ 'status-success' if row.status == 'ok' else ('status-muted' if row.status == 'disabled' else 'status-warn') }}">{{ row.status }}</span></td>
+        <td>{{ row.provider }}/{{ row.model }}</td>
+        <td>{{ row.input_tokens }}/{{ row.output_tokens }}</td>
+        <td>${{ '%.6f'|format(row.cost_usd or 0) }}</td>
+        <td>
+          {% if can_write %}
+          <form method="post" action="/ai/feedback{% if owner_id %}?owner_id={{ owner_id }}{% endif %}" class="row">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="invocation_id" value="{{ row.id }}">
+            <input type="hidden" name="target_type" value="invocation">
+            <input type="hidden" name="target_ref" value="{{ row.prompt_id }}">
+            <button class="btn small" type="submit" name="verdict" value="useful">有用</button>
+            <button class="btn small ghost" type="submit" name="verdict" value="not_useful">无用</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">暂无 AI 调用审计记录。</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>反馈记录</h2></div>
+  {% if feedback %}
+  <table class="table compact">
+    <thead><tr><th>时间</th><th>调用</th><th>目标</th><th>反馈</th><th>备注</th></tr></thead>
+    <tbody>
+    {% for row in feedback %}
+      <tr><td>{{ row.created_at }}</td><td>{{ row.invocation_id or '—' }}</td><td>{{ row.target_type }} {{ row.target_ref }}</td>
+      <td><span class="badge {{ 'status-success' if row.verdict == 'useful' else 'status-warn' }}">{{ '有用' if row.verdict == 'useful' else '无用' }}</span></td>
+      <td>{{ row.note }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">暂无反馈记录。</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -42,9 +42,84 @@ class Plugin:
         async def assistant_info() -> dict[str, Any]:
             return {
                 "plugin": "assistant",
-                "status": "placeholder",
-                "message": "AI Gateway / 助手将在 P4 提供（P4A/P4B 实现，不调用真实 AI）",
+                "status": "active",
+                "message": "AI Gateway P4A + 工作流 P4B 已启用（预备/陪练/上卷/分类/计划/维护）",
             }
+
+        @router.get("/ai/audit")
+        async def ai_audit_page(request: Request) -> Response:
+            from task_center import ai_gateway
+            from task_center.api.deps import get_current_user
+            from task_center.services import ai_workflows, period_actions
+
+            state = request.app.state.tc
+            actor = get_current_user(request)
+            owner_id = request.query_params.get("owner_id")
+            acting, target, can_write = await period_actions.resolve_target(
+                state.database, actor=actor, owner_id=owner_id
+            )
+            gateway = getattr(state, "ai_gateway", None)
+            if gateway is None:
+                gateway = ai_gateway.AIGateway(state.config.ai, db=state.database)
+            status = gateway.status()
+            invocations = await ai_gateway.list_ai_invocations(
+                state.database, actor=acting, owner_id=target, limit=50
+            )
+            feedback = await ai_workflows.list_feedback(
+                state.database, actor=acting, owner_id=target, limit=50
+            )
+            context = build_context(
+                request,
+                "ai_audit",
+                owner_id=owner_id,
+                actor=actor,
+                can_write=can_write,
+                ai_status=status,
+                invocations=invocations,
+                feedback=feedback,
+                notice=request.query_params.get("notice", ""),
+                error=request.query_params.get("error", ""),
+            )
+            return templates.TemplateResponse(request, "ai_audit.html", context)
+
+        @router.post("/ai/feedback")
+        async def ai_feedback_submit(request: Request) -> Response:
+            from urllib.parse import urlencode
+
+            from fastapi.responses import RedirectResponse
+
+            from task_center.api.deps import get_current_user
+            from task_center.api.pages import form_text as _form_text
+            from task_center.errors import AppError
+            from task_center.services import ai_workflows, period_actions
+
+            state = request.app.state.tc
+            actor = get_current_user(request)
+            owner_id = request.query_params.get("owner_id")
+            form = await request.form()
+            try:
+                await period_actions.assert_write_space(
+                    state.database, actor=actor, owner_id=owner_id
+                )
+                await ai_workflows.record_feedback(
+                    state.database,
+                    verdict=_form_text(form, "verdict").strip(),
+                    invocation_id=_form_text(form, "invocation_id").strip() or None,
+                    target_type=_form_text(form, "target_type").strip(),
+                    target_ref=_form_text(form, "target_ref").strip(),
+                    note=_form_text(form, "note").strip(),
+                    actor=actor,
+                    owner_id=owner_id,
+                )
+            except AppError as exc:
+                query = {"error": exc.message}
+                if owner_id:
+                    query["owner_id"] = owner_id
+                return RedirectResponse("/ai/audit?" + urlencode(query), status_code=303)
+            query = {"notice": "反馈已记录"}
+            if owner_id:
+                query["owner_id"] = owner_id
+            return RedirectResponse("/ai/audit?" + urlencode(query), status_code=303)
 
         self.router = router
         ctx.register_api_router(router)

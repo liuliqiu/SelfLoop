@@ -18,6 +18,9 @@ class AppState:
     executor: ExecutorManager
     started_at: float
     plugin_runtime: Any = None
+    # Optional injected AI Gateway (tests / custom wiring); routes build one
+    # from ``config.ai`` when unset.
+    ai_gateway: Any = None
 
 
 def uptime(state: AppState) -> float:

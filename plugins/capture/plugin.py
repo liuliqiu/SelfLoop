@@ -93,7 +93,7 @@ class Plugin:
                 "plugin": "capture",
                 "status": "active",
                 "source_id": self.source.source_id if self.source else "capture.placeholder",
-                "message": "P3B 收件箱/捕获已启用（manual/link/text/file/upload）；AI 分类待 P4B",
+                "message": "收件箱/捕获已启用；AI 分类建议 P4B 可用（不自动修改）",
             }
 
         self.router = router

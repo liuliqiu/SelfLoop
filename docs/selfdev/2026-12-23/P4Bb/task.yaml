@@ -1,0 +1,31 @@
+id: selfdev-20261223-p4b-ai-workflows-fix
+kind: code-fix
+difficulty: 3
+input: |
+  继续完成 P4B AI 工作流收尾：上个尝试 812 tests 通过、ruff/format 通过，但 `uv run mypy src scripts` 有 14 个类型错误，被预算中止。最多 40 轮；直接修复 mypy 类型错误；预算上限 $0.6。
+
+  当前 mypy 错误（14 errors in 4 files，主要为）：
+  - `src/task_center/services/period_home.py:210: Value of type "Period" is not indexable`
+  - `src/task_center/api/ai_workflow_routes.py:108/110: Incompatible types in assignment (dict[str, Any] | None vs dict[str, Any])`
+  - `src/task_center/api/ai_workflow_routes.py:356: Unused "type: ignore" comment`
+  - 其余见 `uv run mypy src scripts` 输出（可能 period_review/ai_workflows 等）
+  请运行 `uv run mypy src scripts` 查看完整报错，读相关文件附近片段修正类型标注/解包/None 处理/移除无用 ignore（不要改变行为，不削弱测试）。
+  最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（812 tests）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 0.6
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

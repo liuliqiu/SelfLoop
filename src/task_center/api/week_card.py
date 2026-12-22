@@ -41,11 +41,17 @@ def install_week_card(app: Any) -> bool:
                 from task_center.services import period_home
                 from task_center.services.planner import local_today
 
+                gateway = getattr(state, "ai_gateway", None)
+                if gateway is None:
+                    from task_center.ai_gateway import AIGateway
+
+                    gateway = AIGateway(state.config.ai, db=state.database)
                 week_home = await period_home.build_home_context(
                     state.database,
                     actor=actor,
                     today=local_today(state.config),
                     owner_id=owner_id,
+                    gateway=gateway,
                 )
             except Exception:
                 week_home = None

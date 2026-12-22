@@ -23,6 +23,7 @@ from starlette.formparsers import MultiPartParser
 
 from task_center import __version__
 from task_center.ai import build_parent_ai as build_parent_ai
+from task_center.api.ai_workflow_routes import router as ai_workflow_router
 from task_center.api.collab_routes import router as collab_router
 from task_center.api.deps import get_current_user
 from task_center.api.pages import build_context
@@ -379,6 +380,7 @@ def create_app(config: Config) -> FastAPI:
     app.include_router(api_router)
     app.include_router(collab_router)
     app.include_router(period_router)
+    app.include_router(ai_workflow_router)
     # Load enabled plugins when the app is constructed so their API routes and
     # other contributions are available to TestClient/ASGI clients immediately.
     plugin_runtime = PluginRuntime(config, app=app)
