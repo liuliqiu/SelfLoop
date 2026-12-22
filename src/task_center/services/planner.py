@@ -14,7 +14,8 @@ from sqlalchemy import func, select
 from task_center.config import Config
 from task_center.errors import NotFoundError, ValidationError
 from task_center.markdown import render_markdown
-from task_center.services import planner_metrics
+from task_center.services import access, planner_metrics
+from task_center.services.auth import AuthUser
 from task_center.storage.db import Database
 from task_center.storage.models import PlannerEntry, PlannerSummary
 from task_center.timeutil import now_iso
@@ -171,6 +172,8 @@ def time_label(entry: PlannerEntry | dict[str, Any]) -> str:
 def entry_dict(entry: PlannerEntry) -> dict[str, Any]:
     return {
         "id": entry.id,
+        "owner_id": entry.owner_id,
+        "actor_id": entry.actor_id,
         "entry_date": entry.entry_date,
         "tag": entry.tag,
         "tag_display": tag_label(entry.tag),
@@ -188,11 +191,35 @@ def entry_sort_key(entry: PlannerEntry) -> tuple[int, str, str]:
     return (0 if entry.start_time else 1, entry.start_time or "", entry.created_at)
 
 
-async def get_entry(db: Database, entry_id: str) -> PlannerEntry:
+def _read_owner_ids(actor: AuthUser, owner_ids: list[str] | None) -> list[str] | None:
+    return owner_ids
+
+
+async def _scope_ids(
+    db: Database, actor: AuthUser | None, owner_ids: list[str] | None
+) -> tuple[AuthUser, list[str]]:
+    acting = await access.resolve_actor(db, actor)
+    if owner_ids is not None:
+        return acting, owner_ids
+    return acting, await access.readable_owner_ids(db, acting)
+
+
+async def get_entry(
+    db: Database,
+    entry_id: str,
+    *,
+    actor: AuthUser | None = None,
+    for_write: bool = False,
+) -> PlannerEntry:
+    acting = await access.resolve_actor(db, actor)
     async with db.session() as session:
         entry = await session.get(PlannerEntry, entry_id)
     if entry is None:
         raise NotFoundError("周计划卡片不存在", code="planner_entry_not_found")
+    if for_write:
+        await access.assert_can_write(db, acting, entry.owner_id)
+    else:
+        await access.assert_can_view(db, acting, entry.owner_id)
     return entry
 
 
@@ -204,7 +231,9 @@ async def create_entry(
     start_time: str | None,
     end_time: str | None,
     content: str,
+    actor: AuthUser | None = None,
 ) -> dict[str, Any]:
+    acting = await access.resolve_actor(db, actor)
     parsed_date = validate_entry_date(entry_date)
     clean_tag = validate_tag(tag)
     start = validate_time(start_time or "", "开始时间")
@@ -214,6 +243,8 @@ async def create_entry(
     now = now_iso()
     entry = PlannerEntry(
         id=f"pe_{secrets.token_hex(8)}",
+        owner_id=acting.id,
+        actor_id=acting.id,
         entry_date=parsed_date.isoformat(),
         tag=clean_tag,
         start_time=start,
@@ -237,7 +268,9 @@ async def update_entry(
     start_time: str | None,
     end_time: str | None,
     content: str,
+    actor: AuthUser | None = None,
 ) -> dict[str, Any]:
+    acting = await access.resolve_actor(db, actor)
     parsed_date = validate_entry_date(entry_date)
     clean_tag = validate_tag(tag)
     start = validate_time(start_time or "", "开始时间")
@@ -248,46 +281,67 @@ async def update_entry(
         entry = await session.get(PlannerEntry, entry_id)
         if entry is None:
             raise NotFoundError("周计划卡片不存在", code="planner_entry_not_found")
+        await access.assert_can_write(db, acting, entry.owner_id)
         entry.entry_date = parsed_date.isoformat()
         entry.tag = clean_tag
         entry.start_time = start
         entry.end_time = end
         entry.content = clean_content
+        entry.actor_id = acting.id
         entry.updated_at = now_iso()
         await session.commit()
     return entry_dict(entry)
 
 
-async def move_entry(db: Database, entry_id: str, *, entry_date: str) -> dict[str, Any]:
+async def move_entry(
+    db: Database,
+    entry_id: str,
+    *,
+    entry_date: str,
+    actor: AuthUser | None = None,
+) -> dict[str, Any]:
     """Move a card to another day without touching its other fields."""
+    acting = await access.resolve_actor(db, actor)
     parsed_date = validate_entry_date(entry_date)
     async with db.write_lock, db.session() as session:
         entry = await session.get(PlannerEntry, entry_id)
         if entry is None:
             raise NotFoundError("周计划卡片不存在", code="planner_entry_not_found")
+        await access.assert_can_write(db, acting, entry.owner_id)
         if entry.entry_date != parsed_date.isoformat():
             entry.entry_date = parsed_date.isoformat()
+            entry.actor_id = acting.id
             entry.updated_at = now_iso()
             await session.commit()
     return entry_dict(entry)
 
 
-async def delete_entry(db: Database, entry_id: str) -> str:
+async def delete_entry(db: Database, entry_id: str, *, actor: AuthUser | None = None) -> str:
+    acting = await access.resolve_actor(db, actor)
     async with db.write_lock, db.session() as session:
         entry = await session.get(PlannerEntry, entry_id)
         if entry is None:
             raise NotFoundError("周计划卡片不存在", code="planner_entry_not_found")
+        await access.assert_can_write(db, acting, entry.owner_id)
         entry_date = entry.entry_date
         await session.delete(entry)
         await session.commit()
     return entry_date
 
 
-async def list_week_entries(db: Database, start: date) -> list[PlannerEntry]:
+async def list_week_entries(
+    db: Database,
+    start: date,
+    *,
+    actor: AuthUser | None = None,
+    owner_ids: list[str] | None = None,
+) -> list[PlannerEntry]:
+    _acting, owners = await _scope_ids(db, actor, owner_ids)
     end = start + timedelta(days=6)
     async with db.session() as session:
         result = await session.execute(
             select(PlannerEntry)
+            .where(PlannerEntry.owner_id.in_(owners))
             .where(PlannerEntry.entry_date >= start.isoformat())
             .where(PlannerEntry.entry_date <= end.isoformat())
             .order_by(PlannerEntry.entry_date, PlannerEntry.created_at)
@@ -295,10 +349,18 @@ async def list_week_entries(db: Database, start: date) -> list[PlannerEntry]:
         return list(result.scalars())
 
 
-async def tag_options(db: Database) -> dict[str, Any]:
+async def tag_options(
+    db: Database,
+    *,
+    actor: AuthUser | None = None,
+    owner_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    _acting, owners = await _scope_ids(db, actor, owner_ids)
     async with db.session() as session:
         result = await session.execute(
-            select(PlannerEntry.tag, func.count()).group_by(PlannerEntry.tag)
+            select(PlannerEntry.tag, func.count())
+            .where(PlannerEntry.owner_id.in_(owners))
+            .group_by(PlannerEntry.tag)
         )
         counts = {str(tag): int(count) for tag, count in result.all()}
     tops: list[dict[str, Any]] = []
@@ -375,12 +437,16 @@ async def week_view(
     start: date,
     tag: str | None = None,
     now: datetime | None = None,
+    actor: AuthUser | None = None,
+    owner_ids: list[str] | None = None,
 ) -> dict[str, Any]:
+    acting, owners = await _scope_ids(db, actor, owner_ids)
     clean_tag = validate_tag_filter(tag)
     end = start + timedelta(days=6)
     async with db.session() as session:
         result = await session.execute(
             select(PlannerEntry)
+            .where(PlannerEntry.owner_id.in_(owners))
             .where(PlannerEntry.entry_date >= start.isoformat())
             .where(PlannerEntry.entry_date <= end.isoformat())
             .order_by(PlannerEntry.entry_date, PlannerEntry.created_at)
@@ -388,6 +454,7 @@ async def week_view(
         all_entries = sorted(result.scalars(), key=entry_sort_key)
         summary = await session.scalar(
             select(PlannerSummary).where(
+                PlannerSummary.owner_id == acting.id,
                 PlannerSummary.period_start == start.isoformat(),
                 PlannerSummary.period_end == end.isoformat(),
             )
@@ -406,9 +473,9 @@ async def week_view(
     for entry in entries:
         by_day.setdefault(entry.entry_date, []).append(entry_dict(entry))
     today = local_today(config, now)
-    options = await tag_options(db)
+    options = await tag_options(db, owner_ids=owners)
     week = week_label(start)
-    week_metrics = await planner_metrics.resolve_week_metrics(db, start)
+    week_metrics = await planner_metrics.resolve_week_metrics(db, start, actor=acting)
     days = []
     for offset, day in enumerate(week_days(start)):
         days.append(

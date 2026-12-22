@@ -34,6 +34,9 @@ STRENGTHS = [4, 2, 3, 1, 3]
 
 
 async def _seed_visual_weeks(database: Database) -> None:
+    from task_center.services import access
+
+    owner = await access.ensure_default_admin(database)
     for index, start in enumerate(WEEK_STARTS):
         end = date.fromordinal(start.toordinal() + 6)
         content = (
@@ -46,6 +49,8 @@ async def _seed_visual_weeks(database: Database) -> None:
             session.add(
                 PlannerSummary(
                     id=f"ps_visual_{index}",
+                    owner_id=owner.id,
+                    actor_id=owner.id,
                     title=f"2026-W{45 + index:02d} 周总结",
                     period_kind="week",
                     period_start=start.isoformat(),

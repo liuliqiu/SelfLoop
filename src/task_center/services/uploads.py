@@ -1,4 +1,10 @@
-"""Safe Markdown-only uploads for the reader UI."""
+"""Safe Markdown-only uploads for the reader UI (owner-scoped).
+
+New uploads are stored per space under ``<data_dir>/spaces/<owner_id>/uploads``.
+The legacy ``artifacts.upload_dir`` remains the default admin's upload
+directory so pre-v8 files stay readable for the default admin without being
+visible to other accounts.
+"""
 
 from __future__ import annotations
 
@@ -16,16 +22,55 @@ MARKDOWN_SUFFIXES = {".md", ".markdown"}
 MAX_NAME_LENGTH = 120
 
 
-def upload_dir(config: Config, *, create: bool = True) -> Path:
-    if config.artifact_upload_dir is None:
-        raise ValidationError("未配置 Markdown 上传目录", code="upload_dir_missing")
-    path = config.artifact_upload_dir.expanduser().resolve()
+def owner_upload_dir(config: Config, owner_id: str) -> Path:
+    """Return the per-space upload directory for ``owner_id``."""
+    return config.data_dir / "spaces" / owner_id / "uploads"
+
+
+def upload_dir(
+    config: Config,
+    *,
+    owner_id: str | None = None,
+    legacy_admin_id: str | None = None,
+    create: bool = True,
+) -> Path:
+    """Resolve an upload directory.
+
+    ``owner_id=None`` and the default admin id map to the legacy configured
+    ``artifacts.upload_dir``; other owners get an isolated space directory.
+    """
+    if owner_id is None or owner_id == legacy_admin_id:
+        if config.artifact_upload_dir is None:
+            raise ValidationError("未配置 Markdown 上传目录", code="upload_dir_missing")
+        path = config.artifact_upload_dir.expanduser().resolve()
+    else:
+        path = owner_upload_dir(config, owner_id).expanduser().resolve()
     if create:
         try:
             path.mkdir(parents=True, exist_ok=True)
         except OSError as exc:
             raise ValidationError(f"无法创建上传目录: {exc}", code="upload_dir_missing") from exc
     return path
+
+
+def scoped_upload_dirs(
+    config: Config,
+    owner_ids: list[str],
+    *,
+    legacy_admin_id: str | None = None,
+    create: bool = True,
+) -> list[Path]:
+    dirs: list[Path] = []
+    for owner_id in owner_ids:
+        try:
+            path = upload_dir(
+                config, owner_id=owner_id, legacy_admin_id=legacy_admin_id, create=create
+            )
+        except ValidationError:
+            continue
+        if path not in dirs:
+            dirs.append(path)
+    return dirs
 
 
 def _within(path: Path, root: Path) -> bool:
@@ -79,12 +124,13 @@ def _atomic_write(path: Path, data: bytes) -> None:
             os.unlink(temp_name)
 
 
-def _file_dict(path: Path, root: Path) -> dict[str, Any]:
+def _file_dict(path: Path, root: Path, owner_id: str | None = None) -> dict[str, Any]:
     try:
         stat = path.stat()
     except OSError as exc:
         raise ForbiddenError(f"无法读取上传文件: {exc}", code="upload_not_allowed") from exc
     return {
+        "owner_id": owner_id,
         "name": path.name,
         "title": path.stem,
         "path": str(path),
@@ -94,9 +140,10 @@ def _file_dict(path: Path, root: Path) -> dict[str, Any]:
     }
 
 
-def list_uploads(config: Config) -> list[dict[str, Any]]:
-    directory = upload_dir(config, create=True)
+def _list_dir(directory: Path, owner_id: str | None) -> list[dict[str, Any]]:
     files: list[dict[str, Any]] = []
+    if not directory.is_dir():
+        return files
     try:
         candidates = sorted(directory.iterdir(), key=lambda item: item.name.casefold())
     except OSError as exc:
@@ -111,14 +158,57 @@ def list_uploads(config: Config) -> list[dict[str, Any]]:
         if not _within(resolved, directory):
             continue
         try:
-            files.append(_file_dict(item, directory))
+            files.append(_file_dict(item, directory, owner_id))
         except ForbiddenError:
             continue
+    return files
+
+
+def list_uploads(
+    config: Config,
+    *,
+    owner_ids: list[str] | None = None,
+    legacy_admin_id: str | None = None,
+) -> list[dict[str, Any]]:
+    """List uploads for the given readable owner spaces (default: legacy dir)."""
+    files: list[dict[str, Any]] = []
+    if owner_ids is None:
+        directory = upload_dir(config, create=True)
+        files.extend(_list_dir(directory, None))
+    else:
+        for owner_id in owner_ids:
+            try:
+                directory = upload_dir(
+                    config, owner_id=owner_id, legacy_admin_id=legacy_admin_id, create=False
+                )
+            except ValidationError:
+                continue
+            files.extend(_list_dir(directory, owner_id))
     files.sort(key=lambda item: item["mtime"], reverse=True)
     return files
 
 
-def save_markdown(config: Config, *, filename: str, data: bytes) -> dict[str, Any]:
+def find_upload(
+    config: Config,
+    name: str,
+    *,
+    owner_ids: list[str] | None = None,
+    legacy_admin_id: str | None = None,
+) -> dict[str, Any] | None:
+    for item in list_uploads(config, owner_ids=owner_ids, legacy_admin_id=legacy_admin_id):
+        if item["name"] == name:
+            return item
+    return None
+
+
+def save_markdown(
+    config: Config,
+    *,
+    filename: str,
+    data: bytes,
+    owner_id: str | None = None,
+    legacy_admin_id: str | None = None,
+) -> dict[str, Any]:
     if not data:
         raise ValidationError("Markdown 文件为空", code="invalid_upload")
     if len(data) > config.artifact_upload_max_bytes:
@@ -132,7 +222,7 @@ def save_markdown(config: Config, *, filename: str, data: bytes) -> dict[str, An
         data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ValidationError("Markdown 文件必须是 UTF-8 文本", code="invalid_upload") from exc
-    directory = upload_dir(config, create=True)
+    directory = upload_dir(config, owner_id=owner_id, legacy_admin_id=legacy_admin_id, create=True)
     name = _safe_name(filename)
     target = _unique_path(directory, name)
     if not _within(target.resolve(strict=False), directory):
@@ -141,4 +231,4 @@ def save_markdown(config: Config, *, filename: str, data: bytes) -> dict[str, An
         _atomic_write(target, data)
     except OSError as exc:
         raise ValidationError(f"保存上传文件失败: {exc}", code="upload_failed") from exc
-    return _file_dict(target, directory)
+    return _file_dict(target, directory, owner_id)

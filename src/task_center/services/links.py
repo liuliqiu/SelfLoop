@@ -1,4 +1,10 @@
-"""Outbound link registry, proxy identifiers, and aggregate click tracking."""
+"""Outbound link registry, proxy identifiers, and aggregate click tracking.
+
+Links are owned by the space that registered them.  The public ``/l/{id}``
+proxy redirect and click counter stay anonymous so report links keep working
+after they are shared, but listing/creating/reading link details is scoped to
+the current account's readable spaces (own + created agent spaces).
+"""
 
 from __future__ import annotations
 
@@ -10,6 +16,8 @@ from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 
 from task_center.errors import ConflictError, NotFoundError, ValidationError
+from task_center.services import access
+from task_center.services.auth import AuthUser
 from task_center.storage.db import Database
 from task_center.storage.models import Link
 from task_center.timeutil import now_iso
@@ -40,7 +48,7 @@ def validate_url(raw: str) -> str:
     try:
         _ = parsed.port
     except ValueError as exc:
-        raise ValidationError("链接端口无效", code="invalid_link") from exc
+        raise ValidationError(f"链接端口无效: {exc}", code="invalid_link") from exc
     return text
 
 
@@ -51,6 +59,8 @@ def proxy_path(link_id: str) -> str:
 def link_dict(link: Link) -> dict[str, Any]:
     return {
         "id": link.id,
+        "owner_id": link.owner_id,
+        "actor_id": link.actor_id,
         "url": link.url,
         "title": link.title,
         "source": link.source,
@@ -63,22 +73,35 @@ def link_dict(link: Link) -> dict[str, Any]:
 
 
 async def ensure_link(
-    db: Database, *, url: str, title: str = "", source: str = ""
+    db: Database,
+    *,
+    url: str,
+    title: str = "",
+    source: str = "",
+    actor: AuthUser | None = None,
 ) -> tuple[dict[str, Any], bool]:
+    acting = await access.resolve_actor(db, actor)
     clean_url = validate_url(url)
     clean_title = (title or "").strip()[:MAX_TITLE_LENGTH]
     clean_source = (source or "").strip()[:MAX_SOURCE_LENGTH]
     async with db.write_lock, db.session() as session:
         existing = await session.scalar(
-            select(Link).where(Link.url == clean_url, Link.source == clean_source)
+            select(Link).where(
+                Link.owner_id == acting.id,
+                Link.url == clean_url,
+                Link.source == clean_source,
+            )
         )
         if existing is not None:
             if clean_title and not existing.title:
                 existing.title = clean_title
+                existing.actor_id = acting.id
                 await session.commit()
             return link_dict(existing), False
         link = Link(
             id=f"l_{secrets.token_hex(8)}",
+            owner_id=acting.id,
+            actor_id=acting.id,
             url=clean_url,
             title=clean_title,
             source=clean_source,
@@ -91,7 +114,11 @@ async def ensure_link(
         except IntegrityError as exc:
             await session.rollback()
             existing = await session.scalar(
-                select(Link).where(Link.url == clean_url, Link.source == clean_source)
+                select(Link).where(
+                    Link.owner_id == acting.id,
+                    Link.url == clean_url,
+                    Link.source == clean_source,
+                )
             )
             if existing is None:
                 raise ConflictError("链接登记冲突，请重试", code="link_conflict") from exc
@@ -99,11 +126,25 @@ async def ensure_link(
         return link_dict(link), True
 
 
-async def get_link(db: Database, link_id: str) -> Link:
+async def get_link(
+    db: Database,
+    link_id: str,
+    *,
+    actor: AuthUser | None = None,
+    system: bool = False,
+) -> Link:
+    """Load a link; scoped to readable spaces unless ``system=True``.
+
+    ``system=True`` is only used by the public ``/l/{id}`` proxy redirect so
+    links embedded in exported Markdown reports keep resolving.
+    """
     async with db.session() as session:
         link = await session.get(Link, link_id)
     if link is None:
         raise NotFoundError("链接不存在", code="link_not_found")
+    if not system:
+        acting = await access.resolve_actor(db, actor)
+        await access.assert_can_view(db, acting, link.owner_id)
     return link
 
 
@@ -131,10 +172,15 @@ async def list_links(
     limit: int = 200,
     offset: int = 0,
     source: str | None = None,
+    actor: AuthUser | None = None,
+    owner_ids: list[str] | None = None,
 ) -> dict[str, Any]:
+    if owner_ids is None:
+        acting = await access.resolve_actor(db, actor)
+        owner_ids = await access.readable_owner_ids(db, acting)
     limit = max(1, min(limit, 500))
     offset = max(0, offset)
-    filters = []
+    filters: list[Any] = [Link.owner_id.in_(owner_ids)]
     if source:
         filters.append(Link.source == source)
     async with db.session() as session:

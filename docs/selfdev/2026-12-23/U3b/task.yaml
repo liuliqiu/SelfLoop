@@ -1,0 +1,35 @@
+id: selfdev-20261223-u3-review-ownership-fix
+kind: code-fix
+difficulty: 3
+input: |
+  继续完成 U3（复盘/链接/上传归属 + AI 可见性）的收尾：上个尝试实现大部分但测试/静态检查未收尾（aborted）。最多 50 轮；**直接修复，不要全仓 grep/读 docs/selfdev 大文件**；grep 限定 path；最后统一验证。预算上限 $0.8。
+
+  当前 `uv sync`/代码基本完成，但：
+  - pytest 3 failed / 680 passed：
+    1. `tests/unit/test_auth.py::test_migrates_v5_database_to_v6_and_keeps_data`（旧断言 schema_version == "6"，现在新代码迁移到 v8；按新行为更新断言/测试名或预期目标版本，保留旧数据保留断言）
+    2. `tests/unit/test_db.py::test_migrates_v6_database_to_v7_with_legacy_data`（断言 "7" 实际 "8"）
+    3. `tests/unit/test_db.py::test_migrates_v5_database_to_v7_without_users`（断言 "7" 实际 "8"）
+    请把迁移测试断言更新为当前 schema_version（8）并确保旧数据回填/admin 等断言依然有意义（不要削弱测试，可改测试名/注释）。
+  - `uv run ruff check .` 2 errors（包括 links.py/planner_metrics.py? 行过长；用 `uv run ruff check --fix .` 或手工修复），
+  - `uv run ruff format --check .` 7 files 需要格式化（`uv run ruff format .`），
+  - `uv run mypy src scripts` 1 error：`src/task_center/services/links.py:185: Argument 1 to "append" of "list" has incompatible type "ColumnElement[bool]"; expected "BinaryExpression[bool]"`（修正类型/表达式，如 list[Any] 或显式 cast/改写条件）。
+  - 确保工作区无临时文件（如 patch_db_tests.py 等）。
+  修完后运行 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（683+ tests）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 0.8
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

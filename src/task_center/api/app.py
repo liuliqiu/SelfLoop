@@ -34,6 +34,7 @@ from task_center.markdown import render_markdown
 from task_center.parsing import dangerous_warnings
 from task_center.scheduler.manager import SchedulerManager
 from task_center.services import (
+    access,
     artifacts,
     auth,
     links,
@@ -291,6 +292,13 @@ def _csrf_rejected(request: Request, is_api: bool, templates: Jinja2Templates) -
     )
 
 
+async def _upload_scope(state: AppState, actor: Any) -> tuple[list[str], str, tuple[Path, ...]]:
+    owners = await access.readable_owner_ids(state.database, actor)
+    admin = await access.ensure_default_admin(state.database)
+    paths = uploads.scoped_upload_dirs(state.config, owners, legacy_admin_id=admin.id, create=False)
+    return owners, admin.id, tuple(paths)
+
+
 def _visual_view(
     spec: VisualSpec,
     result: weekly_visuals.RenderResult,
@@ -309,6 +317,7 @@ async def _visuals_plan(
     *,
     weeks_raw: str | None,
     end_raw: str | None,
+    actor: Any,
 ) -> tuple[int, list[str], VisualPlan]:
     weeks_value, weeks_warning = weekly_visuals.normalize_weeks(weeks_raw)
     end, end_warning = weekly_visuals.resolve_end_week(end_raw, state.config)
@@ -317,6 +326,7 @@ async def _visuals_plan(
         state.config,
         end=end,
         weeks=weeks_value,
+        actor=actor,
     )
     plan = weekly_visuals.build_plan(points)
     warnings = [warning for warning in (weeks_warning, end_warning) if warning]
@@ -329,11 +339,13 @@ async def _visuals_page_data(
     weeks_raw: str | None,
     end_raw: str | None,
     force_window: bool,
+    actor: Any,
 ) -> dict[str, Any]:
     weeks_value, warnings, plan = await _visuals_plan(
         state,
         weeks_raw=weeks_raw,
         end_raw=end_raw,
+        actor=actor,
     )
     result_by_key = {
         result.spec.key: result
@@ -840,7 +852,7 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/l/{link_id}")
     async def link_redirect(request: Request, link_id: str) -> Response:
         state: AppState = request.app.state.tc
-        link = await links.get_link(state.database, link_id)
+        link = await links.get_link(state.database, link_id, system=True)
         try:
             await links.record_click(state.database, link_id)
         except Exception:
@@ -850,7 +862,7 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/links")
     async def links_page(request: Request) -> Response:
         state: AppState = request.app.state.tc
-        data = await links.list_links(state.database, limit=200)
+        data = await links.list_links(state.database, limit=200, actor=get_current_user(request))
         return templates.TemplateResponse(
             request,
             "links.html",
@@ -873,7 +885,14 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/uploads")
     async def uploads_page(request: Request, uploaded: str | None = None) -> Response:
         state: AppState = request.app.state.tc
-        items = await asyncio.to_thread(uploads.list_uploads, state.config)
+        actor = get_current_user(request)
+        owners, legacy_admin, _paths = await _upload_scope(state, actor)
+        items = await asyncio.to_thread(
+            uploads.list_uploads,
+            state.config,
+            owner_ids=owners,
+            legacy_admin_id=legacy_admin,
+        )
         return templates.TemplateResponse(
             request,
             "uploads.html",
@@ -883,6 +902,8 @@ def create_app(config: Config) -> FastAPI:
     @app.post("/uploads")
     async def upload_markdown(request: Request, file: Annotated[UploadFile, File()]) -> Response:
         state: AppState = request.app.state.tc
+        actor = get_current_user(request)
+        admin = await access.ensure_default_admin(state.database)
         data = await file.read(state.config.artifact_upload_max_bytes + 1)
         filename = file.filename or ""
         await file.close()
@@ -891,13 +912,19 @@ def create_app(config: Config) -> FastAPI:
             state.config,
             filename=filename,
             data=data,
+            owner_id=actor.id,
+            legacy_admin_id=admin.id,
         )
         return RedirectResponse(f"/uploads?uploaded={quote(str(item['name']))}", status_code=303)
 
     @app.get("/artifacts")
     async def artifacts_page(request: Request, path: str | None = None) -> Response:
         state: AppState = request.app.state.tc
-        data = await asyncio.to_thread(artifacts.list_directory, state.config, path)
+        actor = get_current_user(request)
+        _owners, _legacy, upload_roots = await _upload_scope(state, actor)
+        data = await asyncio.to_thread(
+            artifacts.list_directory, state.config, path, upload_roots=upload_roots
+        )
         return templates.TemplateResponse(
             request, "artifacts.html", _context(request, "artifacts", data=data)
         )
@@ -905,7 +932,11 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/artifacts/view")
     async def artifact_view_page(request: Request, path: str) -> Response:
         state: AppState = request.app.state.tc
-        artifact = await asyncio.to_thread(artifacts.read_artifact, state.config, path)
+        actor = get_current_user(request)
+        _owners, _legacy, upload_roots = await _upload_scope(state, actor)
+        artifact = await asyncio.to_thread(
+            artifacts.read_artifact, state.config, path, upload_roots=upload_roots
+        )
         return templates.TemplateResponse(
             request, "artifact_view.html", _context(request, "artifacts", artifact=artifact)
         )
@@ -918,12 +949,17 @@ def create_app(config: Config) -> FastAPI:
         tag: str | None = None,
     ) -> Response:
         state: AppState = request.app.state.tc
+        actor = get_current_user(request)
         try:
             start = planner.resolve_week_label(week, date, state.config)
         except ValueError:
             start = planner.resolve_week_label(None, None, state.config)
-        await planner_summaries.ensure_previous_week_summary(state.database, state.config)
-        data = await planner.week_view(state.database, state.config, start=start, tag=tag)
+        await planner_summaries.ensure_previous_week_summary(
+            state.database, state.config, actor=actor
+        )
+        data = await planner.week_view(
+            state.database, state.config, start=start, tag=tag, actor=actor
+        )
         return templates.TemplateResponse(
             request, "planner.html", _context(request, "planner", data=data)
         )
@@ -931,6 +967,7 @@ def create_app(config: Config) -> FastAPI:
     @app.post("/planner/metrics")
     async def planner_metrics_save(request: Request) -> Response:
         state: AppState = request.app.state.tc
+        actor = get_current_user(request)
         form = await request.form()
         start = _planner_week_from_form(form, state.config)
         week = week_label(start)
@@ -950,6 +987,7 @@ def create_app(config: Config) -> FastAPI:
                 weight_kg=weight_kg,
                 commute_km=commute_km,
                 workdays=workdays,
+                actor=actor,
             )
         except ValidationError as exc:
             data = await planner.week_view(
@@ -957,6 +995,7 @@ def create_app(config: Config) -> FastAPI:
                 state.config,
                 start=start,
                 tag=_planner_tag_from_form(form) or None,
+                actor=actor,
             )
             return templates.TemplateResponse(
                 request,
@@ -981,7 +1020,7 @@ def create_app(config: Config) -> FastAPI:
             chosen = parse_date(date) if date else planner.local_today(state.config)
         except ValueError:
             chosen = planner.local_today(state.config)
-        options = await planner.tag_options(state.database)
+        options = await planner.tag_options(state.database, actor=get_current_user(request))
         try:
             initial_tag = planner.validate_tag_filter(tag) or "work"
         except ValidationError:
@@ -1011,6 +1050,7 @@ def create_app(config: Config) -> FastAPI:
     @app.post("/planner/entries")
     async def planner_entry_create(request: Request) -> Response:
         state: AppState = request.app.state.tc
+        actor = get_current_user(request)
         form = await request.form()
         values = {
             "entry_date": _form_text(form, "entry_date"),
@@ -1028,6 +1068,7 @@ def create_app(config: Config) -> FastAPI:
                 start_time=str(values["start_time"]),
                 end_time=str(values["end_time"]),
                 content=str(values["content"]),
+                actor=actor,
             )
         except ValidationError as exc:
             start = _planner_week_from_form(form, state.config)
@@ -1037,6 +1078,7 @@ def create_app(config: Config) -> FastAPI:
                 state.config,
                 start=start,
                 tag=tag or None,
+                actor=actor,
             )
             editor = _planner_editor(values, mode="create", error=exc.message)
             return templates.TemplateResponse(
@@ -1058,8 +1100,9 @@ def create_app(config: Config) -> FastAPI:
         tag: str | None = None,
     ) -> Response:
         state: AppState = request.app.state.tc
-        entry = await planner.get_entry(state.database, entry_id)
-        options = await planner.tag_options(state.database)
+        actor = get_current_user(request)
+        entry = await planner.get_entry(state.database, entry_id, actor=actor, for_write=True)
+        options = await planner.tag_options(state.database, actor=actor)
         form = {
             "entry_date": entry.entry_date,
             "tag_input": planner.tag_label(entry.tag),
@@ -1085,7 +1128,8 @@ def create_app(config: Config) -> FastAPI:
     @app.post("/planner/entries/{entry_id}/edit")
     async def planner_entry_edit_submit(request: Request, entry_id: str) -> Response:
         state: AppState = request.app.state.tc
-        entry = await planner.get_entry(state.database, entry_id)
+        actor = get_current_user(request)
+        entry = await planner.get_entry(state.database, entry_id, actor=actor, for_write=True)
         form = await request.form()
         values = {
             "entry_date": _form_text(form, "entry_date"),
@@ -1104,6 +1148,7 @@ def create_app(config: Config) -> FastAPI:
                 start_time=str(values["start_time"]),
                 end_time=str(values["end_time"]),
                 content=str(values["content"]),
+                actor=actor,
             )
         except ValidationError as exc:
             start = _planner_week_from_form(form, state.config, fallback=entry.entry_date)
@@ -1113,6 +1158,7 @@ def create_app(config: Config) -> FastAPI:
                 state.config,
                 start=start,
                 tag=tag or None,
+                actor=actor,
             )
             editor = _planner_editor(
                 values,
@@ -1135,7 +1181,9 @@ def create_app(config: Config) -> FastAPI:
     async def planner_entry_delete(request: Request, entry_id: str) -> Response:
         state: AppState = request.app.state.tc
         form = await request.form()
-        entry_date = await planner.delete_entry(state.database, entry_id)
+        entry_date = await planner.delete_entry(
+            state.database, entry_id, actor=get_current_user(request)
+        )
         return RedirectResponse(
             _planner_return_url(form, state.config, entry_date=entry_date),
             status_code=303,
@@ -1162,6 +1210,7 @@ def create_app(config: Config) -> FastAPI:
                 state.database,
                 entry_id,
                 entry_date=str(raw_date or ""),
+                actor=get_current_user(request),
             )
         except AppError as exc:
             return JSONResponse(
@@ -1182,6 +1231,7 @@ def create_app(config: Config) -> FastAPI:
             weeks_raw=weeks,
             end_raw=end,
             force_window=False,
+            actor=get_current_user(request),
         )
         return templates.TemplateResponse(
             request, "visuals.html", _context(request, "visuals", **data)
@@ -1196,6 +1246,7 @@ def create_app(config: Config) -> FastAPI:
             weeks_raw=_form_text(form, "weeks"),
             end_raw=_form_text(form, "end"),
             force_window=True,
+            actor=get_current_user(request),
         )
         target = f"/visuals?weeks={data['weeks_value']}&end={quote(str(data['end_week']))}"
         return RedirectResponse(target, status_code=303)
@@ -1219,9 +1270,14 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/summaries")
     async def summaries_page(request: Request) -> Response:
         state: AppState = request.app.state.tc
-        await planner_summaries.ensure_previous_week_summary(state.database, state.config)
-        roots = await planner_summaries.list_root_summaries(state.database)
-        suggestions = await planner_summaries.build_suggestions(state.database, state.config)
+        actor = get_current_user(request)
+        await planner_summaries.ensure_previous_week_summary(
+            state.database, state.config, actor=actor
+        )
+        roots = await planner_summaries.list_root_summaries(state.database, actor=actor)
+        suggestions = await planner_summaries.build_suggestions(
+            state.database, state.config, actor=actor
+        )
         return templates.TemplateResponse(
             request,
             "summaries.html",
@@ -1261,6 +1317,7 @@ def create_app(config: Config) -> FastAPI:
                 period_start=str(values["period_start"]),
                 period_end=str(values["period_end"]),
                 content=str(values["content"]),
+                actor=get_current_user(request),
             )
         except AppError as exc:
             return templates.TemplateResponse(
@@ -1288,7 +1345,7 @@ def create_app(config: Config) -> FastAPI:
         if week_end(start) >= today:
             raise ValidationError("当前周尚未结束，不能生成周总结")
         summary = await planner_summaries.generate_weekly_summary(
-            state.database, state.config, start
+            state.database, state.config, start, actor=get_current_user(request)
         )
         return RedirectResponse(f"/summaries/{summary['id']}", status_code=303)
 
@@ -1306,6 +1363,7 @@ def create_app(config: Config) -> FastAPI:
             summary_id,
             start_id=start_id,
             end_id=end_id,
+            actor=get_current_user(request),
         )
         return templates.TemplateResponse(
             request,
@@ -1320,6 +1378,7 @@ def create_app(config: Config) -> FastAPI:
         start_id = _form_text(form, "start_id")
         end_id = _form_text(form, "end_id")
         ai = build_parent_ai(state.config.ai)
+        actor = get_current_user(request)
         try:
             summary = await planner_summaries.create_parent_summary(
                 state.database,
@@ -1328,6 +1387,7 @@ def create_app(config: Config) -> FastAPI:
                 start_id=start_id,
                 end_id=end_id,
                 ai=ai,
+                actor=actor,
             )
         except AppError as exc:
             plan = await planner_summaries.parent_plan(
@@ -1336,6 +1396,7 @@ def create_app(config: Config) -> FastAPI:
                 summary_id,
                 start_id=start_id,
                 end_id=end_id,
+                actor=actor,
             )
             return templates.TemplateResponse(
                 request,
@@ -1348,7 +1409,9 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/summaries/{summary_id}/append")
     async def summary_append_page(request: Request, summary_id: str) -> Response:
         state: AppState = request.app.state.tc
-        plan = await planner_summaries.append_plan(state.database, state.config, summary_id)
+        plan = await planner_summaries.append_plan(
+            state.database, state.config, summary_id, actor=get_current_user(request)
+        )
         return templates.TemplateResponse(
             request,
             "summary_append.html",
@@ -1361,6 +1424,7 @@ def create_app(config: Config) -> FastAPI:
         form = await request.form()
         parent_id = _form_text(form, "parent_id")
         ai = build_parent_ai(state.config.ai)
+        actor = get_current_user(request)
         try:
             parent = await planner_summaries.append_summary(
                 state.database,
@@ -1368,9 +1432,12 @@ def create_app(config: Config) -> FastAPI:
                 summary_id,
                 parent_id=parent_id,
                 ai=ai,
+                actor=actor,
             )
         except AppError as exc:
-            plan = await planner_summaries.append_plan(state.database, state.config, summary_id)
+            plan = await planner_summaries.append_plan(
+                state.database, state.config, summary_id, actor=actor
+            )
             return templates.TemplateResponse(
                 request,
                 "summary_append.html",
@@ -1382,7 +1449,9 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/summaries/{summary_id}/edit")
     async def summary_edit_page(request: Request, summary_id: str) -> Response:
         state: AppState = request.app.state.tc
-        summary = await planner_summaries.get_summary(state.database, summary_id)
+        summary = await planner_summaries.get_summary(
+            state.database, summary_id, actor=get_current_user(request), for_write=True
+        )
         return templates.TemplateResponse(
             request,
             "summary_edit.html",
@@ -1392,15 +1461,16 @@ def create_app(config: Config) -> FastAPI:
     @app.post("/summaries/{summary_id}/edit")
     async def summary_edit_submit(request: Request, summary_id: str) -> Response:
         state: AppState = request.app.state.tc
+        actor = get_current_user(request)
         form = await request.form()
         title = _form_text(form, "title")
         content = _form_text(form, "content")
         try:
             await planner_summaries.update_summary(
-                state.database, summary_id, title=title, content=content
+                state.database, summary_id, title=title, content=content, actor=actor
             )
         except AppError as exc:
-            summary = await planner_summaries.get_summary(state.database, summary_id)
+            summary = await planner_summaries.get_summary(state.database, summary_id, actor=actor)
             return templates.TemplateResponse(
                 request,
                 "summary_edit.html",
@@ -1413,13 +1483,21 @@ def create_app(config: Config) -> FastAPI:
     async def summary_regenerate_submit(request: Request, summary_id: str) -> Response:
         state: AppState = request.app.state.tc
         ai = build_parent_ai(state.config.ai)
-        await planner_summaries.regenerate_summary(state.database, state.config, summary_id, ai=ai)
+        await planner_summaries.regenerate_summary(
+            state.database,
+            state.config,
+            summary_id,
+            ai=ai,
+            actor=get_current_user(request),
+        )
         return RedirectResponse(f"/summaries/{summary_id}", status_code=303)
 
     @app.post("/summaries/{summary_id}/delete")
     async def summary_delete_submit(request: Request, summary_id: str) -> Response:
         state: AppState = request.app.state.tc
-        parent_id = await planner_summaries.delete_summary(state.database, summary_id)
+        parent_id = await planner_summaries.delete_summary(
+            state.database, summary_id, actor=get_current_user(request)
+        )
         if parent_id:
             return RedirectResponse(f"/summaries/{parent_id}", status_code=303)
         return RedirectResponse("/summaries", status_code=303)
@@ -1427,7 +1505,9 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/summaries/{summary_id}")
     async def summary_detail_page(request: Request, summary_id: str) -> Response:
         state: AppState = request.app.state.tc
-        data = await planner_summaries.summary_detail(state.database, summary_id, state.config)
+        data = await planner_summaries.summary_detail(
+            state.database, summary_id, state.config, actor=get_current_user(request)
+        )
         return templates.TemplateResponse(
             request, "summary_detail.html", _context(request, "summaries", summary=data)
         )

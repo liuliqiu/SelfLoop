@@ -294,6 +294,8 @@ def test_weekly_content_strips_only_garmin_run_marker_lines() -> None:
 
     card = PlannerEntry(
         id="pe_run",
+        owner_id="u_test",
+        actor_id="u_test",
         entry_date="2026-12-10",
         tag="life/运动",
         start_time=None,
@@ -335,6 +337,8 @@ def test_weekly_content_groups_by_tag_and_demotes() -> None:
     entries = [
         PlannerEntry(
             id="pe_1",
+            owner_id="u_test",
+            actor_id="u_test",
             entry_date="2026-12-01",
             tag="work/项目A",
             start_time="09:00",
@@ -345,6 +349,8 @@ def test_weekly_content_groups_by_tag_and_demotes() -> None:
         ),
         PlannerEntry(
             id="pe_2",
+            owner_id="u_test",
+            actor_id="u_test",
             entry_date="2026-12-02",
             tag="life",
             start_time=None,

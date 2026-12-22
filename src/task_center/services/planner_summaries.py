@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import secrets
 from datetime import date, datetime, timedelta
+from pathlib import Path
 from typing import Any, cast
 
 from sqlalchemy import func, select, update
@@ -19,6 +20,8 @@ from task_center.review_sections import (
     collect_review_sections,
     strip_review_sections,
 )
+from task_center.services import access
+from task_center.services.auth import AuthUser
 from task_center.services.planner import (
     KIND_LABELS,
     TOP_TAGS,
@@ -77,6 +80,8 @@ def summary_dict(summary: PlannerSummary, *, child_count: int = 0) -> dict[str, 
     ai_status = str(meta.get("ai_status") or ("not_used" if summary.source == "cards" else ""))
     return {
         "id": summary.id,
+        "owner_id": summary.owner_id,
+        "actor_id": summary.actor_id,
         "title": summary.title,
         "period_kind": summary.period_kind,
         "period_kind_label": KIND_LABELS.get(summary.period_kind, summary.period_kind),
@@ -104,35 +109,73 @@ def summary_dict(summary: PlannerSummary, *, child_count: int = 0) -> dict[str, 
     }
 
 
-async def get_summary(db: Database, summary_id: str) -> PlannerSummary:
+async def get_summary(
+    db: Database,
+    summary_id: str,
+    *,
+    actor: AuthUser | None = None,
+    for_write: bool = False,
+) -> PlannerSummary:
+    acting = await access.resolve_actor(db, actor)
     async with db.session() as session:
         summary = await session.get(PlannerSummary, summary_id)
     if summary is None:
         raise NotFoundError("总结不存在", code="summary_not_found")
+    if for_write:
+        await access.assert_can_write(db, acting, summary.owner_id)
+    else:
+        await access.assert_can_view(db, acting, summary.owner_id)
     return summary
 
 
-async def _get_meta(db: Database, key: str) -> str | None:
+async def _get_meta(
+    db: Database, key: str, *, actor: AuthUser | None = None, owner_id: str | None = None
+) -> str | None:
+    if owner_id is None:
+        acting = await access.resolve_actor(db, actor)
+        owner_id = acting.id
     async with db.session() as session:
-        row = await session.get(PlannerMeta, key)
+        row = await session.get(PlannerMeta, (owner_id, key))
     return row.value if row is not None else None
 
 
-async def _set_meta(db: Database, key: str, value: str) -> None:
+async def _set_meta(
+    db: Database,
+    key: str,
+    value: str,
+    *,
+    actor: AuthUser | None = None,
+) -> None:
+    acting = await access.resolve_actor(db, actor)
     async with db.write_lock, db.session() as session:
-        row = await session.get(PlannerMeta, key)
+        row = await session.get(PlannerMeta, (acting.id, key))
         if row is None:
-            session.add(PlannerMeta(key=key, value=value, updated_at=now_iso()))
+            session.add(
+                PlannerMeta(
+                    owner_id=acting.id,
+                    key=key,
+                    actor_id=acting.id,
+                    value=value,
+                    updated_at=now_iso(),
+                )
+            )
         else:
             row.value = value
+            row.actor_id = acting.id
             row.updated_at = now_iso()
         await session.commit()
 
 
 async def _period_conflict(
-    session: Any, start: date, end: date, *, exclude_id: str | None = None
+    session: Any,
+    start: date,
+    end: date,
+    *,
+    owner_id: str,
+    exclude_id: str | None = None,
 ) -> PlannerSummary | None:
     statement = select(PlannerSummary).where(
+        PlannerSummary.owner_id == owner_id,
         PlannerSummary.period_start == start.isoformat(),
         PlannerSummary.period_end == end.isoformat(),
     )
@@ -148,7 +191,9 @@ async def create_standalone_summary(
     period_start: str,
     period_end: str,
     content: str,
+    actor: AuthUser | None = None,
 ) -> dict[str, Any]:
+    acting = await access.resolve_actor(db, actor)
     clean_title = title.strip()
     if not clean_title:
         raise ValidationError("总结标题不能为空", code="invalid_summary")
@@ -169,6 +214,8 @@ async def create_standalone_summary(
     now = now_iso()
     summary = PlannerSummary(
         id=f"ps_{secrets.token_hex(8)}",
+        owner_id=acting.id,
+        actor_id=acting.id,
         title=clean_title,
         period_kind=detect_period_kind(start, end),
         period_start=start.isoformat(),
@@ -183,28 +230,48 @@ async def create_standalone_summary(
         updated_at=now,
     )
     async with db.write_lock, db.session() as session:
-        if await _period_conflict(session, start, end) is not None:
+        if await _period_conflict(session, start, end, owner_id=acting.id) is not None:
             raise ConflictError("该周期已有总结", code="summary_period_conflict")
         session.add(summary)
         await session.commit()
     return summary_dict(summary)
 
 
+def owner_health_dir(config: Config, owner_id: str) -> Path:
+    """Owner-scoped health directory under the data dir (spaces - owner - health)."""
+    return config.data_dir / "spaces" / owner_id / "health"
+
+
+async def _health_weekly_dir(db: Database, config: Config, owner_id: str) -> Path:
+    """Return the owner's health weekly dir, falling back to legacy global for admin."""
+    owner_weekly = owner_health_dir(config, owner_id) / "weekly"
+    if owner_weekly.is_dir():
+        return owner_weekly
+    default_admin = await access.ensure_default_admin(db)
+    if owner_id == default_admin.id:
+        return config.health.weekly_dir
+    return owner_weekly
+
+
 async def _collect_review_section_lines(
+    db: Database,
     config: Config,
     *,
+    owner_id: str,
     week: str,
     start: date,
     end: date,
     entries: list[Any] | None = None,
     metrics: dict[str, Any] | None = None,
 ) -> list[str]:
+    data_dir = await _health_weekly_dir(db, config, owner_id)
     ctx = ReviewContext(
         week=week,
         start=start,
         end=end,
         config=config,
-        data_dir=config.health.weekly_dir,
+        data_dir=data_dir,
+        payload=None,
         entries=tuple(entries or ()),
         metrics=metrics,
     )
@@ -226,15 +293,19 @@ async def generate_weekly_summary(
     start: date,
     *,
     force: bool = False,
+    actor: AuthUser | None = None,
 ) -> dict[str, Any]:
+    acting = await access.resolve_actor(db, actor)
     end = week_end(start)
     title = f"{week_label(start)} 周总结"
-    entries = await list_week_entries(db, start)
-    metrics = await resolve_week_metrics(db, start)
-    existing_for_verify = await summary_for_period(db, start, end)
+    entries = await list_week_entries(db, start, actor=acting)
+    metrics = await resolve_week_metrics(db, start, actor=acting)
+    existing_for_verify = await summary_for_period(db, start, end, actor=acting)
     source_content = existing_for_verify.content if existing_for_verify is not None else ""
     review_section_lines = await _collect_review_section_lines(
+        db,
         config,
+        owner_id=acting.id,
         week=week_label(start),
         start=start,
         end=end,
@@ -255,6 +326,7 @@ async def generate_weekly_summary(
     async with db.write_lock, db.session() as session:
         existing = await session.scalar(
             select(PlannerSummary).where(
+                PlannerSummary.owner_id == acting.id,
                 PlannerSummary.period_start == start.isoformat(),
                 PlannerSummary.period_end == end.isoformat(),
             )
@@ -265,6 +337,7 @@ async def generate_weekly_summary(
             existing.title = title
             existing.content = content
             existing.source = "cards"
+            existing.actor_id = acting.id
             existing.meta = {"generation": "rules", "ai_status": "not_used"}
             existing.generated_at = now
             existing.edited_at = None
@@ -273,6 +346,8 @@ async def generate_weekly_summary(
             return summary_dict(existing)
         summary = PlannerSummary(
             id=f"ps_{secrets.token_hex(8)}",
+            owner_id=acting.id,
+            actor_id=acting.id,
             title=title,
             period_kind="week",
             period_start=start.isoformat(),
@@ -291,13 +366,16 @@ async def generate_weekly_summary(
     return summary_dict(summary)
 
 
-async def verify_weekly_summary(db: Database, start: date) -> dict[str, Any]:
+async def verify_weekly_summary(
+    db: Database, start: date, *, actor: AuthUser | None = None
+) -> dict[str, Any]:
     """Verify one week without generating or modifying a summary."""
+    acting = await access.resolve_actor(db, actor)
     end = week_end(start)
-    entries = await list_week_entries(db, start)
-    metrics = await resolve_week_metrics(db, start)
+    entries = await list_week_entries(db, start, actor=acting)
+    metrics = await resolve_week_metrics(db, start, actor=acting)
     collected = collect_week_metrics_from_manual(entries, metrics)
-    summary = await summary_for_period(db, start, end)
+    summary = await summary_for_period(db, start, end, actor=acting)
     content = summary.content if summary is not None else ""
     conflicts = verify_metrics(collected, content)
     return {
@@ -316,51 +394,72 @@ async def ensure_previous_week_summary(
     config: Config,
     *,
     now: datetime | None = None,
+    actor: AuthUser | None = None,
 ) -> dict[str, Any] | None:
+    acting = await access.resolve_actor(db, actor)
     today = local_today(config, now)
     previous_start = week_start(today) - timedelta(days=7)
     label = week_label(previous_start)
-    if await _get_meta(db, "auto_week") == label:
+    if await _get_meta(db, "auto_week", actor=acting) == label:
         return None
     end = week_end(previous_start)
     async with db.session() as session:
         existing = await session.scalar(
             select(PlannerSummary).where(
+                PlannerSummary.owner_id == acting.id,
                 PlannerSummary.period_start == previous_start.isoformat(),
                 PlannerSummary.period_end == end.isoformat(),
             )
         )
     if existing is not None:
-        await _set_meta(db, "auto_week", label)
+        await _set_meta(db, "auto_week", label, actor=acting)
         return summary_dict(existing)
-    entries = await list_week_entries(db, previous_start)
+    entries = await list_week_entries(db, previous_start, actor=acting)
     if not entries:
         return None
-    summary = await generate_weekly_summary(db, config, previous_start, force=False)
-    await _set_meta(db, "auto_week", label)
+    summary = await generate_weekly_summary(db, config, previous_start, force=False, actor=acting)
+    await _set_meta(db, "auto_week", label, actor=acting)
     return summary
 
 
-async def summary_for_period(db: Database, start: date, end: date) -> PlannerSummary | None:
+async def summary_for_period(
+    db: Database,
+    start: date,
+    end: date,
+    *,
+    actor: AuthUser | None = None,
+    owner_id: str | None = None,
+) -> PlannerSummary | None:
+    if owner_id is None:
+        acting = await access.resolve_actor(db, actor)
+        owner_id = acting.id
     async with db.session() as session:
         return await session.scalar(
             select(PlannerSummary).where(
+                PlannerSummary.owner_id == owner_id,
                 PlannerSummary.period_start == start.isoformat(),
                 PlannerSummary.period_end == end.isoformat(),
             )
         )
 
 
-async def list_root_summaries(db: Database) -> list[dict[str, Any]]:
+async def list_root_summaries(
+    db: Database, *, actor: AuthUser | None = None, owner_ids: list[str] | None = None
+) -> list[dict[str, Any]]:
+    if owner_ids is None:
+        acting = await access.resolve_actor(db, actor)
+        owner_ids = await access.readable_owner_ids(db, acting)
     async with db.session() as session:
         result = await session.execute(
             select(PlannerSummary)
+            .where(PlannerSummary.owner_id.in_(owner_ids))
             .where(PlannerSummary.parent_id.is_(None))
             .order_by(PlannerSummary.period_end.desc(), PlannerSummary.title)
         )
         roots = list(result.scalars())
         counts_result = await session.execute(
             select(PlannerSummary.parent_id, func.count())
+            .where(PlannerSummary.owner_id.in_(owner_ids))
             .where(PlannerSummary.parent_id.is_not(None))
             .group_by(PlannerSummary.parent_id)
         )
@@ -368,37 +467,61 @@ async def list_root_summaries(db: Database) -> list[dict[str, Any]]:
     return [summary_dict(root, child_count=counts.get(root.id, 0)) for root in roots]
 
 
-async def list_children(db: Database, parent_id: str) -> list[dict[str, Any]]:
+async def list_children(
+    db: Database,
+    parent_id: str,
+    *,
+    actor: AuthUser | None = None,
+    owner_ids: list[str] | None = None,
+) -> list[dict[str, Any]]:
+    if owner_ids is None:
+        acting = await access.resolve_actor(db, actor)
+        owner_ids = await access.readable_owner_ids(db, acting)
     async with db.session() as session:
         result = await session.execute(
             select(PlannerSummary)
+            .where(PlannerSummary.owner_id.in_(owner_ids))
             .where(PlannerSummary.parent_id == parent_id)
             .order_by(PlannerSummary.period_start)
         )
         return [summary_dict(child) for child in result.scalars()]
 
 
-async def _load_tree(db: Database, parent_id: str, seen: set[str]) -> list[dict[str, Any]]:
+async def _load_tree(
+    db: Database,
+    parent_id: str,
+    seen: set[str],
+    *,
+    owner_ids: list[str],
+) -> list[dict[str, Any]]:
     if parent_id in seen:
         return []
     seen.add(parent_id)
-    children = await list_children(db, parent_id)
+    children = await list_children(db, parent_id, owner_ids=owner_ids)
     for child in children:
-        child["children"] = await _load_tree(db, str(child["id"]), seen)
+        child["children"] = await _load_tree(db, str(child["id"]), seen, owner_ids=owner_ids)
     return children
 
 
-async def summary_detail(db: Database, summary_id: str, config: Config) -> dict[str, Any]:
-    summary = await get_summary(db, summary_id)
+async def summary_detail(
+    db: Database,
+    summary_id: str,
+    config: Config,
+    *,
+    actor: AuthUser | None = None,
+) -> dict[str, Any]:
+    acting = await access.resolve_actor(db, actor)
+    owners = await access.readable_owner_ids(db, acting)
+    summary = await get_summary(db, summary_id, actor=acting)
     parent = None
     if summary.parent_id:
-        parent = await get_summary(db, summary.parent_id)
-    children = await list_children(db, summary.id)
+        parent = await get_summary(db, summary.parent_id, actor=acting)
+    children = await list_children(db, summary.id, owner_ids=owners)
     data = summary_dict(summary, child_count=len(children))
     ended = parse_date(summary.period_end) < local_today(config)
     data["parent"] = summary_dict(parent) if parent is not None else None
     data["children"] = children
-    data["tree"] = await _load_tree(db, summary.id, set())
+    data["tree"] = await _load_tree(db, summary.id, set(), owner_ids=owners)
     data["can_create_parent"] = ended
     data["can_append"] = summary.parent_id is None and ended
     data["ai_enabled"] = config.ai.enabled
@@ -413,8 +536,14 @@ async def summary_detail(db: Database, summary_id: str, config: Config) -> dict[
 
 
 async def update_summary(
-    db: Database, summary_id: str, *, title: str, content: str
+    db: Database,
+    summary_id: str,
+    *,
+    title: str,
+    content: str,
+    actor: AuthUser | None = None,
 ) -> dict[str, Any]:
+    acting = await access.resolve_actor(db, actor)
     clean_title = title.strip()
     if not clean_title:
         raise ValidationError("总结标题不能为空", code="invalid_summary")
@@ -427,19 +556,25 @@ async def update_summary(
         summary = await session.get(PlannerSummary, summary_id)
         if summary is None:
             raise NotFoundError("总结不存在", code="summary_not_found")
+        await access.assert_can_write(db, acting, summary.owner_id)
         summary.title = clean_title
         summary.content = content
+        summary.actor_id = acting.id
         summary.edited_at = now
         summary.updated_at = now
         await session.commit()
     return summary_dict(summary)
 
 
-async def delete_summary(db: Database, summary_id: str) -> str | None:
+async def delete_summary(
+    db: Database, summary_id: str, *, actor: AuthUser | None = None
+) -> str | None:
+    acting = await access.resolve_actor(db, actor)
     async with db.write_lock, db.session() as session:
         summary = await session.get(PlannerSummary, summary_id)
         if summary is None:
             raise NotFoundError("总结不存在", code="summary_not_found")
+        await access.assert_can_write(db, acting, summary.owner_id)
         parent_id = summary.parent_id
         await session.execute(
             update(PlannerSummary)
@@ -596,10 +731,14 @@ async def parent_plan(
     start_id: str | None = None,
     end_id: str | None = None,
     now: datetime | None = None,
+    actor: AuthUser | None = None,
 ) -> dict[str, Any]:
-    current = await get_summary(db, summary_id)
+    acting = await access.resolve_actor(db, actor)
+    current = await get_summary(db, summary_id, actor=acting)
     async with db.session() as session:
-        result = await session.execute(select(PlannerSummary))
+        result = await session.execute(
+            select(PlannerSummary).where(PlannerSummary.owner_id == acting.id)
+        )
         all_rows = list(result.scalars())
     by_id = {item.id: item for item in all_rows}
     topmost = _topmost(current, by_id)
@@ -751,8 +890,12 @@ async def create_parent_summary(
     end_id: str,
     ai: ParentSummaryAI | None = None,
     now: datetime | None = None,
+    actor: AuthUser | None = None,
 ) -> dict[str, Any]:
-    plan = await parent_plan(db, config, summary_id, start_id=start_id, end_id=end_id, now=now)
+    acting = await access.resolve_actor(db, actor)
+    plan = await parent_plan(
+        db, config, summary_id, start_id=start_id, end_id=end_id, now=now, actor=acting
+    )
     if plan["errors"]:
         raise ValidationError("；".join(plan["errors"]), code="invalid_parent_range")
     preview = plan["preview"]
@@ -794,7 +937,9 @@ async def create_parent_summary(
     if ai_error:
         meta["ai_error"] = ai_error
     async with db.write_lock, db.session() as session:
-        fresh = await _parent_plan_session(db, config, session, summary_id, start_id, end_id, now)
+        fresh = await _parent_plan_session(
+            db, config, session, summary_id, start_id, end_id, now, owner_id=acting.id
+        )
         if fresh["errors"]:
             raise ConflictError("；".join(fresh["errors"]), code="parent_plan_changed")
         fresh_preview = fresh["preview"]
@@ -805,7 +950,7 @@ async def create_parent_summary(
             raise ConflictError("子总结在生成期间发生变化，请重试", code="parent_plan_changed")
         fresh_start = parse_date(fresh_preview["period_start"])
         fresh_end = parse_date(fresh_preview["period_end"])
-        if await _period_conflict(session, fresh_start, fresh_end) is not None:
+        if await _period_conflict(session, fresh_start, fresh_end, owner_id=acting.id) is not None:
             raise ConflictError("该周期已有总结", code="summary_period_conflict")
         if generation == "ai" and body:
             fresh_content = _compose(fresh_preview["title"], fresh_start, fresh_end, body)
@@ -816,6 +961,8 @@ async def create_parent_summary(
             )
         parent = PlannerSummary(
             id=f"ps_{secrets.token_hex(8)}",
+            owner_id=acting.id,
+            actor_id=acting.id,
             title=fresh_preview["title"],
             period_kind=fresh_preview["period_kind"],
             period_start=fresh_start.isoformat(),
@@ -833,6 +980,7 @@ async def create_parent_summary(
         child_ids = [child.id for child in fresh["selected"]]
         await session.execute(
             update(PlannerSummary)
+            .where(PlannerSummary.owner_id == acting.id)
             .where(PlannerSummary.id.in_(child_ids))
             .values(parent_id=parent.id, updated_at=generated_at)
         )
@@ -848,9 +996,13 @@ async def _parent_plan_session(
     start_id: str,
     end_id: str,
     now: datetime | None,
+    *,
+    owner_id: str,
 ) -> dict[str, Any]:
     del db
-    result = await session.execute(select(PlannerSummary))
+    result = await session.execute(
+        select(PlannerSummary).where(PlannerSummary.owner_id == owner_id)
+    )
     all_rows = list(result.scalars())
     by_id = {item.id: item for item in all_rows}
     current = by_id.get(summary_id)
@@ -900,8 +1052,15 @@ def _append_majority_match(child: PlannerSummary, parent: PlannerSummary) -> boo
     return False
 
 
-async def append_plan(db: Database, config: Config, summary_id: str) -> dict[str, Any]:
-    child = await get_summary(db, summary_id)
+async def append_plan(
+    db: Database,
+    config: Config,
+    summary_id: str,
+    *,
+    actor: AuthUser | None = None,
+) -> dict[str, Any]:
+    acting = await access.resolve_actor(db, actor)
+    child = await get_summary(db, summary_id, actor=acting)
     today = local_today(config)
     errors: list[str] = []
     if child.parent_id is not None:
@@ -911,12 +1070,15 @@ async def append_plan(db: Database, config: Config, summary_id: str) -> dict[str
     async with db.session() as session:
         result = await session.execute(
             select(PlannerSummary)
+            .where(PlannerSummary.owner_id == acting.id)
             .where(PlannerSummary.parent_id.is_(None))
             .where(PlannerSummary.id != child.id)
         )
         roots = list(result.scalars())
         child_result = await session.execute(
-            select(PlannerSummary).where(PlannerSummary.parent_id.is_not(None))
+            select(PlannerSummary)
+            .where(PlannerSummary.owner_id == acting.id)
+            .where(PlannerSummary.parent_id.is_not(None))
         )
         existing_children = list(child_result.scalars())
     children_by_parent: dict[str, list[PlannerSummary]] = {}
@@ -990,14 +1152,16 @@ async def append_summary(
     parent_id: str,
     ai: ParentSummaryAI | None = None,
     now: datetime | None = None,
+    actor: AuthUser | None = None,
 ) -> dict[str, Any]:
+    acting = await access.resolve_actor(db, actor)
     if ai is None:
         raise AppError(
             "追加需要启用 AI 汇总，请先配置 [ai] 和 API key",
             code="ai_unavailable",
             status_code=422,
         )
-    plan = await append_plan(db, config, summary_id)
+    plan = await append_plan(db, config, summary_id, actor=acting)
     if plan["errors"]:
         raise ValidationError("；".join(plan["errors"]), code="invalid_append")
     candidate = next((item for item in plan["candidates"] if item["id"] == parent_id), None)
@@ -1037,6 +1201,8 @@ async def append_summary(
         fresh_child = await session.get(PlannerSummary, summary_id)
         if parent is None or fresh_child is None:
             raise NotFoundError("总结不存在", code="summary_not_found")
+        if parent.owner_id != acting.id or fresh_child.owner_id != acting.id:
+            raise NotFoundError("总结不存在", code="summary_not_found")
         if parent.parent_id is not None:
             raise ConflictError("父总结已有父总结，不能追加", code="invalid_append_parent")
         if fresh_child.parent_id is not None:
@@ -1055,6 +1221,7 @@ async def append_summary(
             raise ConflictError("父总结与当前总结不相邻", code="invalid_append_parent")
         sibling_result = await session.execute(
             select(PlannerSummary).where(
+                PlannerSummary.owner_id == acting.id,
                 PlannerSummary.parent_id == parent.id,
                 PlannerSummary.id != fresh_child.id,
             )
@@ -1069,33 +1236,46 @@ async def append_summary(
             raise ConflictError("父总结在生成期间发生变化，请重试", code="append_plan_changed")
         new_start = min(parse_date(parent.period_start), parse_date(fresh_child.period_start))
         new_end = max(parse_date(parent.period_end), parse_date(fresh_child.period_end))
-        if await _period_conflict(session, new_start, new_end, exclude_id=parent.id) is not None:
+        if (
+            await _period_conflict(
+                session, new_start, new_end, owner_id=acting.id, exclude_id=parent.id
+            )
+            is not None
+        ):
             raise ConflictError("合并后的周期已有其他总结", code="summary_period_conflict")
         content = _compose(parent.title, new_start, new_end, body)
         parent.period_start = new_start.isoformat()
         parent.period_end = new_end.isoformat()
         parent.content = content
         parent.source = "children"
+        parent.actor_id = acting.id
         parent.meta = meta
         parent.generated_at = stamp
         parent.edited_at = None
         parent.updated_at = stamp
         fresh_child.parent_id = parent.id
+        fresh_child.actor_id = acting.id
         fresh_child.updated_at = stamp
         await session.commit()
     return summary_dict(parent)
 
 
-async def clean_run_markers(db: Database, week: str, *, dry_run: bool = False) -> dict[str, Any]:
+async def clean_run_markers(
+    db: Database,
+    week: str,
+    *,
+    dry_run: bool = False,
+    actor: AuthUser | None = None,
+) -> dict[str, Any]:
     """Remove standalone Garmin run marker lines from one generated weekly summary."""
-
+    acting = await access.resolve_actor(db, actor)
     try:
         start = parse_week_label(week)
     except ValueError as exc:
         raise ValidationError(str(exc), code="invalid_week") from exc
     label = week_label(start)
     end = week_end(start)
-    summary = await summary_for_period(db, start, end)
+    summary = await summary_for_period(db, start, end, actor=acting)
     if summary is None:
         raise NotFoundError(f"{label} 没有周总结", code="summary_not_found")
     cleaned, removed = strip_garmin_run_marker_lines(summary.content)
@@ -1114,7 +1294,9 @@ async def clean_run_markers(db: Database, week: str, *, dry_run: bool = False) -
             "removed": 0,
             "summary": summary_dict(summary),
         }
-    updated = await update_summary(db, summary.id, title=summary.title, content=cleaned)
+    updated = await update_summary(
+        db, summary.id, title=summary.title, content=cleaned, actor=acting
+    )
     return {
         "status": "cleaned",
         "week": label,
@@ -1130,6 +1312,7 @@ async def append_health_section(
     *,
     dry_run: bool = False,
     update: bool = False,
+    actor: AuthUser | None = None,
 ) -> dict[str, Any]:
     """Append or replace the Garmin health section in one week's summary.
 
@@ -1137,14 +1320,14 @@ async def append_health_section(
     never writes SQL directly. Existing health sections are left untouched
     unless ``update`` is true, in which case only that H2 section is replaced.
     """
-
+    acting = await access.resolve_actor(db, actor)
     try:
         start = parse_week_label(week)
     except ValueError as exc:
         raise ValidationError(str(exc), code="invalid_week") from exc
     label = week_label(start)
     end = week_end(start)
-    summary = await summary_for_period(db, start, end)
+    summary = await summary_for_period(db, start, end, actor=acting)
     if summary is None:
         raise NotFoundError(f"{label} 没有周总结", code="summary_not_found")
     from task_center.services import review_health
@@ -1157,7 +1340,8 @@ async def append_health_section(
             "summary": summary_dict(summary),
             "section": "",
         }
-    payload = review_health.load_week_health(config.health.weekly_dir, label)
+    weekly_dir = await _health_weekly_dir(db, config, acting.id)
+    payload = review_health.load_week_health(weekly_dir, label)
     section = review_health.render_append_section(payload)
     if dry_run:
         return {
@@ -1169,7 +1353,9 @@ async def append_health_section(
         }
     if has_section:
         content = review_health.replace_health_append_section(summary.content, section)
-        updated = await update_summary(db, summary.id, title=summary.title, content=content)
+        updated = await update_summary(
+            db, summary.id, title=summary.title, content=content, actor=acting
+        )
         return {
             "status": "updated",
             "week": label,
@@ -1178,7 +1364,9 @@ async def append_health_section(
         }
     existing = summary.content.rstrip()
     content = f"{existing}\n\n{section}" if existing else section
-    updated = await update_summary(db, summary.id, title=summary.title, content=content)
+    updated = await update_summary(
+        db, summary.id, title=summary.title, content=content, actor=acting
+    )
     return {
         "status": "appended",
         "week": label,
@@ -1193,16 +1381,21 @@ async def regenerate_summary(
     summary_id: str,
     *,
     ai: ParentSummaryAI | None = None,
+    actor: AuthUser | None = None,
 ) -> dict[str, Any]:
-    summary = await get_summary(db, summary_id)
+    acting = await access.resolve_actor(db, actor)
+    summary = await get_summary(db, summary_id, actor=acting)
     if summary.source == "manual":
         raise ValidationError("手动总结没有可重新生成的来源", code="cannot_regenerate")
+    owner_id = summary.owner_id
     if summary.source == "cards":
         start = week_start(parse_date(summary.period_start))
-        entries = await list_week_entries(db, start)
+        entries = await list_week_entries(db, start, actor=acting)
         end = week_end(start)
         review_section_lines = await _collect_review_section_lines(
+            db,
             config,
+            owner_id=owner_id,
             week=week_label(start),
             start=start,
             end=end,
@@ -1221,15 +1414,19 @@ async def regenerate_summary(
             fresh = await session.get(PlannerSummary, summary_id)
             if fresh is None:
                 raise NotFoundError("总结不存在", code="summary_not_found")
+            if fresh.owner_id != owner_id:
+                raise NotFoundError("总结不存在", code="summary_not_found")
+            await access.assert_can_write(db, acting, fresh.owner_id)
             fresh.content = content
             fresh.source = "cards"
+            fresh.actor_id = acting.id
             fresh.meta = {"generation": "rules", "ai_status": "not_used"}
             fresh.generated_at = stamp
             fresh.edited_at = None
             fresh.updated_at = stamp
             await session.commit()
         return summary_dict(fresh)
-    children = await list_children(db, summary_id)
+    children = await list_children(db, summary_id, owner_ids=[owner_id])
     start = parse_date(summary.period_start)
     end = parse_date(summary.period_end)
     prompt = _parent_prompt(summary.title, start, end, children)
@@ -1272,8 +1469,12 @@ async def regenerate_summary(
         fresh = await session.get(PlannerSummary, summary_id)
         if fresh is None:
             raise NotFoundError("总结不存在", code="summary_not_found")
+        if fresh.owner_id != owner_id:
+            raise NotFoundError("总结不存在", code="summary_not_found")
+        await access.assert_can_write(db, acting, fresh.owner_id)
         fresh.content = content
         fresh.source = "children"
+        fresh.actor_id = acting.id
         fresh.meta = meta
         fresh.generated_at = stamp
         fresh.edited_at = None
@@ -1322,10 +1523,22 @@ def _contiguous_runs(
     return runs
 
 
-async def build_suggestions(db: Database, config: Config) -> list[dict[str, Any]]:
+async def build_suggestions(
+    db: Database,
+    config: Config,
+    *,
+    actor: AuthUser | None = None,
+    owner_id: str | None = None,
+) -> list[dict[str, Any]]:
+    acting = await access.resolve_actor(db, actor)
+    scope_owner = owner_id or acting.id
     today = local_today(config)
     async with db.session() as session:
-        result = await session.execute(select(PlannerSummary).order_by(PlannerSummary.period_start))
+        result = await session.execute(
+            select(PlannerSummary)
+            .where(PlannerSummary.owner_id == scope_owner)
+            .order_by(PlannerSummary.period_start)
+        )
         rows = list(result.scalars())
     ended_roots = [
         row for row in rows if row.parent_id is None and parse_date(row.period_end) < today
@@ -1349,7 +1562,7 @@ async def build_suggestions(db: Database, config: Config) -> list[dict[str, Any]
                     # A 5-week month is still a month suggestion; other
                     # mismatches are not the bucket level we are prompting for.
                     continue
-                if await summary_for_period(db, start, end) is not None:
+                if await summary_for_period(db, start, end, owner_id=scope_owner) is not None:
                     continue
                 suggestions.append(
                     {

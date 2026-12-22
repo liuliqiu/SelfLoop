@@ -10,6 +10,8 @@ from task_center.weekutil import week_label
 def _entry(entry_date: str, tag: str, content: str) -> PlannerEntry:
     return PlannerEntry(
         id=f"pe_{entry_date}_{tag}",
+        owner_id="u_test",
+        actor_id="u_test",
         entry_date=entry_date,
         tag=tag,
         start_time=None,

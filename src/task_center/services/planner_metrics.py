@@ -17,7 +17,8 @@ from typing import Any
 from sqlalchemy import select
 
 from task_center.errors import ValidationError
-from task_center.services import health
+from task_center.services import access, health
+from task_center.services.auth import AuthUser
 from task_center.storage.db import Database
 from task_center.storage.models import PlannerEntry, PlannerMeta, PlannerSummary
 from task_center.timeutil import now_iso
@@ -713,9 +714,18 @@ def _metrics_key(week: str) -> str:
     return f"{METRICS_KEY_PREFIX}{week}"
 
 
-async def get_week_metrics(db: Database, week: str) -> dict[str, float]:
+async def get_week_metrics(
+    db: Database,
+    week: str,
+    *,
+    actor: AuthUser | None = None,
+    owner_id: str | None = None,
+) -> dict[str, float]:
+    if owner_id is None:
+        acting = await access.resolve_actor(db, actor)
+        owner_id = acting.id
     async with db.session() as session:
-        row = await session.get(PlannerMeta, _metrics_key(week))
+        row = await session.get(PlannerMeta, (owner_id, _metrics_key(week)))
         if row is None or not row.value:
             return {}
         try:
@@ -739,7 +749,9 @@ async def save_week_metrics(
     weight_kg: float | None,
     commute_km: float | None,
     workdays: int | None = None,
+    actor: AuthUser | None = None,
 ) -> dict[str, float]:
+    acting = await access.resolve_actor(db, actor)
     payload: dict[str, float] = {}
     if weight_kg is not None:
         payload["weight_kg"] = weight_kg
@@ -749,21 +761,31 @@ async def save_week_metrics(
         payload["workdays"] = float(workdays)
     encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     async with db.write_lock, db.session() as session:
-        row = await session.get(PlannerMeta, _metrics_key(week))
+        row = await session.get(PlannerMeta, (acting.id, _metrics_key(week)))
         if row is None:
-            session.add(PlannerMeta(key=_metrics_key(week), value=encoded, updated_at=now_iso()))
+            session.add(
+                PlannerMeta(
+                    owner_id=acting.id,
+                    key=_metrics_key(week),
+                    actor_id=acting.id,
+                    value=encoded,
+                    updated_at=now_iso(),
+                )
+            )
         else:
             row.value = encoded
+            row.actor_id = acting.id
             row.updated_at = now_iso()
         await session.commit()
     return payload
 
 
-async def _summary_content_for_week(db: Database, start: date) -> str:
+async def _summary_content_for_week(db: Database, start: date, owner_id: str) -> str:
     end = start + timedelta(days=6)
     async with db.session() as session:
         content = await session.scalar(
             select(PlannerSummary.content).where(
+                PlannerSummary.owner_id == owner_id,
                 PlannerSummary.period_start == start.isoformat(),
                 PlannerSummary.period_end == end.isoformat(),
             )
@@ -778,11 +800,20 @@ def _first_present(*values: float | None) -> float | None:
     return None
 
 
-async def resolve_week_metrics(db: Database, start: date) -> dict[str, Any]:
+async def resolve_week_metrics(
+    db: Database,
+    start: date,
+    *,
+    actor: AuthUser | None = None,
+    owner_id: str | None = None,
+) -> dict[str, Any]:
     """Resolve manual metrics for ``start`` plus the previous weight."""
+    if owner_id is None:
+        acting = await access.resolve_actor(db, actor)
+        owner_id = acting.id
     week = week_label(start)
-    stored = await get_week_metrics(db, week)
-    content = await _summary_content_for_week(db, start)
+    stored = await get_week_metrics(db, week, owner_id=owner_id)
+    content = await _summary_content_for_week(db, start, owner_id)
     parsed = parse_summary_metrics(content)
     legacy_strength = parse_legacy_strength(content)
     weight = _first_present(stored.get("weight_kg"), parsed.get("weight_kg"))
@@ -792,8 +823,10 @@ async def resolve_week_metrics(db: Database, start: date) -> dict[str, Any]:
 
     previous_start = start - timedelta(days=7)
     previous_week = week_label(previous_start)
-    previous_stored = await get_week_metrics(db, previous_week)
-    previous_parsed = parse_summary_metrics(await _summary_content_for_week(db, previous_start))
+    previous_stored = await get_week_metrics(db, previous_week, owner_id=owner_id)
+    previous_parsed = parse_summary_metrics(
+        await _summary_content_for_week(db, previous_start, owner_id)
+    )
     previous_weight = _first_present(
         previous_stored.get("weight_kg"), previous_parsed.get("weight_kg")
     )

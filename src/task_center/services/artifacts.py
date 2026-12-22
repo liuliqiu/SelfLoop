@@ -31,9 +31,17 @@ def _within(path: Path, root: Path) -> bool:
     return True
 
 
-def _roots(config: Config) -> tuple[Path, ...]:
+def _roots(
+    config: Config,
+    *,
+    upload_roots: tuple[Path, ...] | None = None,
+) -> tuple[Path, ...]:
     candidates = list(config.artifact_roots)
-    if config.artifact_upload_dir is not None:
+    if upload_roots is not None:
+        candidates.extend(upload_roots)
+    elif config.artifact_upload_dir is not None:
+        # Legacy behavior for direct service/CLI callers without a scoped
+        # upload root (the web/API layer passes the readable upload dirs).
         candidates.append(config.artifact_upload_dir)
     roots: list[Path] = []
     for candidate in candidates:
@@ -43,12 +51,17 @@ def _roots(config: Config) -> tuple[Path, ...]:
     return tuple(roots)
 
 
-def roots(config: Config) -> list[dict[str, str]]:
-    return [{"name": root.name or str(root), "path": str(root)} for root in _roots(config)]
+def roots(config: Config, *, upload_roots: tuple[Path, ...] | None = None) -> list[dict[str, str]]:
+    return [
+        {"name": root.name or str(root), "path": str(root)}
+        for root in _roots(config, upload_roots=upload_roots)
+    ]
 
 
-def _select_root(config: Config, raw_path: str | None) -> tuple[Path, Path]:
-    candidates = _roots(config)
+def _select_root(
+    config: Config, raw_path: str | None, *, upload_roots: tuple[Path, ...] | None = None
+) -> tuple[Path, Path]:
+    candidates = _roots(config, upload_roots=upload_roots)
     if not candidates:
         raise ValidationError("未配置可用的结果目录", code="artifact_root_missing")
     if not raw_path:
@@ -68,13 +81,18 @@ def _select_root(config: Config, raw_path: str | None) -> tuple[Path, Path]:
     return root, resolved
 
 
-def list_directory(config: Config, raw_path: str | None = None) -> dict[str, Any]:
-    root, path = _select_root(config, raw_path)
+def list_directory(
+    config: Config,
+    raw_path: str | None = None,
+    *,
+    upload_roots: tuple[Path, ...] | None = None,
+) -> dict[str, Any]:
+    root, path = _select_root(config, raw_path, upload_roots=upload_roots)
     if not path.exists():
         if raw_path:
             raise NotFoundError(f"目录不存在: {path}")
         return {
-            "roots": roots(config),
+            "roots": roots(config, upload_roots=upload_roots),
             "root": str(root),
             "root_name": root.name or str(root),
             "path": str(path),
@@ -129,7 +147,7 @@ def list_directory(config: Config, raw_path: str | None = None) -> dict[str, Any
         str(parent) if path != root and _within(parent.resolve(strict=False), root) else None
     )
     return {
-        "roots": roots(config),
+        "roots": roots(config, upload_roots=upload_roots),
         "root": str(root),
         "root_name": root.name or str(root),
         "path": str(path),
@@ -140,8 +158,10 @@ def list_directory(config: Config, raw_path: str | None = None) -> dict[str, Any
     }
 
 
-def read_artifact(config: Config, raw_path: str) -> dict[str, Any]:
-    root, path = _select_root(config, raw_path)
+def read_artifact(
+    config: Config, raw_path: str, *, upload_roots: tuple[Path, ...] | None = None
+) -> dict[str, Any]:
+    root, path = _select_root(config, raw_path, upload_roots=upload_roots)
     if not path.is_file():
         raise NotFoundError(f"文件不存在: {path}")
     suffix = path.suffix.lower()
@@ -169,7 +189,7 @@ def read_artifact(config: Config, raw_path: str) -> dict[str, Any]:
         str(parent) if path != root and _within(parent.resolve(strict=False), root) else str(root)
     )
     return {
-        "roots": roots(config),
+        "roots": roots(config, upload_roots=upload_roots),
         "root": str(root),
         "root_name": root.name or str(root),
         "path": str(path),

@@ -352,6 +352,8 @@ def test_plan_prefers_card_with_machine_marker() -> None:
     day = "2026-12-07"
     first = PlannerEntry(
         id="pe_first",
+        owner_id="u_test",
+        actor_id="u_test",
         entry_date=day,
         tag=health_runs.RUN_TAG,
         start_time=None,
@@ -362,6 +364,8 @@ def test_plan_prefers_card_with_machine_marker() -> None:
     )
     marked = PlannerEntry(
         id="pe_marked",
+        owner_id="u_test",
+        actor_id="u_test",
         entry_date=day,
         tag=health_runs.RUN_TAG,
         start_time=None,
