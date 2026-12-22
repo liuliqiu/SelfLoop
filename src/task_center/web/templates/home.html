@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}概览 · Task Center{% endblock %}
+{% block heading %}概览{% endblock %}
+{% block content %}
+<section class="panel">
+  <div class="panel-head">
+    <h2>开始</h2>
+  </div>
+  <p class="muted">核心服务运行中。</p>
+  <div class="stat-grid">
+    <div class="stat-card"><span class="stat-label">最新结果</span><a href="/results">查看</a></div>
+    <div class="stat-card"><span class="stat-label">周计划</span><a href="/planner">查看</a></div>
+    <div class="stat-card"><span class="stat-label">周总结</span><a href="/summaries">查看</a></div>
+    <div class="stat-card"><span class="stat-label">AI 空间</span><a href="/agents">查看</a></div>
+    <div class="stat-card"><span class="stat-label">请求</span><a href="/requests">查看</a></div>
+    <div class="stat-card"><span class="stat-label">链接</span><a href="/links">查看</a></div>
+  </div>
+</section>
+{% endblock %}

@@ -8,13 +8,26 @@ import pytest
 import pytest_asyncio
 
 from auth_helpers import ensure_admin, login
+from plugin_helpers import copy_bundled_plugin
 from task_center.api.app import create_app
 from task_center.config import Config, HealthConfig, VisualsConfig
+from task_center.jobs import reset_job_handlers
+
+
+@pytest.fixture(autouse=True)
+def _reset_job_handler_registry():
+    # Every test starts with the kernel default handlers (plugins registered
+    # by an app fixture are revoked on lifespan shutdown).
+    reset_job_handlers()
+    yield
 
 
 @pytest.fixture
 def config(tmp_path: Path) -> Config:
     root = tmp_path.resolve()
+    # Default test config mirrors default startup: the first-party automation
+    # plugin is enabled (and discovered from <project_root>/plugins).
+    copy_bundled_plugin(root, "automation")
     return Config(
         project_root=root,
         config_path=None,

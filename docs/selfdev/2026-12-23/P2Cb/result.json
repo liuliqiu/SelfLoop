@@ -1,0 +1,21 @@
+{
+  "task": "P2Cb",
+  "traceId": "run-20261222182335-0c1382",
+  "outcome": "aborted",
+  "turns": 39,
+  "tokens": {
+    "input": 3065893,
+    "output": 49789
+  },
+  "costUsd": 0.923959,
+  "latencyMs": 459971,
+  "preEstimate": {
+    "source": "rules",
+    "difficulty": 4,
+    "expectedTurns": 19,
+    "expectedCostUsd": 0.172713,
+    "expectedLatencyMs": 246717
+  },
+  "verification": "uv sync --all-groups && uv run pytest -q (717 passed); ruff check/format; mypy src scripts",
+  "accepted": true
+}

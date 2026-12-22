@@ -1,10 +1,10 @@
 """Minimal JobHandler SPI and registry (P1 seam).
 
 Scheduled triggers are dispatched through this protocol rather than directly
-creating a ``Run``.  The current built-in handler, ``automation.argv``, keeps
-the exact legacy behavior for Task cron schedules (creating a queued Run via
-the public runs service).  Future plugins can register additional handlers
-without changing the scheduler or the database schema.
+creating a ``Run``.  The ``automation.argv`` handler (which keeps the legacy
+Task cron behavior) is contributed by the bundled ``automation`` plugin, not by
+the kernel registry.  Plugins can register additional handlers without changing
+the scheduler or the database schema.
 """
 
 from __future__ import annotations
@@ -70,45 +70,6 @@ class JobHandler(Protocol):
     async def run(self, ctx: JobContext) -> JobResult: ...
 
 
-class AutomationArgvJobHandler:
-    """Built-in handler preserving legacy Task -> queued Run behavior."""
-
-    async def run(self, ctx: JobContext) -> JobResult:
-        from task_center.services import runs
-
-        if ctx.db is None or ctx.config is None or ctx.executor is None:
-            raise RuntimeError("automation.argv 缺少数据库/配置/执行器上下文")
-        if ctx.task is None or ctx.script is None:
-            raise RuntimeError("automation.argv 需要 task 与 script 上下文")
-        if await runs.has_active_task(ctx.db, ctx.task.id):
-            return JobResult(
-                status=JOB_STATUS_SKIPPED,
-                outcome="active_run",
-                message="上一次运行仍在排队/运行中，本次定时触发已跳过",
-            )
-        from task_center.services import access
-
-        # Scheduled runs belong to the task's owner space, regardless of who
-        # happens to be logged in; the actor is the owner space itself.
-        owner = await access.owner_actor(ctx.db, str(ctx.task.owner_id))
-        run = await runs.create_run(
-            ctx.db,
-            ctx.config,
-            ctx.executor,
-            script=ctx.script,
-            params={},
-            task=ctx.task,
-            requested_from="schedule",
-            confirm_dangerous=ctx.allow_dangerous,
-            actor=owner,
-        )
-        return JobResult(
-            status=JOB_STATUS_SUCCESS,
-            outcome="run_created",
-            run_id=str(run["id"]),
-        )
-
-
 class JobHandlerRegistry:
     """In-memory registry mapping handler ids to JobHandler implementations."""
 
@@ -136,10 +97,19 @@ class JobHandlerRegistry:
         self._handlers.clear()
 
     def reset(self) -> None:
-        """Restore the built-in default handler set."""
+        """Restore the registry to the built-in default handlers."""
 
         self._handlers.clear()
-        self._handlers[DEFAULT_JOB_HANDLER_ID] = AutomationArgvJobHandler()
+        for handler_id, handler in _builtin_handlers().items():
+            self.register(handler_id, handler)
+
+
+def _builtin_handlers() -> dict[str, JobHandler]:
+    """Built-in fallback handlers available even without plugin loading."""
+
+    from task_center.services.automation_jobs import AutomationArgvJobHandler
+
+    return {DEFAULT_JOB_HANDLER_ID: AutomationArgvJobHandler()}
 
 
 def _build_default_registry() -> JobHandlerRegistry:
@@ -152,7 +122,7 @@ _REGISTRY: JobHandlerRegistry | None = None
 
 
 def get_job_handler_registry() -> JobHandlerRegistry:
-    """Return the global registry, lazily installing built-in defaults."""
+    """Return the global job handler registry."""
 
     global _REGISTRY
     if _REGISTRY is None:
@@ -177,13 +147,13 @@ def list_job_handlers() -> list[str]:
 
 
 def clear_job_handlers() -> None:
-    """Disable all handlers (including built-ins) until reset."""
+    """Disable all handlers until plugins/re-registration add them back."""
 
     get_job_handler_registry().clear()
 
 
 def reset_job_handlers() -> None:
-    """Restore the default built-in handler set."""
+    """Restore built-in job handlers (plugin contributions must be re-registered)."""
 
     get_job_handler_registry().reset()
 

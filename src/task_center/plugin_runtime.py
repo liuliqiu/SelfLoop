@@ -211,11 +211,41 @@ class PluginRuntime:
     def load_all(self) -> builtins.list[PluginRecord]:
         if not self.registry.list() and not self.registry.errors():
             self.registry.discover(entry_points=self._entry_points)
-        for record in list(self.registry.list()):
+        records = list(self.registry.list())
+        self._suppress_disabled_defaults(records)
+        for record in records:
             if record.status != STATUS_ENABLED:
                 continue
             self._load_record(record)
+        # A plugin that failed during import/register must not leave its
+        # kernel fallback handler active either.
+        self._suppress_disabled_defaults(self.registry.list())
         return self.registry.list()
+
+    def _suppress_disabled_defaults(self, records: builtins.list[PluginRecord]) -> None:
+        """Remove kernel fallback handlers owned by disabled/failed plugins.
+
+        ``task_center.jobs`` ships a fallback ``automation.argv`` handler so
+        direct registry/scheduler usage keeps working (legacy P1 behavior).
+        When a plugin declaring that handler is explicitly discovered but
+        disabled or failed, its contribution must be absent instead.
+        """
+
+        for record in records:
+            if record.status == STATUS_ENABLED or record.manifest is None:
+                continue
+            contributions = record.manifest.contributions
+            if not isinstance(contributions, dict):
+                continue
+            declared = contributions.get("job_handlers") or []
+            if not isinstance(declared, list):
+                continue
+            for handler_id in declared:
+                if not isinstance(handler_id, str):
+                    continue
+                if handler_id in self._job_owners:
+                    continue
+                jobs.unregister_job_handler(handler_id)
 
     def _load_record(self, record: PluginRecord) -> None:
         manifest = record.manifest
@@ -389,7 +419,8 @@ class PluginRuntime:
 
             self._track_cleanup(plugin_id, _owner_cleanup)
             return
-        if jobs.get_job_handler_registry().get(clean) is not None:
+        existing = jobs.get_job_handler_registry().get(clean)
+        if existing is not None and clean != jobs.DEFAULT_JOB_HANDLER_ID:
             message = f"JobHandler 与内核/其他来源冲突: {clean}（跳过）"
             self._record_contribution_error(plugin_id, message)
             return

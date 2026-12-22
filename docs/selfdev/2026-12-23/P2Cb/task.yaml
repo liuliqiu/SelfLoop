@@ -1,0 +1,37 @@
+id: selfdev-20261223-p2c-automation-plugin-fix
+kind: code-fix
+difficulty: 3
+input: |
+  继续完成 P2C（抽 automation 插件）的收尾：上个尝试实现大部分但 6 个旧测试失败（默认 automation JobHandler 未在单元测试环境注册），aborted。最多 50 轮；**直接修复，不要全仓 grep/读 docs/selfdev 大文件**；grep 限定 path；最后统一验证。预算上限 $0.9。
+
+  当前 `pytest` 结果：6 failed / 709 passed，静态检查 ruff/mypy 通过。失败：
+  - tests/unit/test_job_handlers.py::test_registry_register_get_list_clear_reset
+  - tests/unit/test_job_handlers.py::test_global_registry_defaults_and_reset
+  - tests/unit/test_job_handlers.py::test_default_automation_handler_creates_run
+  - tests/unit/test_scheduler.py::test_tick_fires_once
+  - tests/unit/test_scheduler.py::test_tick_skips_when_task_is_active
+  - tests/unit/test_scheduler.py::test_dangerous_requires_ack
+  日志：`未知的 JobHandler: ... handler=automation.argv`。看起来是 automation 插件在默认 app/CLI 启动时加载了，但单元测试直接使用 SchedulerManager/jobs global registry 时没有加载默认 automation 插件（或 jobs.reset 后未重新注册插件 handler）。
+
+  请读 `plugins/automation/`、`src/task_center/plugin_runtime.py`、`src/task_center/jobs.py`、`tests/conftest.py`、`tests/unit/test_job_handlers.py`、`tests/unit/test_scheduler.py` 相关片段，修复：
+  - 默认启用 automation 插件在常规单元测试/直接使用 SchedulerManager 场景也能注册 `automation.argv` handler（例如 conftest 会话/每测试自动加载默认 plugins；或 jobs registry 在 ensure/default 时按默认插件加载；或调整 test_job_handlers/scheduler 测试 helper 显式加载默认 plugins，但不能削弱断言/禁止 old tests 回归；保持插件禁用测试能验证禁用后无 handler/调度安全跳过）。
+  - 确保插件 enable/disable/uninstall/failure 测试、无 automation 插件核心启动测试仍通过。
+  最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（715+ tests）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 0.9
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace
