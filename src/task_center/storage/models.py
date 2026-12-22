@@ -376,3 +376,148 @@ class Delivery(Base):
     origin: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     delivered_by: Mapped[str] = mapped_column(String(40), nullable=False)
     created_at: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+
+
+class Period(Base):
+    """A time slot in the week/month/quarter/year/multi_year hierarchy (v10)."""
+
+    __tablename__ = "periods"
+    __table_args__ = (
+        UniqueConstraint("owner_id", "kind", "key", name="uq_periods_owner_kind_key"),
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    key: Mapped[str] = mapped_column(String(32), nullable=False)
+    start_date: Mapped[str] = mapped_column(String(10), nullable=False)
+    end_date: Mapped[str] = mapped_column(String(10), nullable=False)
+    parent_kind: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    parent_key: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    parent_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="open", index=True)
+    config: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class Review(Base):
+    """One review per period with human fields and a separate ai_meta blob."""
+
+    __tablename__ = "reviews"
+    __table_args__ = (UniqueConstraint("period_id", name="uq_reviews_period"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    period_id: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    intent: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    input_summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    output_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    change_did: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    change_self: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    next_steps: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft", index=True)
+    ai_meta: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    generated_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    confirmed_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    edited_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class Capture(Base):
+    """An inbox item captured from any source."""
+
+    __tablename__ = "captures"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="manual")
+    title: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    link: Mapped[str | None] = mapped_column(Text, nullable=True)
+    occurred_at: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="inbox", index=True)
+    meta: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class Evidence(Base):
+    """Review evidence with a stable text snapshot."""
+
+    __tablename__ = "evidence"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    review_id: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    role: Mapped[str] = mapped_column(String(16), nullable=False, default="input")
+    source_type: Mapped[str] = mapped_column(String(16), nullable=False, default="other")
+    source_ref: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    text_snapshot: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    capture_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class PlanItem(Base):
+    """Lightweight plan item, optionally linked to a period or capture."""
+
+    __tablename__ = "plan_items"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    period_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    detail: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="open", index=True)
+    source_capture_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class BoundaryDecision(Base):
+    """Auditable rollup assignment decision for a child period."""
+
+    __tablename__ = "boundary_decisions"
+    __table_args__ = (
+        UniqueConstraint(
+            "owner_id",
+            "child_kind",
+            "child_key",
+            "parent_kind",
+            name="uq_boundary_decisions_owner_child_parent",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    child_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    child_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    parent_kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    parent_key: Mapped[str] = mapped_column(String(32), nullable=False)
+    decision: Mapped[str] = mapped_column(String(8), nullable=False)
+    decided_by: Mapped[str] = mapped_column(String(40), nullable=False)
+    decided_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    history: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(40), nullable=False)

@@ -48,10 +48,11 @@
 
 ### 阶段 2（P3）：周期模型与旧数据适配
 
-- 新增 `periods`、`reviews`、`intents`、`captures`、`evidence`、`plan_items`、`boundary_decisions` 等表（命名空间 `review_*`/`capture_*`）。
-- 迁移旧 `planner_*`：`planner_entries → plan_items`、`planner_summaries → reviews + periods`、父总结关系 → Period 层级 + 默认 `BoundaryDecision`；`planner_meta` → 元数据。
-- 提供**只读核对脚本**（如 `task-center migrate ... --dry-run` 或独立脚本），报告迁移前后行数/哈希/抽样对照，不自动改数据。
-- 旧表保留只读；切换读取到新表，多周窗口内保留旧表兼容读取。
+- 新增 `periods`、`reviews`、`captures`、`evidence`、`plan_items`、`boundary_decisions` 表（schema v10）。Intent 作为 `reviews.intent` 字段落位（不单独建表）；`multi_year` 长度/锚点存在 `periods.config`。旧表保留，`schema_version` 9 → 10 只做增量建表。
+- 迁移旧 `planner_*`：`planner_entries → plan_items`、`planner_summaries → reviews + periods`（周/月/季/年日历区间；manual 内容进 `reviews.output_text`/`intent`，生成内容与旧元数据保存在 `reviews.ai_meta.legacy`；父总结关系/默认归属通过 Period 层级 + `BoundaryDecision` 默认规则按周一所在月解析）；custom 区间跳过并报告；`planner_meta` 本轮仍保留旧表（只读兼容）。
+- P3A 提供适配服务 `services/period_migration.py`：`legacy_report()` 只读 dry-run 报告（可映射/跳过统计，不写库），`adapt_legacy(apply=True)` 幂等写新表（确定性 id `pi_legacy_<entry_id>`），API `POST /api/v1/periods/adapt-legacy`（`{"apply": false}` 为 dry run）。
+- 旧表保留只读；P3A 不切换旧 `/planner` `/summaries` 读写路径（旧页面与旧测试保持通过），P3B 接新 UI 后双写窗口由适配器承担。
+- 回滚：`periods/reviews/captures/evidence/plan_items/boundary_decisions` 为新增表，回退到旧版本只需恢复数据库备份；旧表未被修改。
 
 ### 阶段 3（P4/P5）：AI 原生与开源打包
 

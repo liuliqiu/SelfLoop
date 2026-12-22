@@ -1,0 +1,48 @@
+id: selfdev-20261223-p3a-period-review-model
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 P3A：Period / Review / Intent / Capture / Evidence / PlanItem / BoundaryDecision 周期领域模型 + 迁移 + 上卷。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $3.0。
+
+  前置：728 tests 全绿；U1-U4 用户/session/API token/owner 隔离/AI Request-Delivery；P2A-P2D 插件运行时 + automation/review/capture/assistant/health-review 插件；`services/access.py` 权限 helper；`services/planner*.py` 旧周计划/总结（owner_id 已隔离）；`storage/models.py`/`db.py` schema v9?（检查当前版本）；`plugins/review/`、`plugins/capture/` 可挂 API/路由/CLI；`docs/planning/规划输入说明.md`、`docs/adr/ADR-003/004/006`。先读这些必要片段。
+
+  要求（按规划说明 §3/§5/§8/§12.4 + ADR-003/004/006）：
+  1. 数据模型（新增表；schema 版本按当前版本 +1，支持旧 v5..当前迁移，旧表保留不删；owner_id/actor_id 全按简化版 v2 归属隔离；可全部放 storage/models.py 或 review/capture 插件模型，但 db create_all/迁移必须建表）：
+     - `periods`: id、owner_id、actor_id、kind `week|month|quarter|year|multi_year`、key（如 2026-W51 / 2026-12 / 2026-Q4 / 2026 / 2026-2030）、start_date/end_date（ISO date）、parent_kind/parent_key 或 parent_id?（建议按 owner+kind+key 关联父子，可同时存 parent_id 可空）、status `open|closed|archived`、created_at/updated_at；唯一 `(owner_id, kind, key)`；可扩展 config JSON（多年块 anchor/length 等）。
+     - `reviews`: id、period_id（唯一，owner内）、owner_id/actor_id、intent（文本，可来自周期意图）、input_summary、output_text、change_did、change_self、next_steps、status `draft|confirmed|skipped`、ai_meta JSON（AI 标记/来源列等，不可覆盖人写字段）、generated_at/confirmed_at/edited_at/created_at/updated_at；每 Period 至多一份（唯一 period_id）。
+     - `captures`: id、owner_id/actor_id、source（manual/link/file/run/upload 等）、title、body、link?、occurred_at、status `inbox|linked|archived`、meta JSON、created_at/updated_at。
+     - `evidence`: id、review_id、owner_id/actor_id、role `input|output|change`、source_type `capture|artifact|run|link|upload|health|other`、source_ref、text_snapshot（确认时/创建时快照，防原数据变化失真）、created_at；可关联 capture_id? 等。
+     - `plan_items`: id、owner_id/actor_id、period_id（可空）、title、detail?、status `open|done|partial|dropped`、source_capture_id?/sort_order?、created_at/updated_at。
+     - `boundary_decisions`: id、owner_id/actor_id、child_kind（week 等）、child_key、parent_kind（month 等）、parent_key、decision `prev|next`、decided_by（user id）、decided_at、note?；唯一 `(owner_id, child_kind, child_key, parent_kind)` 或适当唯一；多年块配置/决定：`multi_year` 长度 3/4/5 + 锚点存储在 period/config 或 `boundary_decisions`/period meta（文档化）。
+  2. 领域服务（建议 `services/periods.py`、`services/reviews.py`、`services/captures.py`、`services/rollup.py` 或等价，供 P3B/P4 使用；owner 权限用 `access` helper）：
+     - 周期生成：`ensure_period(owner_id, kind, key/date)` 幂等创建；按日期创建 week（ISO 周）、month、quarter、year、multi_year（用户创建块：length 3/4/5 + start_year anchor，key/start/end 计算）；父子关系/面包屑；关闭/归档；列表/范围查询（某日期/周/区间/层级）。
+     - 边界归属：跨月 ISO 周默认归周一所在月；`set_boundary_decision(owner, child_period, parent_kind, decision prev|next)` 可设/覆盖/删除回默认，只影响上卷归属不改变子周期日期/内部数据；决定优先于默认；可审计/重算；一个周只归一个 parent 月（不 50/50）；多年块只汇总完整包含的子周期，边界年份标“未完整覆盖”不静默计入/丢弃。
+     - Reviews：get/create draft、保存/人工编辑四栏（intent/input_summary/output_text/change_did/change_self/next_steps）、确认 confirmed（确认时快照证据 evidence text_snapshot；可重复确认？幂等/版本）、跳过 skipped、说明 AI 字段与人写字段分离（ai_meta 独立；人工字段不被 AI 覆盖）；修改已确认复盘后父/上卷过期标记（可在 rollup 计算时比较子 review updated_at/confirmed 状态）。
+     - Captures：CRUD、收件箱列表/按来源/状态、关联周期/归档；Capture→Evidence 创建快照。
+     - PlanItem：CRUD、状态切换、关联 period。
+     - Evidence：add/list/delete、按 role；从 capture/run/link/upload/health 等引用（可放入 text_snapshot 参数/自动读取最小信息，跨插件 provider 可用）。确认 Review 时把关联 evidence 的快照固化。
+     - 周期上卷 Rollup Planner：`rollup_plan/coverage(owner, parent_period)`：按 BoundaryDecision/默认归属解析 parent 应包含子周期（周→月、月→季、季→年、年→多年块；多年块完整包含判断）；覆盖率=归属到父且已 confirmed 的子复盘数 / 归属到父且应存在的子周期数；缺口/待确认列表；父草稿：汇总已确认子复盘内容/证据（可用规则拼接/摘要，AI 生成留 P4B hook），写入父 review draft（独立 ai_meta 或草稿字段，不覆盖人工已编辑内容；若父已 confirmed 不自动改或标记 stale）；子复盘变更后父 `stale` 标记/重新生成；`regenerate`/`refresh` service；多年块不完整包含标记。
+     - 旧数据适配：`planner_entries`（周内卡片）→ 可迁移/适配为 review/plan/capture? 至少提供只读适配器/迁移脚本/函数将旧 planner_entries/planner_summaries 映射到新 Period/Review（按 owner/周生成 period week + review；父总结→月/多周期 Review；旧表保留）并有测试；旧 `/planner`/`/summaries` 页面/旧 tests 仍通过（P3B 会接新 UI；本任务保留旧行为兼容）。
+  3. API/服务路由（可挂在 review/capture 插件或 core，保持 auth/CSRF/owner 过滤；API path 建议 `/api/v1/periods*`、`/reviews*`、`/captures*`、`/plan-items*`、`/evidence*`、`/boundary-decisions*`、`/rollups*`；也提供页面/查询 service；若插件路由需在 review/capture 插件中注册，遵守 plugin runtime；owner 只能操作自己，AI 空间只读可见/写拒绝符合 U 规则）：
+     - periods ensure/list/get/close；reviews get/save/confirm/skip；captures CRUD/inbox；plan-items CRUD/status；evidence add/list；boundary decisions set/list/delete/reset；rollup plan/regenerate；migration/adapt endpoint/service 可选。
+  4. 测试（新增 tests/unit/test_periods_reviews.py / test_rollup.py / test_captures.py / API tests；不要破坏 728 tests）：
+     - Period 生成/父子/唯一/owner 隔离；ISO week/month/quarter/year/multi_year 3/4/5 + anchor；跨月周归属默认周一所在月、prev/next 决定优先/可改/重算、一个周只属一个父月、4/3 vs 3/4 边界、不完整多年覆盖；Review 四栏/确认快照/跳过/修改过期；Captures→Evidence 快照；PlanItem；Rollup 覆盖率/缺口/只确认子复盘/不覆盖人工/AI 字段隔离/重新生成；旧 planner 适配测试；API auth/owner 隔离/AI 只读；schema 迁移旧 DB 测试；全部 tests 全绿。
+  5. 文档更新 ADR/README/迁移说明（Period/Review 模型、API、旧数据适配、上卷规则）；验证 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 3.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

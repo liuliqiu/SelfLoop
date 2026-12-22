@@ -22,7 +22,7 @@ from task_center.config import Config
 from task_center.storage.models import Base, SchemaMeta
 from task_center.timeutil import now_iso
 
-SCHEMA_VERSION = "9"
+SCHEMA_VERSION = "10"
 
 _OWNED_TABLES = ("scripts", "tasks", "task_schedules", "runs")
 _REVIEW_OWNED_TABLES = ("planner_entries", "planner_summaries", "planner_meta", "links")
@@ -615,11 +615,12 @@ class Database:
                     .where(SchemaMeta.key == "app_version")
                     .values(value=__version__)
                 )
-            elif version in {"4", "5", "6", "7", "8"}:
+            elif version in {"4", "5", "6", "7", "8", "9"}:
                 # v5 planner tables, v6 auth tables, v7 automation ownership,
-                # v8 review/link/uploads ownership, v9 collaboration tables
-                # (requests/deliverables/deliveries/delivery_copies are created
-                # by metadata.create_all above and need no data backfill).
+                # v8 review/link/uploads ownership, v9 collaboration tables,
+                # v10 period domain tables (periods/reviews/captures/evidence/
+                # plan_items/boundary_decisions are additive and created by
+                # metadata.create_all above; old tables remain untouched).
                 await conn.run_sync(_migrate_v7_ownership)
                 await conn.run_sync(_migrate_v8_review_ownership)
                 await conn.execute(
