@@ -103,7 +103,10 @@ class Config:
     artifact_max_bytes: int = 1024 * 1024
     artifact_upload_dir: Path | None = None
     artifact_upload_max_bytes: int = 10 * 1024 * 1024
-    safe_mode: bool = True
+    # Retained for config compatibility only; login + ownership replace safe mode.
+    safe_mode: bool = False
+    session_ttl_seconds: int = 7 * 24 * 3600
+    cookie_secure: bool = False
     ai: AiConfig = field(default_factory=AiConfig)
     visuals: VisualsConfig = field(default_factory=VisualsConfig)
     health: HealthConfig = field(default_factory=HealthConfig)
@@ -420,7 +423,20 @@ def load_config(
 
     log_level = str(core.get("log_level", "INFO")).upper()
     open_browser = bool(server.get("open_browser", True))
-    safe_mode = True
+    # Safe mode is retired as a security boundary; keep the field inert for old callers.
+    safe_mode = False
+    try:
+        session_ttl_seconds = int(
+            os.environ.get(
+                "TASK_CENTER_SESSION_TTL_SECONDS",
+                str(server.get("session_ttl_seconds", 7 * 24 * 3600)),
+            )
+        )
+    except (TypeError, ValueError) as exc:
+        raise ConfigError("server.session_ttl_seconds 必须是整数") from exc
+    if session_ttl_seconds < 60:
+        raise ConfigError("server.session_ttl_seconds 必须 >= 60")
+    cookie_secure = _env_bool("TASK_CENTER_COOKIE_SECURE", bool(server.get("cookie_secure", False)))
     if overrides:
         if overrides.get("host") is not None:
             host = str(overrides["host"])
@@ -428,8 +444,8 @@ def load_config(
             port = int(overrides["port"])
         if overrides.get("open_browser") is not None:
             open_browser = bool(overrides["open_browser"])
-        if overrides.get("safe_mode") is not None:
-            safe_mode = bool(overrides["safe_mode"])
+        if overrides.get("session_ttl_seconds") is not None:
+            session_ttl_seconds = int(overrides["session_ttl_seconds"])
     if not 1 <= port <= 65535:
         raise ConfigError("server.port 必须在 1-65535 之间")
 
@@ -460,6 +476,8 @@ def load_config(
         artifact_upload_dir=artifact_upload_dir,
         artifact_upload_max_bytes=artifact_upload_max_bytes,
         safe_mode=safe_mode,
+        session_ttl_seconds=session_ttl_seconds,
+        cookie_secure=cookie_secure,
         ai=ai,
         visuals=visuals,
         health=health,

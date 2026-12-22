@@ -1,0 +1,45 @@
+id: selfdev-20261223-u1-identity-auth
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop（旧 task_center 基线）实现用户体系第一步：身份/账号/登录/API token/安全模式退役。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $3.0。
+
+  关键文件：`src/task_center/storage/models.py`、`storage/db.py`（schema v5→v6 迁移/新表）、`config.py`、`errors.py`、`api/app.py`（中间件/页面路由/模板）、`api/state.py`、`cli/main.py`（Typer 命令）、`web/templates/base.html` 与页面、`services/common.py`、`tests/unit/test_db.py`、`tests/unit/test_config.py`、`tests/unit/test_cli_serve.py`、`tests/api/test_api.py`、`tests/conftest.py`。先读必要片段。
+
+  要求（按 docs/adr/ADR-004/005 + docs/planning/SelfLoop多用户与AI协作架构建议-简化版.md + 2026-12-21 修订）：
+  1. 数据库（schema v6，旧 v5 可迁移）新增表（不新增第三方依赖）：
+     - `users`：id、name（唯一、<=128）、type=`human|agent`、role（至少 `admin|member`，首个人类 admin=admin；agent role 可 `agent`）、status（active/disabled）、`created_by`（nullable FK/字符串 user id；AI 账号必须由 human 创建者设置；首个人类 admin 可 null）、`password_hash`（human）、created_at/updated_at。
+     - `sessions`：id、user_id、token_hash（或随机 token 只存 hash）、csrf_token、created_at、expires_at、last_seen_at；支持过期/登出/清理。
+     - `api_tokens`：id、user_id、name、token_hash、scopes（可选 JSON/空）、created_at、last_used_at、expires_at、revoked_at。
+     - DB 迁移：v5→v6 创建新表；现有数据不动；无用户时首次需要可 bootstrap（见下）。
+  2. 认证/密码（stdlib only）：`hashlib.scrypt`/`pbkdf2_hmac` + 随机 salt（存储格式含算法/salt/hash）；`secrets.token_urlsafe` 生成 session/API token，只存 hash；密码校验恒时比较；session 过期；cookie HttpOnly、SameSite=Lax（本地回环可非 Secure，README 说明 HTTPS 需 Secure）；CSRF token 存入 session，所有 mutating 请求（POST/PUT/PATCH/DELETE，包括登录后的页面表单与 /api/v1）校验（header `X-CSRF-Token` 或 hidden form field `_csrf`），失败 403；登录接口本身可用匿名 session 或 double-submit cookie 简单实现，保证浏览器表单与测试可工作。
+  3. 认证中间件/依赖：
+     - 页面：未登录访问业务页面（除 `/login`、`/health`、`/static/*`）307/303 重定向 `/login?next=...`；`GET /login` 登录页（中文/简洁模板），`POST /login` 用户名+密码验证成功设置 cookie 跳 next 或 `/`；`POST /logout` 清 session 并跳 `/login`；登录失败清晰错误。
+     - JSON API `/api/v1/*`：未登录 401 JSON；支持 `Authorization: Bearer <api_token>`（token hash 查找 active user、更新 last_used_at、revoked/expired 拒绝）；cookie session 也可用于同源页面/API（校验 CSRF 对写请求）。
+     - 认证上下文（request.state.current_user 或 helper）含 id/name/type/role/created_by；后续任务会用来做 owner 过滤；保留 `get_current_user` 依赖/辅助。
+  4. 安全模式退役：`serve` 默认不再靠 `safe_mode` 隐藏路由做安全边界；启动即要求登录，所有页面登录后可用（`--full` 保留 CLI 兼容但不再作为安全开关/或默认不隐藏管理页）；`/health` 保持匿名可用于监控；旧 `safe_mode` 测试按新 auth 行为重写/更新（不要删除覆盖，改为测试未登录 401/303 与登录后可访问）；读者/只读可后续，不要求。
+  5. CLI/管理（本地 OS 用户可用，操作 SQLite）：
+     - `task-center user create <name> [--password <pw>] [--admin] [--type human|agent] [--created-by <user_id>]`（或等价；human 默认；--password 可省略时从 env/交互/自动？测试可直接传；agent 无 password；AI agent 的 created_by 必须为 human；打印 id；首个 human 默认 admin）。
+     - `task-center user list`；`task-center user set-password <name> --password ...`；`task-center token create <user> --name <label>` 打印 token 一次（仅显示一次明文；数据库只存 hash）、`token list <user>`、`token revoke <token_id>`（可选但建议）；help 更新。
+     - 无用户时启动/登录提示创建 admin；`init`/README 说明 bootstrap（CLI user create）。
+  6. 测试：密码 hash/verify/错误密码；session 过期/登出、CSRF 缺/错 403/正确通过；未登录页面跳转/API 401；登录成功访问业务页；API token 认证/过期/撤销/无效；CLI user create/list/token create/list/revoke；agent created_by 校验（human 必填/agent 不可为 provider 等）；旧 v5 DB migration 到 v6 能启动；现有 650 tests 按新 auth 适配（重写旧 safe_mode 测试；测试工具/conftest 提供登录/认证 helper 或直接建 user/session；不要削弱安全断言）。
+  7. README 更新登录/CLI/API token/HTTPS 提示/安全边界。
+  最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 3.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

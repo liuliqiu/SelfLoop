@@ -7,6 +7,7 @@
   {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
   <p class="muted small">独立总结不包含子总结，适合补录历史总结。之后可以把它作为父总结，追加相邻的子总结。</p>
   <form method="post" action="/summaries/new">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <div class="form-grid">
       <div class="field">
         <label for="title">标题</label>

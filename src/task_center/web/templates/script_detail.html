@@ -27,9 +27,11 @@
     {% endif %}
     <div class="row">
       <form method="post" action="/scripts/{{ script.id }}/duplicate">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <button class="btn small" type="submit">复制脚本</button>
       </form>
       <form method="post" action="/scripts/{{ script.id }}/archive" data-confirm="归档脚本会同时归档其任务，确定？">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <button class="btn danger small" type="submit">归档脚本</button>
       </form>
     </div>

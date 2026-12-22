@@ -20,9 +20,11 @@
     </dl>
     <div class="row">
       <form method="post" action="/tasks/{{ task.id }}/duplicate">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <button class="btn small" type="submit">复制任务</button>
       </form>
       <form method="post" action="/tasks/{{ task.id }}/archive" data-confirm="归档任务？运行历史会保留。">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <button class="btn danger small" type="submit">归档任务</button>
       </form>
     </div>
@@ -80,6 +82,7 @@
   {% endif %}
   {% if not task.archived_at %}
   <form method="post" action="/tasks/{{ task.id }}/schedule">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <div class="form-grid">
       <div class="field">
         <label for="schedule-cron">cron（5 段：分钟 小时 日 月 星期）</label>
@@ -117,6 +120,7 @@
   </form>
   {% if schedule %}
   <form method="post" action="/tasks/{{ task.id }}/schedule/delete" data-confirm="删除该任务的定时？">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button class="btn danger small" type="submit">删除定时</button>
   </form>
   {% endif %}

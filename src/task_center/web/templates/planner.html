@@ -32,6 +32,7 @@
           <a class="btn primary small" href="/summaries/{{ data.summary.id }}">查看周总结</a>
         {% elif data.is_ended %}
           <form method="post" action="/summaries/generate-week">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
             <input type="hidden" name="week" value="{{ data.week_label }}" data-planner-week>
             <button class="btn small" type="submit">生成周总结</button>
           </form>
@@ -41,6 +42,7 @@
       </div>
     </div>
     <form class="filter-bar planner-metrics-form" method="post" action="/planner/metrics">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="week" value="{{ data.week_label }}" data-planner-week>
       <input type="hidden" name="tag" value="{{ data.tag }}" data-planner-tag>
       <span class="filter-label">本周数据</span>
@@ -122,6 +124,7 @@
   {% set form = editor.form if editor else data.blank_form %}
   <form id="entry-form" class="modal planner-entry-form" data-planner-entry-form
         method="post" action="{{ editor.action if editor else '/planner/entries' }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <div class="modal-head">
       <strong id="entry-dialog-title">{{ editor.title if editor else '新建卡片' }}</strong>
       <button class="btn ghost" type="button" data-close-dialog>关闭</button>
@@ -145,6 +148,7 @@
         action="{{ editor.delete_action if editor and editor.mode == 'edit' else '' }}"
         data-confirm="删除这张卡片？"
         {% if not editor or editor.mode != 'edit' %}hidden{% endif %}>
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="hidden" name="week" value="{{ data.week_label }}" data-planner-week>
     <input type="hidden" name="tag" value="{{ data.tag }}" data-planner-tag>
   </form>

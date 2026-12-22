@@ -8,7 +8,7 @@
 > - **旧项目保持运行**：旧 `task_center`（`/home/omar/code/task_center`）继续按原方式运行与维护；本仓库从旧工作树复制而来，旧单用户数据后续迁移到默认人类账号空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
 > - **许可证**：MIT（见 [LICENSE](LICENSE)），开源范围见 [docs/open-source-scope.md](docs/open-source-scope.md)。
 > - **设计事实来源**：SelfLoop 的新架构决策以 `docs/adr/`（ADR-001 ~ ADR-006）与 `docs/planning/` 下的规划输入为准；`docs/01`–`docs/21` 为旧 Task Center 历史设计，在新 ADR 与旧文档冲突时以新 ADR 为准。术语见 [docs/glossary.md](docs/glossary.md)。
-> - **本次不改业务代码**：`src/task_center/` 保持基线现状，`--full` 安全模式、无鉴权等现状在 ADR-005 中给出迁移目标，尚未实现。
+> - **用户体系第一步已落地（schema v6）**：本地账号（`human`/`agent`）、密码哈希（stdlib `scrypt`）、登录页、服务端 session + CSRF、API token（Bearer）、CLI `user`/`token` 管理。旧 `safe_mode` 已退役为无安全语义的兼容字段，所有页面登录后可用；`/health` 保持匿名。详见下文「登录与账号」。
 >
 > **P1 已落地的插件缝**（行为/URL/CLI/配置/状态机均保持不变）：
 > - `ReviewSectionProvider`（`task_center.review_sections`）：周总结通过贡献点收集区块，默认内置 `HealthReviewSectionProvider`，可通过 `register_review_section_provider` / `clear_review_section_providers` / `reset_review_section_providers` 管理。
@@ -39,7 +39,7 @@
 - **周总结**：每周首次访问自动汇总上一周卡片，按 tag 生成 Markdown；可编辑、重新生成。父总结只能从同级、已结束、无父总结的连续区间创建，避免留下中间未归属总结；详情页以树形展示子总结。
 - **周数据可视化**：独立 `/visuals` 页面读取最近 3–12 周指标，用可选外部 imagekit 生成「体重×跑量 combo」和「按周分组训练次数 counts」两张窗口图；每周只显示技术数字。数据未记录时留空，渲染失败只提示、不影响数据表。
 - **父总结与追加**：创建父总结优先用 AI 按 tag 汇总，AI 不可用时回退规则汇总；可把已结束的相邻总结追加到父总结，由 AI 合并内容（追加必须启用 AI）。
-- **安全阅读模式**：默认只展示「最新结果 / 周计划 / 周总结 / 上传 Markdown / 结果文件 / 链接代理」，定时任务照常运行；用 `--full` 才显示管理页面。
+- **登录与账号**：页面与 `/api/v1` 默认需要登录；密码只存 `scrypt` 哈希，session 只存 token 哈希，写操作校验 CSRF；AI 账号通过 API token 访问。旧安全阅读模式/`--full` 已退役为兼容参数。
 - **最新结果**：按当前 ISO 周向前查找 `output/<week>/radar-<week>/`，没有则自动回退最近可用周，展示分类文件头信息。
 - **Markdown 上传**：只接受 `.md`/`.markdown`，保存到独立目录，并出现在结果文件根列表。
 - **安全基线**：argv 执行、不用 shell；回环绑定、Origin/Host 校验、拒绝 `Origin: null` 写请求；文件访问限制在允许根目录。
@@ -55,14 +55,15 @@ uv sync --all-groups
 # 可选：在目标目录生成 task-center.toml 与 var/
 uv run task-center init
 
-# 默认安全阅读模式（最新结果 / 上传 / 结果文件）
-uv run task-center serve --open
+# 首次使用：创建首个 admin 人类账号（之后创建默认是 member）
+uv run task-center user create admin --password '换成你的强密码'
+uv run task-center user list
 
-# 需要脚本/任务/运行管理等完整页面时
-uv run task-center serve --full --open
+# 启动服务，浏览器访问后先登录（/login）
+uv run task-center serve --open
 ```
 
-以下管理流程需要用 `serve --full` 启动；默认安全模式直接进入「最新结果」。
+所有页面（概览 / 脚本 / 任务 / 运行记录 / 链接 / 最新结果 / 周计划 / 周总结 / 可视化 / 上传 / 结果文件）登录后均可用；`--full` 仍接受但已弃用，不再是安全开关。
 
 1. 「导入脚本」粘贴一条命令：
    ```bash
@@ -73,8 +74,8 @@ uv run task-center serve --full --open
 4. 点击「立即运行」，用文件选择器选源/目标，或套用最近参数。
 5. 运行结束后查看摘要、stdout、stderr；可把当前参数「保存为任务」以后重跑。
 6. 在任务详情页设置 cron 定时；定时只在 `task-center serve` 运行时生效。
-7. 生成技术雷达周报后，安全模式首页「最新结果」会自动展示最近一周的分类分册；「结果文件」页可查看全部文件。
-8. 需要导入/管理任务或查看运行记录时，用 `serve --full` 启动完整界面。
+7. 生成技术雷达周报后，「最新结果」会自动展示最近一周的分类分册；「结果文件」页可查看全部文件。
+8. 退出登录在侧边栏底部；`POST /logout` 会清除服务端 session。
 
 常用命令：
 
@@ -161,11 +162,65 @@ output_dir = "output/visuals"
 - 需要选择 `/mnt`、`/media` 等路径时加入 `allowed_roots` 并重启。
 - `/visuals` 需要外部 imagekit 与 Node；可用 `TASK_CENTER_IMAGEKIT_PATH`、`TASK_CENTER_VISUALS_OUTPUT_DIR` 覆盖配置。图片按指标哈希缓存，页面「重新生成」强制刷新。
 - 结果文件页只读，且只允许 `[artifacts].roots` 下的 Markdown/JSON/文本文件。
-- 默认安全模式只开放 `/results`、`/planner`、`/summaries`、`/visuals`、`/uploads`、`/artifacts`、`/api/v1/links`、`/l/{id}`；其他页面直接返回 404。`--full` 显示完整管理页面，但不改变调度器。
 - 定时只在 `task-center serve` 运行时生效；笔记本休眠/关机等同于停机，超过 `missed_grace_seconds` 不补跑。
-- 当前版本无用户鉴权，默认只监听回环地址；不要直接暴露到公网。默认安全模式进一步隐藏管理页面，但 API 仍依靠 Host/Origin 校验阻止跨站写请求。
 - 任务以当前用户身份、argv 形式执行；不支持 shell 管道/重定向/变量/未引用通配符。
 - 任务继承服务进程环境；暂不提供自定义 env UI。
+
+## 登录与账号（schema v6）
+
+安全模式（`safe_mode`）已退役：不再通过路径白名单隐藏页面，改为**登录 + 后续归属校验**。数据库 schema v5 会自动迁移到 v6，新增 `users`、`sessions`、`api_tokens`，现有业务数据不动。
+
+### 首次初始化 / Bootstrap
+
+首次启动前先在本机终端创建人类账号（首个人类账号自动成为 `admin`，之后默认 `member`）：
+
+```bash
+uv run task-center user create admin --password '你的强密码'
+uv run task-center user create alice --password '...'            # member
+uv run task-center user create bob --password '...' --admin      # 明确管理员
+uv run task-center user set-password admin --password '新密码'    # 同时使该用户旧 session 失效
+uv run task-center user list
+```
+
+- 人类账号必须设置密码；密码使用 stdlib `hashlib.scrypt` + 随机 salt，存储格式含算法/参数/salt/hash，校验使用恒时比较。
+- AI 账号（`--type agent`）无密码、不能设为 admin，且必须由人类账号创建：
+  ```bash
+  uv run task-center user create helper-ai --type agent --created-by <人类用户 id 或用户名>
+  ```
+  未提供 `--created-by`、创建者不存在或创建者不是人类账号都会被拒绝。
+
+### 页面登录 / Session / CSRF
+
+- 未登录访问业务页面会 303 跳转到 `/login?next=...`；`/login`、`/health`、`/static/*` 保持匿名。
+- `POST /login` 验证用户名密码，成功设置 HttpOnly、SameSite=Lax 的 `tc_session` cookie；`POST /logout` 删除服务端 session。
+- 所有会改变状态的请求（页面表单与 `/api/v1` 的 POST/PUT/PATCH/DELETE，`/login` 除外）都需要 CSRF token：请求头 `X-CSRF-Token` 或表单字段 `_csrf`，缺失/错误返回 403 `csrf_invalid`。页面模板与 `static/app.js` 已自动带上。
+- Session 默认 7 天过期，可通过 `[server] session_ttl_seconds` 或环境变量 `TASK_CENTER_SESSION_TTL_SECONDS` 调整（最小 60 秒）。
+- 登录失败会返回清晰错误「用户名或密码错误」。若还没有任何账号，登录页会提示先运行 `task-center user create`。
+
+### API token（AI 账号 / 脚本）
+
+```bash
+# 明文 token 只打印一次；数据库只保存 SHA-256 哈希
+uv run task-center token create helper-ai --name automation
+uv run task-center token list helper-ai
+uv run task-center token revoke <token_id>
+```
+
+```bash
+curl -H "Authorization: Bearer tc_xxx" http://127.0.0.1:8765/api/v1/scripts
+curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/json" \
+  -d '{"url":"https://example.com","title":"x"}' http://127.0.0.1:8765/api/v1/links
+```
+
+- `/api/v1/*` 未登录返回 401 JSON（`error.code=unauthenticated`）；Bearer token 会查找 active 用户、更新 `last_used_at`，过期或已撤销的 token 返回 401。
+- Bearer token 请求不是 cookie 认证，不需要 CSRF token；同源 cookie session 访问 `/api/v1` 写接口仍需要 CSRF。
+- 同源页面/API 使用 cookie session；可用 `request.state.current_user`（`id/name/type/role/created_by/status`）或 `task_center.api.deps.get_current_user` 获取当前认证上下文（供后续 owner 过滤使用）。
+
+### HTTPS / 部署安全边界
+
+- 默认建议只监听回环地址 `127.0.0.1`。若需跨主机或公网访问，请置于 HTTPS 反向代理后，并设置 `TASK_CENTER_COOKIE_SECURE=1`（或 `[server] cookie_secure = true`）让 cookie 带 `Secure`；本地 HTTP 回环下 cookie 不带 `Secure`。
+- Host/Origin 校验继续保留，`/health` 匿名可用于监控；`/l/{id}` 等跳转在登录后访问。
+- 本地 CLI（`user`/`token`）直接操作 SQLite，只应由本机 OS 用户使用；多用户归属过滤/空间隔离在后续阶段实现，当前登录主要提供身份与写操作保护，仍不要把服务直接暴露到公网。
 
 ## 技术雷达（可选辅助工具）
 

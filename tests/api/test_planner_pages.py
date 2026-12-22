@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 
+from auth_helpers import authed_client
 from task_center.api.app import create_app
 from task_center.weekutil import week_label, week_start
 
@@ -432,21 +433,26 @@ async def test_auto_previous_week_summary(client: httpx.AsyncClient) -> None:
     assert again.text.count(label) >= 1
 
 
-async def test_safe_mode_allows_planner_routes(config) -> None:
+async def test_planner_routes_require_login_then_allow_all_pages(config) -> None:
     application = create_app(replace(config, safe_mode=True))
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://127.0.0.1:8765"
-        ) as safe_client:
-            for path in ("/planner", "/summaries"):
-                response = await safe_client.get(path)
+        ) as anonymous:
+            for path in ("/planner", "/summaries", "/tasks"):
+                response = await anonymous.get(path, follow_redirects=False)
+                assert response.status_code == 303, path
+                assert response.headers["location"] == f"/login?next={path}"
+        async with authed_client(application) as logged_in:
+            for path in ("/planner", "/summaries", "/tasks"):
+                response = await logged_in.get(path)
                 assert response.status_code == 200, path
-            page = await safe_client.get("/planner")
+            page = await logged_in.get("/planner")
             assert "周计划" in page.text
-            created = await safe_client.post("/planner/entries", data=_entry_data("2026-12-01"))
+            created = await logged_in.post("/planner/entries", data=_entry_data("2026-12-01"))
             assert created.status_code == 303
-            assert (await safe_client.get("/tasks")).status_code == 404
+            assert (await logged_in.get("/tasks")).status_code == 200
 
 
 async def test_null_origin_rejected_for_planner(client: httpx.AsyncClient) -> None:

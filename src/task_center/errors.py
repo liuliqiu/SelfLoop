@@ -41,9 +41,18 @@ class ValidationError(AppError):
     code = "invalid_params"
 
 
+class UnauthorizedError(AppError):
+    status_code = 401
+    code = "unauthenticated"
+
+
 class ForbiddenError(AppError):
     status_code = 403
     code = "forbidden"
+
+
+class CsrfError(ForbiddenError):
+    code = "csrf_invalid"
 
 
 class HelpIntrospectionError(AppError):

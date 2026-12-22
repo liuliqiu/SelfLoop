@@ -7,6 +7,7 @@ import httpx
 import pytest
 import pytest_asyncio
 
+from auth_helpers import ensure_admin, login
 from task_center.api.app import create_app
 from task_center.config import Config, HealthConfig, VisualsConfig
 
@@ -28,7 +29,6 @@ def config(tmp_path: Path) -> Config:
         scheduler_enabled=False,
         artifact_roots=(root / "var" / "radar", root / "var" / "tech-radar"),
         artifact_upload_dir=root / "var" / "uploads",
-        safe_mode=False,
         visuals=VisualsConfig(
             imagekit_path=root / "missing-imagekit",
             output_dir=root / "output" / "visuals",
@@ -46,10 +46,12 @@ async def app(config: Config):
 
 @pytest_asyncio.fixture
 async def client(app):
+    await ensure_admin(app)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(
         transport=transport, base_url="http://127.0.0.1:8765"
     ) as http_client:
+        await login(http_client)
         yield http_client
 
 

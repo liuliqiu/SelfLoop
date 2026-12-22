@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import AsyncIterator
+import urllib.parse
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import date, timedelta
 from pathlib import Path
@@ -17,8 +18,9 @@ from fastapi import FastAPI, File, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from starlette.datastructures import FormData
+from starlette.datastructures import FormData, Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.formparsers import MultiPartParser
 
 from task_center import __version__
 from task_center.ai import build_parent_ai
@@ -32,6 +34,7 @@ from task_center.parsing import dangerous_warnings
 from task_center.scheduler.manager import SchedulerManager
 from task_center.services import (
     artifacts,
+    auth,
     links,
     planner,
     planner_metrics,
@@ -87,29 +90,23 @@ REQUESTED_LABELS = {
 }
 
 
-SAFE_EXACT_PATHS = {
-    "/",
-    "/health",
-    "/results",
-    "/uploads",
-    "/artifacts",
-    "/artifacts/view",
-    "/planner",
-    "/summaries",
-    "/visuals",
-}
-SAFE_PREFIXES = ("/static/", "/l/", "/planner/", "/summaries/", "/visuals/")
+PUBLIC_EXACT_PATHS = {"/health", "/login"}
+PUBLIC_PREFIXES = ("/static/",)
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
-def _safe_path_allowed(path: str) -> bool:
-    normalized = path.rstrip("/") or "/"
-    if normalized in SAFE_EXACT_PATHS:
-        return True
-    if normalized == "/api/v1/links" or normalized.startswith("/api/v1/links/"):
-        return True
-    return path.startswith(SAFE_PREFIXES)
+def _is_public_path(path: str) -> bool:
+    return path in PUBLIC_EXACT_PATHS or path.startswith(PUBLIC_PREFIXES)
+
+
+def _safe_next_target(raw: str | None) -> str:
+    value = (raw or "").strip()
+    if not value.startswith("/") or value.startswith("//") or "\\" in value:
+        return "/"
+    if any(ord(ch) < 32 for ch in value):
+        return "/"
+    return value
 
 
 def _parse_authority(value: str) -> tuple[str, int | None] | None:
@@ -227,9 +224,70 @@ def _context(request: Request, page: str, **extra: Any) -> dict[str, Any]:
         "status_classes": STATUS_CLASSES,
         "now": utcnow(),
         "today": planner.local_today(state.config).isoformat(),
+        "current_user": getattr(request.state, "current_user", None),
+        "csrf_token": getattr(request.state, "csrf_token", ""),
     }
     context.update(extra)
     return context
+
+
+async def _form_csrf_token(request: Request) -> str:
+    """Read ``_csrf`` from a urlencoded or multipart form without breaking the route."""
+    content_type = request.headers.get("content-type", "")
+    if "application/x-www-form-urlencoded" in content_type:
+        body = await request.body()
+        parsed = urllib.parse.parse_qs(body.decode("utf-8", errors="replace"))
+        values = parsed.get("_csrf") or []
+        return values[0] if values else ""
+    if "multipart/form-data" in content_type:
+        body = await request.body()
+
+        async def _stream() -> AsyncGenerator[bytes, None]:
+            yield body
+            yield b""
+
+        parser = MultiPartParser(Headers(request.headers), _stream())
+        try:
+            form = await parser.parse()
+        except Exception:
+            return ""
+        value = form.get("_csrf")
+        return str(value) if value is not None else ""
+    return ""
+
+
+def _cookie_secure(request: Request) -> bool:
+    state: AppState = request.app.state.tc
+    if state.config.cookie_secure:
+        return True
+    return request.url.scheme == "https"
+
+
+def secrets_compare(left: str, right: str) -> bool:
+    import hmac
+
+    return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
+
+
+def secrets_token() -> str:
+    import secrets
+
+    return secrets.token_urlsafe(32)
+
+
+def _csrf_rejected(request: Request, is_api: bool, templates: Jinja2Templates) -> Response:
+    if is_api:
+        return JSONResponse(
+            {"error": {"code": "csrf_invalid", "message": "CSRF 校验失败"}},
+            status_code=403,
+        )
+    error = AppError("CSRF 校验失败，请刷新页面后重试", code="csrf_invalid", status_code=403)
+    return templates.TemplateResponse(
+        request,
+        "error.html",
+        _context(request, "error", error=error, status_code=403),
+        status_code=403,
+    )
 
 
 def _visual_view(
@@ -526,19 +584,6 @@ def create_app(config: Config) -> FastAPI:
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next: Any) -> Response:
-        if config.safe_mode and not _safe_path_allowed(request.url.path):
-            if request.url.path.startswith("/api/"):
-                return JSONResponse(
-                    {"error": {"code": "not_found", "message": "页面不可用"}},
-                    status_code=404,
-                )
-            error = NotFoundError("页面不可用", code="not_found")
-            return templates.TemplateResponse(
-                request,
-                "error.html",
-                _context(request, "error", error=error, status_code=404),
-                status_code=404,
-            )
         host_header = request.headers.get("host", "")
         host = _parse_authority(host_header)
         allowed_hosts = {config.host.lower(), "127.0.0.1", "localhost", "::1"}
@@ -554,7 +599,8 @@ def create_app(config: Config) -> FastAPI:
                 status_code=400,
             )
         origin = request.headers.get("origin")
-        unsafe_method = request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}
+        method = request.method.upper()
+        unsafe_method = method in {"POST", "PUT", "PATCH", "DELETE"}
         if origin:
             # A sandboxed/opaque origin must not be able to submit
             # mutating browser requests without an API token.
@@ -563,6 +609,58 @@ def create_app(config: Config) -> FastAPI:
                     return _origin_rejected(request, origin)
             elif not _origin_matches_request(origin, host_header, request):
                 return _origin_rejected(request, origin)
+
+        path = request.url.path
+        is_api = path.startswith("/api/")
+        state_obj = getattr(request.app.state, "tc", None)
+        database: Database | None = state_obj.database if state_obj is not None else None
+        user: auth.AuthUser | None = None
+        csrf_token = ""
+        auth_via = ""
+        if database is not None:
+            authorization = request.headers.get("authorization", "")
+            bearer = ""
+            if authorization.lower().startswith("bearer "):
+                bearer = authorization[7:].strip()
+            if bearer:
+                user = await auth.resolve_api_token(database, bearer)
+                auth_via = "bearer" if user is not None else ""
+            else:
+                session_token = request.cookies.get(auth.SESSION_COOKIE, "")
+                if session_token:
+                    resolved = await auth.resolve_session(database, session_token)
+                    if resolved is not None:
+                        user, csrf_token = resolved
+                        auth_via = "session"
+        request.state.current_user = user
+        request.state.csrf_token = csrf_token
+        request.state.auth_via = auth_via
+
+        public = _is_public_path(path)
+        if not public and user is None:
+            if is_api:
+                return JSONResponse(
+                    {"error": {"code": "unauthenticated", "message": "请先登录"}},
+                    status_code=401,
+                )
+            full_path = request.url.path + (f"?{request.url.query}" if request.url.query else "")
+            next_target = quote(full_path)
+            return RedirectResponse(f"/login?next={next_target}", status_code=303)
+
+        if unsafe_method and path != "/login":
+            if user is None:
+                if is_api:
+                    return JSONResponse(
+                        {"error": {"code": "unauthenticated", "message": "请先登录"}},
+                        status_code=401,
+                    )
+            elif auth_via == "session":
+                supplied = request.headers.get(auth.CSRF_HEADER, "").strip()
+                if not supplied:
+                    supplied = await _form_csrf_token(request)
+                if not supplied or not csrf_token or not secrets_compare(supplied, csrf_token):
+                    return _csrf_rejected(request, is_api, templates)
+            # Bearer-token requests are not cookie-authenticated and need no CSRF token.
         response: Response = await call_next(request)
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
@@ -577,6 +675,104 @@ def create_app(config: Config) -> FastAPI:
                 "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
                 "base-uri 'none'; form-action 'self'"
             )
+        return response
+
+    @app.get("/login")
+    async def login_page(request: Request, next: str | None = None) -> Response:
+        state: AppState = request.app.state.tc
+        target = _safe_next_target(next)
+        if getattr(request.state, "current_user", None) is not None:
+            return RedirectResponse(target, status_code=303)
+        csrf = request.cookies.get(auth.CSRF_COOKIE, "") or secrets_token()
+        has_users = await auth.has_any_user(state.database)
+        response = templates.TemplateResponse(
+            request,
+            "login.html",
+            _context(
+                request,
+                "login",
+                error="",
+                next_target=target,
+                login_name="",
+                csrf_token=csrf,
+                has_users=has_users,
+            ),
+        )
+        response.set_cookie(
+            auth.CSRF_COOKIE,
+            csrf,
+            httponly=True,
+            samesite="lax",
+            secure=_cookie_secure(request),
+            path="/",
+        )
+        return response
+
+    @app.post("/login")
+    async def login_submit(request: Request) -> Response:
+        state: AppState = request.app.state.tc
+        response: Response
+        form = await request.form()
+        login_name = _form_text(form, "name") or _form_text(form, "username")
+        password = _form_text(form, "password")
+        next_raw = _form_text(form, "next") or request.query_params.get("next", "")
+        target = _safe_next_target(next_raw)
+        cookie_csrf = request.cookies.get(auth.CSRF_COOKIE, "")
+        supplied = request.headers.get(auth.CSRF_HEADER, "").strip() or _form_text(form, "_csrf")
+        if not cookie_csrf or not supplied or not secrets_compare(supplied, cookie_csrf):
+            return _csrf_rejected(request, False, templates)
+        user = await auth.authenticate_user(state.database, login_name, password)
+        if user is None:
+            has_users = await auth.has_any_user(state.database)
+            response = templates.TemplateResponse(
+                request,
+                "login.html",
+                _context(
+                    request,
+                    "login",
+                    error="用户名或密码错误",
+                    next_target=target,
+                    login_name=login_name,
+                    csrf_token=cookie_csrf,
+                    has_users=has_users,
+                ),
+                status_code=401,
+            )
+            response.set_cookie(
+                auth.CSRF_COOKIE,
+                cookie_csrf,
+                httponly=True,
+                samesite="lax",
+                secure=_cookie_secure(request),
+                path="/",
+            )
+            return response
+        token, _csrf = await auth.create_session(
+            state.database,
+            user.id,
+            ttl_seconds=state.config.session_ttl_seconds,
+            csrf_token=cookie_csrf,
+        )
+        response = RedirectResponse(target, status_code=303)
+        response.set_cookie(
+            auth.SESSION_COOKIE,
+            token,
+            httponly=True,
+            samesite="lax",
+            secure=_cookie_secure(request),
+            max_age=state.config.session_ttl_seconds,
+            path="/",
+        )
+        return response
+
+    @app.post("/logout")
+    async def logout_submit(request: Request) -> Response:
+        state: AppState = request.app.state.tc
+        token = request.cookies.get(auth.SESSION_COOKIE, "")
+        if token:
+            await auth.delete_session(state.database, token)
+        response = RedirectResponse("/login", status_code=303)
+        response.delete_cookie(auth.SESSION_COOKIE, path="/")
         return response
 
     @app.exception_handler(AppError)
@@ -1238,8 +1434,6 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/")
     async def dashboard(request: Request) -> Response:
         state: AppState = request.app.state.tc
-        if state.config.safe_mode:
-            return RedirectResponse("/results", status_code=302)
         data = await runs.dashboard_data(state.database)
         return templates.TemplateResponse(
             request, "dashboard.html", _context(request, "dashboard", data=data)

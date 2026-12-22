@@ -8,6 +8,7 @@
   <p class="muted small">只支持 UTF-8 编码的 <code>.md</code> / <code>.markdown</code> 文件；上传后可以在“结果文件”中查看。</p>
   {% if uploaded %}<div class="alert">已上传：{{ uploaded }}</div>{% endif %}
   <form class="upload-form" method="post" action="/uploads" enctype="multipart/form-data">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="file" name="file" accept=".md,.markdown,text/markdown" required>
     <button class="btn primary" type="submit">上传</button>
   </form>

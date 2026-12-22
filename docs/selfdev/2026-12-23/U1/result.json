@@ -1,0 +1,21 @@
+{
+  "task": "U1",
+  "traceId": "run-20261222160557-9ccbcc",
+  "outcome": "success",
+  "turns": 67,
+  "tokens": {
+    "input": 8068172,
+    "output": 165016
+  },
+  "costUsd": 2.469926,
+  "latencyMs": 1116067,
+  "preEstimate": {
+    "source": "rules",
+    "difficulty": 4,
+    "expectedTurns": 45,
+    "expectedCostUsd": 0.9658785,
+    "expectedLatencyMs": 705448
+  },
+  "verification": "uv sync --all-groups && uv run pytest -q (673 passed); ruff check/format; mypy src scripts",
+  "accepted": true
+}

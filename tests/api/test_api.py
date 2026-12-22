@@ -9,6 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from auth_helpers import authed_client
 from task_center.api.app import create_app
 from task_center.services import commands, results
 
@@ -57,12 +58,13 @@ async def test_health_without_token(app) -> None:
     assert response.json()["status"] == "ok"
 
 
-async def test_api_available_without_token(app) -> None:
+async def test_api_requires_login(app) -> None:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765"
     ) as bare:
         response = await bare.get("/api/v1/scripts")
-    assert response.status_code == 200
+    assert response.status_code == 401
+    assert response.json()["error"]["code"] == "unauthenticated"
 
 
 async def test_import_run_and_view(client: httpx.AsyncClient) -> None:
@@ -675,166 +677,163 @@ async def test_origin_rejects_foreign_origin(client: httpx.AsyncClient) -> None:
 
 async def test_origin_allows_same_lan_host(config) -> None:
     application = create_app(replace(config, host="0.0.0.0"))
-    async with application.router.lifespan_context(application):
-        transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://192.168.1.10:8765"
-        ) as lan:
-            response = await lan.post(
-                "/api/v1/commands/parse",
-                json={"command": "echo hi"},
-                headers={"Origin": "http://192.168.1.10:8765"},
-            )
-            assert response.status_code == 200, response.text
+    async with (
+        application.router.lifespan_context(application),
+        authed_client(application, base_url="http://192.168.1.10:8765") as lan,
+    ):
+        response = await lan.post(
+            "/api/v1/commands/parse",
+            json={"command": "echo hi"},
+            headers={"Origin": "http://192.168.1.10:8765"},
+        )
+        assert response.status_code == 200, response.text
 
 
 async def test_origin_allows_forwarded_host_with_wildcard_bind(config) -> None:
     """A wildcard bind must accept the host the browser actually used."""
     application = create_app(replace(config, host="0.0.0.0"))
-    async with application.router.lifespan_context(application):
-        transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(transport=transport, base_url="http://0.0.0.0:8765") as bound:
-            response = await bound.post(
-                "/api/v1/commands/parse",
-                json={"command": "echo hi"},
-                headers={
-                    "Host": "192.168.1.10:8765",
-                    "Origin": "http://192.168.1.10:8765",
-                },
-            )
-            assert response.status_code == 200, response.text
+    async with (
+        application.router.lifespan_context(application),
+        authed_client(application, base_url="http://0.0.0.0:8765") as bound,
+    ):
+        response = await bound.post(
+            "/api/v1/commands/parse",
+            json={"command": "echo hi"},
+            headers={
+                "Host": "192.168.1.10:8765",
+                "Origin": "http://192.168.1.10:8765",
+            },
+        )
+        assert response.status_code == 200, response.text
 
 
 async def test_origin_allows_forwarded_hostname(config) -> None:
     application = create_app(replace(config, host="0.0.0.0"))
-    async with application.router.lifespan_context(application):
-        transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://127.0.0.1:8765"
-        ) as proxied:
-            response = await proxied.post(
-                "/api/v1/commands/parse",
-                json={"command": "echo hi"},
-                headers={
-                    "Host": "radar.example.com",
-                    "Origin": "https://radar.example.com",
-                },
-            )
-            assert response.status_code == 200, response.text
+    async with (
+        application.router.lifespan_context(application),
+        authed_client(application) as proxied,
+    ):
+        response = await proxied.post(
+            "/api/v1/commands/parse",
+            json={"command": "echo hi"},
+            headers={
+                "Host": "radar.example.com",
+                "Origin": "https://radar.example.com",
+            },
+        )
+        assert response.status_code == 200, response.text
 
 
 async def test_origin_rejects_mismatched_port(config) -> None:
     application = create_app(replace(config, host="0.0.0.0"))
-    async with application.router.lifespan_context(application):
-        transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(transport=transport, base_url="http://0.0.0.0:8765") as bound:
-            response = await bound.post(
-                "/api/v1/commands/parse",
-                json={"command": "echo hi"},
-                headers={
-                    "Host": "192.168.1.10:8765",
-                    "Origin": "http://192.168.1.10:9999",
-                },
-            )
-            assert response.status_code == 403
-            assert response.json()["error"]["code"] == "origin_invalid"
+    async with (
+        application.router.lifespan_context(application),
+        authed_client(application, base_url="http://0.0.0.0:8765") as bound,
+    ):
+        response = await bound.post(
+            "/api/v1/commands/parse",
+            json={"command": "echo hi"},
+            headers={
+                "Host": "192.168.1.10:8765",
+                "Origin": "http://192.168.1.10:9999",
+            },
+        )
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "origin_invalid"
 
 
 async def test_origin_allows_browser_same_origin_behind_proxy(config) -> None:
     """Sec-Fetch-Site stays correct even when a proxy rewrites Host."""
     application = create_app(replace(config, host="0.0.0.0"))
-    async with application.router.lifespan_context(application):
-        transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://127.0.0.1:8765"
-        ) as proxied:
-            response = await proxied.post(
-                "/api/v1/commands/parse",
-                json={"command": "echo hi"},
-                headers={
-                    "Host": "127.0.0.1:8765",
-                    "Origin": "http://47.243.134.64:8324",
-                    "Sec-Fetch-Site": "same-origin",
-                },
-            )
-            assert response.status_code == 200, response.text
+    async with (
+        application.router.lifespan_context(application),
+        authed_client(application) as proxied,
+    ):
+        response = await proxied.post(
+            "/api/v1/commands/parse",
+            json={"command": "echo hi"},
+            headers={
+                "Host": "127.0.0.1:8765",
+                "Origin": "http://47.243.134.64:8324",
+                "Sec-Fetch-Site": "same-origin",
+            },
+        )
+        assert response.status_code == 200, response.text
 
 
 async def test_origin_rejects_cross_site_browser_request(config) -> None:
     application = create_app(replace(config, host="0.0.0.0"))
-    async with application.router.lifespan_context(application):
-        transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://127.0.0.1:8765"
-        ) as proxied:
-            response = await proxied.post(
-                "/api/v1/commands/parse",
-                json={"command": "echo hi"},
-                headers={
-                    "Host": "127.0.0.1:8765",
-                    "Origin": "http://47.243.134.64:8324",
-                    "Sec-Fetch-Site": "cross-site",
-                },
-            )
-            assert response.status_code == 403
-            assert response.json()["error"]["code"] == "origin_invalid"
+    async with (
+        application.router.lifespan_context(application),
+        authed_client(application) as proxied,
+    ):
+        response = await proxied.post(
+            "/api/v1/commands/parse",
+            json={"command": "echo hi"},
+            headers={
+                "Host": "127.0.0.1:8765",
+                "Origin": "http://47.243.134.64:8324",
+                "Sec-Fetch-Site": "cross-site",
+            },
+        )
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "origin_invalid"
 
 
 async def test_origin_allows_x_forwarded_host(config) -> None:
     application = create_app(replace(config, host="0.0.0.0"))
-    async with application.router.lifespan_context(application):
-        transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://127.0.0.1:8765"
-        ) as proxied:
-            response = await proxied.post(
-                "/api/v1/commands/parse",
-                json={"command": "echo hi"},
-                headers={
-                    "Host": "127.0.0.1:8765",
-                    "X-Forwarded-Host": "radar.example.com",
-                    "Origin": "https://radar.example.com",
-                },
-            )
-            assert response.status_code == 200, response.text
+    async with (
+        application.router.lifespan_context(application),
+        authed_client(application) as proxied,
+    ):
+        response = await proxied.post(
+            "/api/v1/commands/parse",
+            json={"command": "echo hi"},
+            headers={
+                "Host": "127.0.0.1:8765",
+                "X-Forwarded-Host": "radar.example.com",
+                "Origin": "https://radar.example.com",
+            },
+        )
+        assert response.status_code == 200, response.text
 
 
 async def test_origin_rejects_mismatched_x_forwarded_host(config) -> None:
     application = create_app(replace(config, host="0.0.0.0"))
-    async with application.router.lifespan_context(application):
-        transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://127.0.0.1:8765"
-        ) as proxied:
-            response = await proxied.post(
-                "/api/v1/commands/parse",
-                json={"command": "echo hi"},
-                headers={
-                    "Host": "127.0.0.1:8765",
-                    "X-Forwarded-Host": "radar.example.com",
-                    "Origin": "https://evil.example",
-                },
-            )
-            assert response.status_code == 403
-            assert response.json()["error"]["code"] == "origin_invalid"
+    async with (
+        application.router.lifespan_context(application),
+        authed_client(application) as proxied,
+    ):
+        response = await proxied.post(
+            "/api/v1/commands/parse",
+            json={"command": "echo hi"},
+            headers={
+                "Host": "127.0.0.1:8765",
+                "X-Forwarded-Host": "radar.example.com",
+                "Origin": "https://evil.example",
+            },
+        )
+        assert response.status_code == 403
+        assert response.json()["error"]["code"] == "origin_invalid"
 
 
 async def test_upload_allows_matching_origin_with_wildcard_bind(config) -> None:
-    application = create_app(replace(config, host="0.0.0.0", safe_mode=True))
-    async with application.router.lifespan_context(application):
-        transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(transport=transport, base_url="http://0.0.0.0:8765") as bound:
-            response = await bound.post(
-                "/uploads",
-                files={"file": ("remote.md", "# Remote\n", "text/markdown")},
-                headers={
-                    "Host": "192.168.1.10:8765",
-                    "Origin": "http://192.168.1.10:8765",
-                },
-                follow_redirects=False,
-            )
-            assert response.status_code == 303, response.text
-            assert (config.artifact_upload_dir / "remote.md").is_file()  # type: ignore[operator]
+    application = create_app(replace(config, host="0.0.0.0"))
+    async with (
+        application.router.lifespan_context(application),
+        authed_client(application, base_url="http://0.0.0.0:8765") as bound,
+    ):
+        response = await bound.post(
+            "/uploads",
+            files={"file": ("remote.md", "# Remote\n", "text/markdown")},
+            headers={
+                "Host": "192.168.1.10:8765",
+                "Origin": "http://192.168.1.10:8765",
+            },
+            follow_redirects=False,
+        )
+        assert response.status_code == 303, response.text
+        assert (config.artifact_upload_dir / "remote.md").is_file()  # type: ignore[operator]
 
 
 async def test_null_origin_rejected_for_mutating_request(client: httpx.AsyncClient) -> None:
@@ -1009,7 +1008,11 @@ async def test_pages_no_longer_embed_token(config) -> None:
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
         async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765") as bare:
-            page = await bare.get("/scripts/import")
+            redirect = await bare.get("/scripts/import", follow_redirects=False)
+            assert redirect.status_code == 303
+            assert redirect.headers["location"].startswith("/login?next=")
+        async with authed_client(application) as logged_in:
+            page = await logged_in.get("/scripts/import")
             assert page.status_code == 200
             assert "tc-token" not in page.text
 
@@ -1022,63 +1025,72 @@ async def test_artifacts_truncates_and_rejects_binary(config) -> None:
     binary = root / "radar.db"
     binary.write_text("db")
     application = create_app(replace(config, artifact_max_bytes=1024))
-    async with application.router.lifespan_context(application):
-        transport = httpx.ASGITransport(app=application)
-        async with httpx.AsyncClient(
-            transport=transport, base_url="http://127.0.0.1:8765"
-        ) as small:
-            page = await small.get("/artifacts/view", params={"path": str(text)})
-            assert page.status_code == 200
-            assert "超过预览上限" in page.text
-            rejected = await small.get("/artifacts/view", params={"path": str(binary)})
-            assert rejected.status_code == 422
+    async with (
+        application.router.lifespan_context(application),
+        authed_client(application) as small,
+    ):
+        page = await small.get("/artifacts/view", params={"path": str(text)})
+        assert page.status_code == 200
+        assert "超过预览上限" in page.text
+        rejected = await small.get("/artifacts/view", params={"path": str(binary)})
+        assert rejected.status_code == 422
 
 
-async def test_safe_mode_only_exposes_reader_routes(config) -> None:
+async def test_login_required_instead_of_safe_mode_allowlist(config) -> None:
     application = create_app(replace(config, safe_mode=True))
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://127.0.0.1:8765"
-        ) as safe_client:
-            root = await safe_client.get("/", follow_redirects=False)
-            assert root.status_code == 302
-            assert root.headers["location"] == "/results"
+        ) as anonymous:
+            for path in ("/", "/tasks", "/scripts", "/planner", "/results", "/uploads"):
+                response = await anonymous.get(path, follow_redirects=False)
+                assert response.status_code == 303, path
+                assert response.headers["location"] == f"/login?next={path}"
+            health = await anonymous.get("/health")
+            assert health.status_code == 200
+            login_page = await anonymous.get("/login")
+            assert login_page.status_code == 200
+            assert "登录" in login_page.text
+            for path in ("/api/v1/tasks", "/api/v1/scripts", "/api/v1/runs", "/api/v1/links"):
+                response = await anonymous.get(path)
+                assert response.status_code == 401, path
+                assert response.json()["error"]["code"] == "unauthenticated"
+
+        async with authed_client(application) as logged_in:
             for path in (
+                "/",
+                "/tasks",
+                "/scripts",
+                "/runs",
+                "/links",
                 "/results",
                 "/planner",
                 "/summaries",
                 "/uploads",
                 "/artifacts",
+                "/visuals",
                 "/health",
                 "/api/v1/links",
-            ):
-                response = await safe_client.get(path)
-                assert response.status_code == 200, path
-            created = await safe_client.post(
-                "/api/v1/links",
-                json={"url": "https://example.com/safe", "title": "safe", "source": "test"},
-            )
-            assert created.status_code == 201
-            redirected = await safe_client.get(created.json()["proxy_path"], follow_redirects=False)
-            assert redirected.status_code == 302
-            page = await safe_client.get("/results")
-            assert "最新结果" in page.text
-            assert "上传 Markdown" in page.text
-            assert "周计划" in page.text
-            assert "周总结" in page.text
-            assert "任务" not in page.text
-            for path in (
-                "/tasks",
-                "/scripts",
-                "/runs",
-                "/links",
                 "/api/v1/tasks",
                 "/api/v1/scripts",
                 "/api/v1/runs",
             ):
-                response = await safe_client.get(path)
-                assert response.status_code == 404, path
+                response = await logged_in.get(path)
+                assert response.status_code == 200, path
+            created = await logged_in.post(
+                "/api/v1/links",
+                json={"url": "https://example.com/authed", "title": "authed", "source": "test"},
+            )
+            assert created.status_code == 201, created.text
+            redirected = await logged_in.get(created.json()["proxy_path"], follow_redirects=False)
+            assert redirected.status_code == 302
+            page = await logged_in.get("/results")
+            assert "最新结果" in page.text
+            assert "上传 Markdown" in page.text
+            assert "周计划" in page.text
+            assert "周总结" in page.text
+            assert "任务" in page.text
 
 
 async def test_full_mode_exposes_management_pages(client: httpx.AsyncClient) -> None:
@@ -1136,26 +1148,45 @@ async def test_upload_rejects_non_markdown(client: httpx.AsyncClient) -> None:
     assert response.status_code == 422
 
 
-async def test_safe_mode_allows_markdown_upload(config) -> None:
+async def test_markdown_upload_requires_login_and_csrf(config) -> None:
     application = create_app(replace(config, safe_mode=True))
     async with application.router.lifespan_context(application):
         transport = httpx.ASGITransport(app=application)
         async with httpx.AsyncClient(
             transport=transport, base_url="http://127.0.0.1:8765"
-        ) as safe_client:
-            response = await safe_client.post(
+        ) as anonymous:
+            denied = await anonymous.post(
+                "/uploads",
+                files={"file": ("anon.md", "# Anon\n", "text/markdown")},
+                follow_redirects=False,
+            )
+            assert denied.status_code == 303
+            assert denied.headers["location"].startswith("/login?next=")
+            assert not (config.artifact_upload_dir / "anon.md").exists()  # type: ignore[operator]
+        async with authed_client(application) as logged_in:
+            missing_csrf = await logged_in.post(
+                "/uploads",
+                files={"file": ("nocsrf.md", "# No\n", "text/markdown")},
+                headers={"X-CSRF-Token": ""},
+                follow_redirects=False,
+            )
+            assert missing_csrf.status_code == 403
+            assert not (config.artifact_upload_dir / "nocsrf.md").exists()  # type: ignore[operator]
+            response = await logged_in.post(
                 "/uploads",
                 files={"file": ("safe.md", "# Safe\n", "text/markdown")},
                 follow_redirects=False,
             )
             assert response.status_code == 303
             assert (config.artifact_upload_dir / "safe.md").is_file()  # type: ignore[operator]
-            assert (await safe_client.get("/uploads")).status_code == 200
-            assert (await safe_client.get("/artifacts")).status_code == 200
-            assert (await safe_client.get("/links")).status_code == 404
+            assert (await logged_in.get("/uploads")).status_code == 200
+            assert (await logged_in.get("/artifacts")).status_code == 200
+            assert (await logged_in.get("/links")).status_code == 200
 
 
-async def test_safe_mode_keeps_scheduler_started(config, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_scheduler_starts_with_retired_safe_mode(
+    config, monkeypatch: pytest.MonkeyPatch
+) -> None:
     import task_center.api.app as app_module
 
     started: list[bool] = []
