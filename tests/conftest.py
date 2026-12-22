@@ -25,9 +25,10 @@ def _reset_job_handler_registry():
 @pytest.fixture
 def config(tmp_path: Path) -> Config:
     root = tmp_path.resolve()
-    # Default test config mirrors default startup: the first-party automation
-    # plugin is enabled (and discovered from <project_root>/plugins).
-    copy_bundled_plugin(root, "automation")
+    # Default test config mirrors default startup: all first-party default
+    # plugins are enabled (and discovered from <project_root>/plugins).
+    for plugin_id in ("automation", "review", "capture", "assistant", "health-review"):
+        copy_bundled_plugin(root, plugin_id)
     return Config(
         project_root=root,
         config_path=None,
