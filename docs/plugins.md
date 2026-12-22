@@ -85,7 +85,7 @@ def register(self, ctx):
 
 约定：
 
-- 重复注册：JobHandler、CLI 命令、ReviewSectionProvider、同 slot 同标题/链接的 UI 条目冲突时记录错误并跳过（不抛异常拖垮插件）；内置 `automation.argv` 与默认健康 `ReviewSectionProvider` 始终优先可用。
+- 重复注册：JobHandler、CLI 命令、ReviewSectionProvider、同 slot 同标题/链接的 UI 条目冲突时记录错误并跳过（不抛异常拖垮插件）；内置 `automation.argv` 始终可用，健康 `ReviewSectionProvider` 由内置 `health-review` 插件注册。
 - CLI 命令回调为普通可调用对象（Typer 会按函数签名解析选项）；`register_api_route` 的 `endpoint` 可直接是 async 函数。
 - `register_api_router`/`register_api_route` 在无 FastAPI app 的上下文（如 `plugin list`/`doctor`）中是空操作（不报错）。
 - UI slot `"nav"` 的条目会出现在 `base.html` 侧边导航；其它 slot（如 `"dashboard"`）可通过 `runtime.ui_slot_entries(slot)` 查询。
@@ -144,9 +144,46 @@ task-center doctor                   # 展示已加载/错误/禁用插件与提
 - `doctor` 汇总已加载/错误/禁用状态与修复提示。
 - 不宣称运行时/权限隔离。
 
-## 9. 示例与模板
+## 9. 内置插件与模板
+
+### 内置插件列表
+
+| 插件 id | 目录 | 默认 | 贡献点 | 说明 |
+| --- | --- | --- | --- | --- |
+| `health-review` | `plugins/health-review/` | 启用 | `ReviewSectionProvider` (`garmin.health`) | 周总结「本周数据」中的 Garmin 健康与跑步动态行 |
+| `example` | `plugins/example/` | 禁用 | JobHandler / ReviewSectionProvider / CLI / API / UI nav / Event | 可加载示例 |
+| `template` | `plugins/template/` | 禁用 | JobHandler / ReviewSectionProvider / CLI | 可复制的最小插件模板 |
+
+`health-review` 是真实内置插件：核心代码不再默认安装健康 `ReviewSectionProvider`，而是由插件运行时加载 `plugins/health-review` 时注册。因此：
+
+- **默认启动**（普通 `task-center serve` / CLI，无自定义插件配置）会发现并加载 `plugins/health-review`，周总结保持原有健康/跑步动态行与测试一致；`example`/`template` 清单默认 `enabled = false`，不会加载或影响导航/性能。
+- **禁用/卸载 `health-review`**（`task-center plugin disable health-review` 或 `[plugins] disabled = ["health-review"]`）：核心 app/CLI 正常启动，周总结仍生成（含 `## 本周数据` 与工作/生活区块）但**不含**健康/跑步行；`task-center plugin enable health-review` 后恢复。
+- **核心无个人插件也可启动**：没有任何 `plugins/` 目录或个人插件时，核心仍能启动并生成周总结，只是没有健康/跑步动态区块（无 provider 时清晰降级）。
+
+### 示例与模板
 
 仓库 `plugins/example/` 是可加载示例（默认禁用）：`plugin.toml` + `plugin.py`，演示注册 JobHandler、ReviewSectionProvider、CLI 命令、API 路由、UI nav slot 与事件订阅。
+
+仓库 `plugins/template/` 是**可复制的最小模板**（默认禁用），演示 3 类贡献：JobHandler (`template.echo`)、ReviewSectionProvider (`template.weekly`) 与 CLI 命令 (`template-hello`)。
+
+```bash
+# 方式 1：直接启用仓库自带示例
+task-center plugin enable example
+task-center plugin info example      # loaded: yes
+task-center example-hello
+task-center plugin disable example
+
+# 方式 2：从模板复制并测试自己的插件
+cp -r plugins/template plugins/my-plugin
+# 编辑 plugins/my-plugin/plugin.toml（改 id/name/entrypoint）与 plugin.py
+task-center plugin enable my-plugin
+task-center plugin info my-plugin    # loaded: yes
+task-center template-hello           # 若沿用模板 CLI 名称
+task-center doctor
+uv run pytest -q                     # 契约/运行时测试参考 tests/unit/test_plugin_runtime.py
+# 卸载：移除 plugins/my-plugin/ 目录（运行时状态可留在 var/plugins-state.json，不影响启动）
+rm -rf plugins/my-plugin
+```
 
 启用示例（复制到目标项目 `plugins/` 或直接用仓库目录）：
 
@@ -157,7 +194,7 @@ task-center example-hello
 task-center plugin disable example
 ```
 
-最小模板：
+最小模板（完整可运行版本见 `plugins/template/`）：
 
 ```toml
 [plugin]
@@ -185,7 +222,7 @@ class Plugin:
 
 ## 10. 边界（当前不做）
 
-- 不把现有模块（health/visuals/tech-radar 等）拆为独立插件包；
+- 目前只有 `health-review` 迁为真实内置插件；visuals/tech-radar 等其它个人/集成模块尚未拆为独立插件包；
 - 不提供 Web 插件安装/上传，不宣称沙箱或权限隔离；
 - `async register` 仅 best-effort 调度，推荐同步注册；复杂初始化应在首次使用或事件回调中完成；
 - 发现/加载失败只禁用并记录，在 `doctor` 提示。

@@ -9,6 +9,8 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
+from plugin_helpers import REPO_PLUGINS_DIR
+from task_center.plugin_runtime import PluginRuntime
 from task_center.review_sections import (
     ReviewContext,
     ReviewSection,
@@ -32,10 +34,15 @@ async def database(config):
 
 
 @pytest.fixture(autouse=True)
-def _reset_providers():
+def _reset_providers(config):
     reset_review_section_providers()
-    yield
-    reset_review_section_providers()
+    runtime = PluginRuntime(config, plugins_dir=REPO_PLUGINS_DIR)
+    runtime.load_all()
+    try:
+        yield runtime
+    finally:
+        runtime.unload_all()
+        reset_review_section_providers()
 
 
 def _payload() -> dict[str, Any]:
@@ -108,6 +115,13 @@ async def test_default_provider_registered() -> None:
     ctx = ReviewContext(week="2026-W49", payload=_payload())
     sections = await collect_review_sections(ctx)
     assert any(item.id == "garmin.health" for item in sections)
+
+
+async def test_core_has_no_default_provider_without_plugins() -> None:
+    clear_review_section_providers()
+    ctx = ReviewContext(week="2026-W49", payload=_payload())
+    sections = await collect_review_sections(ctx)
+    assert not any(item.id == "garmin.health" for item in sections)
 
 
 async def test_weekly_summary_without_providers_has_no_health_lines(database, config) -> None:

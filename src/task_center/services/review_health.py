@@ -1,4 +1,10 @@
-"""Built-in review section provider for Garmin health and running dynamics."""
+"""Review section provider implementation for Garmin health and running dynamics.
+
+The provider is registered by the bundled ``health-review`` plugin
+(``plugins/health-review``) through the plugin runtime; core no longer installs
+it directly.  The module keeps thin compatibility helpers used by the legacy
+``task-center health append`` flow.
+"""
 
 from __future__ import annotations
 
