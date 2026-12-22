@@ -742,7 +742,7 @@ def load_config(
     return config
 
 
-DEFAULT_CONFIG_TEXT = """# Task Center v0.4.0
+DEFAULT_CONFIG_TEXT = """# SelfLoop (task-center compatible) — `task-center init` 生成
 [core]
 data_dir = "var"
 timezone = "Asia/Shanghai"

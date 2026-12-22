@@ -1,0 +1,28 @@
+{
+  "_comment": "虚构样例数据（非真实个人记录）；字段参考 Review 服务输出 / /api/v1/reviews。",
+  "period": {
+    "kind": "week",
+    "key": "2026-W02",
+    "start": "2026-01-05",
+    "end": "2026-01-11"
+  },
+  "review": {
+    "id": "rev_example0001",
+    "owner_id": "usr_example_admin",
+    "actor_id": "usr_example_admin",
+    "period_id": "per_example_2026_W02",
+    "intent": "示例：本周想完成一份虚构的本地自动化脚本整理。",
+    "input_summary": "示例：阅读了两篇虚构文章，整理了一条示例捕获。",
+    "output_text": "示例：完成了示例脚本的整理，并写下了三条虚构笔记。",
+    "change_did": "示例：把重复的手动步骤改成一条示例命令。",
+    "change_self": "示例：更清楚哪些步骤值得自动化。",
+    "next_steps": "示例：下周尝试给示例脚本加上定时运行。",
+    "status": "draft",
+    "ai_meta": {},
+    "generated_at": null,
+    "confirmed_at": null,
+    "edited_at": null,
+    "created_at": "2026-01-11T18:00:00+00:00",
+    "updated_at": "2026-01-11T18:00:00+00:00"
+  }
+}

@@ -1,4 +1,4 @@
-"""Typer CLI for Task Center v0.4.0."""
+"""Typer CLI for SelfLoop (task-center compatible)."""
 
 from __future__ import annotations
 
