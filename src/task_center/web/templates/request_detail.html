@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}请求详情 · Task Center{% endblock %}
+{% block heading %}请求详情{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="/requests">返回请求</a>
+  {% if current_user and current_user.id == item.to_user_id and current_user.type == 'human' %}
+  <a class="btn ghost" href="/agents/{{ item.to_user_id }}">查看 AI 空间</a>
+  {% endif %}
+{% endblock %}
+{% block content %}
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h2>{{ item.instruction[:60] }}{% if item.instruction|length > 60 %}…{% endif %}</h2>
+      <div class="muted small">请求 {{ item.id }} · 来自 {{ item.from_name or item.from_user_id }} → {{ item.to_name or item.to_user_id }}</div>
+    </div>
+    <span class="badge">{{ item.status }}</span>
+  </div>
+  <dl class="kv">
+    <dt>发起人</dt><dd>{{ item.from_name or item.from_user_id }} <span class="mono small">{{ item.from_user_id }}</span></dd>
+    <dt>目标 AI 空间</dt><dd>{{ item.to_name or item.to_user_id }} <span class="mono small">{{ item.to_user_id }}</span></dd>
+    <dt>创建时间</dt><dd>{{ item.created_at|local }}</dd>
+    <dt>更新时间</dt><dd>{{ item.updated_at|local }}</dd>
+    <dt>完成时间</dt><dd>{{ item.finished_at|local if item.finished_at else '—' }}</dd>
+    {% if item.message %}<dt>说明</dt><dd>{{ item.message }}</dd>{% endif %}
+    <dt>只读</dt><dd>{{ '是（只读查看）' if item.read_only else '否' }}</dd>
+  </dl>
+  <h3>请求说明</h3>
+  <pre class="mono small" style="white-space:pre-wrap">{{ item.instruction }}</pre>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>附件快照</h2><span class="muted small">{{ item.attachments|length }} 个</span></div>
+  {% if item.attachments %}
+  {% for att in item.attachments %}
+  <details class="panel" open>
+    <summary><strong>{{ att.title }}</strong> <span class="muted small">{{ att.kind }}{% if att.size %} · {{ att.size }} 字节{% endif %}</span></summary>
+    {% if att.kind == 'upload' %}<div class="muted small">文件名：{{ att.name }}</div>{% endif %}
+    <pre class="mono small" style="white-space:pre-wrap">{{ att.content }}</pre>
+  </details>
+  {% endfor %}
+  {% else %}<p class="muted small">没有附件。</p>{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>交付结果副本</h2></div>
+  {% if item.result_copy %}
+  <dl class="kv">
+    <dt>标题</dt><dd>{{ item.result_copy.title }}</dd>
+    <dt>来源空间</dt><dd>{{ item.result_copy.origin.source_owner_name or item.result_copy.source_owner }}</dd>
+    <dt>投递时间</dt><dd>{{ item.result_copy.created_at|local }}</dd>
+    <dt>归属空间</dt><dd class="mono">{{ item.result_copy.owner_id }}（副本归你，改动不影响 AI 原件）</dd>
+  </dl>
+  <div class="markdown-body">{{ item.result_copy.body|markdown|safe }}</div>
+  <p><a class="btn small primary" href="/deliveries/copy/{{ item.result_copy.id }}">查看 / 编辑副本</a></p>
+  {% elif item.result_ref %}
+  <p class="muted small">result_ref：<span class="mono">{{ item.result_ref }}</span></p>
+  {% else %}
+  <p class="muted small">尚未交付。AI 完成后结果会作为副本投递到你的空间，无需确认即生效。</p>
+  {% endif %}
+</section>
+{% endblock %}

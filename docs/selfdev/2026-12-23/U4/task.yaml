@@ -1,0 +1,47 @@
+id: selfdev-20261223-u4-ai-requests-delivery
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 U4：AI 空间 + Request / Deliverable / Delivery 投递闭环。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $3.0。
+
+  前置：U1-U3 已完成（683 tests）：users(type human|agent, created_by)/sessions/api_tokens 认证；`services/access.py` can_view_space/can_write_space（人类只能写 own space，可只读查看自己 created_by 的 AI 空间；其他人类/admin 不可见；AI token own space only）；登录/CSRF/API Bearer；schema v8；owner_id/actor_id 在 scripts/tasks/runs/planner_*/links 等；uploads 按 owner。先读 `services/access.py`、`services/auth.py`、`api/deps.py`、`storage/models.py`/`db.py`、`api/app.py`/`routes.py`、`services/uploads.py`、`services/planner*.py`、`web/templates/base.html`、`tests/auth_helpers.py`、`tests/api/test_isolation_api.py`。
+
+  要求（按 docs/adr/ADR-006 + docs/planning/SelfLoop多用户与AI协作架构建议-简化版.md + 2026-12-21 修订）：
+  1. Schema v9（或新表 create_all + 版本更新兼容旧 v5-v8 迁移）新增：
+     - `requests`: id、from_user_id（human，owner 发起者）、to_user_id（agent 目标）、instruction（文本）、attachments JSON/快照引用（复制内容/交付物元数据）、status `pending|running|done|failed`、result_ref（指向交付/副本）、error/message?、created_at/updated_at/finished_at、actor_id? 等；owner 过滤：from 用户可见自己的请求，to AI 空间用户/AI token 可见自己空间收到的请求（人类 creator 可只读查看 AI 空间请求，其他人/admin 不可见）。
+     - `deliverables`: id、request_id（可空）、owner_id（产出者/AI 空间）、type/title/body/data JSON（含产物内容或 artifact 引用/快照）、ai_generated 标记/来源、created_at、actor_id 等；归属 owner_id=AI 产出空间。
+     - `deliveries`: id、source_owner、target_owner、source_ref（如 deliverable/request/upload/review 等）、copy_ref（目标空间副本 id/类型/表或路径）、kind、origin（来源用户/原 id/时间）、delivered_by（actor）、created_at；记录每次投递；副本独立数据、原件不动、单向不同步、无写回字段、**不需要接收确认**（收到即生效并写 Delivery）。
+  2. Delivery 服务（建议 `services/delivery.py`）：
+     - 通用复制投递：`deliver(source_owner, target_owner, source_ref/对象, kind, delivered_by, target_user)` 将源数据复制一份到目标空间（至少支持 deliverable 结果投回人类空间；可支持 markdown/text/upload 文件副本；副本保存独立内容/JSON + 文件复制到目标空间目录；不得修改源对象；origin 记录 source_owner/source_ref/时间/投递人/kind；若 source 与 target 相同/权限不合法拒绝）；`list_deliveries(owner_id)` 查询收到/发出的投递记录；目标空间可查看/编辑自己副本（不影响原件）。
+     - 无写回：不要提供“同步回原件”机制；文档说明要回传就再投一次。
+  3. Request/AI 协作服务+API+页面+CLI（最小可用但完整闭环）：
+     - 人类 API：`POST /api/v1/agents`（创建 AI user：type=agent, created_by=当前 human，name；返回 agent user id；可同时生成/另调 token API 创建 token）、`GET /api/v1/agents`（列出自己 created_by 的 AI 空间/用户）、`POST /api/v1/requests`（当前 human 向自己创建的 AI agent 发请求：target agent id + instruction + 可选 attachments（如文本/文件/现有 upload/总结引用）；权限：只能投给自己 created_by 的 agent；附件作为副本快照写入 AI 空间/请求；status=pending；返回 request id）、`GET /api/v1/requests`（自己发出的请求列表/详情；自己的 AI 空间收到的请求只读）、`GET /api/v1/requests/{id}`、`GET /api/v1/deliveries`（收到副本列表/详情含 origin）、`GET /api/v1/agents/{id}/activity?week=`（AI 空间每周活动：本周接到的请求及状态、执行记录/Run?、交付 Deliverable/Delivery、未完成项；仅创建者/负责人 human 可读，其他人/admin 不可见；AI token 可读自己）。给 AI 用户创建 API token 可复用 U1 token API/CLI（如 `task-center token create <agent> --name ...`）；若没有 HTTP token 创建 API 可文档说明 CLI。
+     - AI（API token）接口：`GET /api/v1/me/requests?status=...`（当前 agent 空间收到请求）、`GET /api/v1/me/requests/{id}`、`POST /api/v1/me/requests/{id}/accept`（pending→running；幂等/状态校验）、`POST /api/v1/me/requests/{id}/deliver`（body {title, body/content, type?/artifact?}；running/pending 合法；创建 deliverable owner=agent owner，写 result_ref、投递副本给 from_user 空间写 Delivery，request→done；返回 delivery/copy；不要求人类确认）、`POST /api/v1/me/requests/{id}/fail`（→failed，可选 message）；AI token 只能访问自己空间请求/交付，不能读 from 用户其他数据/其他空间；人类不能替 AI accept/deliver（写 AI 空间仍只允许 AI token/own space，人类 creator 只读）。
+     - Web 页面（Jinja2 + 原生 JS，遵循登录/CSRF/owner 可见）：
+       * `/agents` 页面：列出当前 human 创建的 AI agents、创建 agent 表单、显示每个 AI 空间入口/只读标记；`/agents/{id}` AI 空间只读页（显示该 AI 空间本周活动、请求列表/交付列表/所属数据链接；仅创建者/负责人可访问，其他人/admin 404/403；只读，不提供写操作）。
+       * `/requests` 页面：我发出的请求列表/新建请求表单（选自己的 AI agent、输入 instruction、附件/文本）；请求详情显示状态/交付副本/来源；`/deliveries` 收到副本列表/详情（显示 origin、来源空间、时间；可查看/编辑副本内容）。
+       * 导航链接（登录后 base.html）加 请求/投递/AI 空间入口；保持现有页面可用。
+     - CLI 可选辅助命令（`task-center request list/send`、`agent list/create` 若方便；至少 API+页面必须完成；token 用 U1 CLI）。
+  4. 权限/可见性测试（核心）：
+     - 人类 A 创建 AI agent X（created_by=A）：A 向 X 发 request（带 attachments）→ request 出现在 A 列表和 X 空间（只读 A 可见）；X 的 API token 看到 pending request → accept 变 running → deliver（创建 deliverable 在 X 空间 + Delivery 副本到 A 空间，request done，result_ref 指向副本）→ A 空间收到副本（带 origin、独立可改、不修改 X 原件、无需确认即生效；A 修改副本不影响 X 原件）；再次投递/失败请求状态转换测试；fail 路径。
+     - B 人类（普通或 admin?）不能看 A 的 AI agent X、X 的请求/交付/AI 空间/投递副本；不能向 X 发请求（404/403）；A 只能向自己创建的 agent 发（向 B 的 agent 拒绝）；AI X token 不能读 A/B 其他空间数据；人类 A 不能写 X 空间（accept/deliver 拒绝，只读 GET 可）；AI token 不能读人类空间/其他 AI 空间除非收到副本；Delivery 副本仍带 owner_id=目标空间，遵守隔离。
+     - Schema 迁移 v8→v9 旧数据完整；现有 683 tests 全绿（auth/ownership tests 适配 helper）；新增 API/页面/服务/CLI 测试；`GET /api/v1/agents/{id}/activity` 周聚合测试（按日期/周过滤或标注周范围）。
+  5. 文档 README/ADR-006 更新实现状态、API/页面/CLI 用法、投递规则（副本/无写回/无需确认）、AI token 流程、限制；最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 3.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

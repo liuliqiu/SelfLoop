@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}投递 · Task Center{% endblock %}
+{% block heading %}投递{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="/agents">AI 空间</a>
+  <a class="btn ghost" href="/requests">我的请求</a>
+{% endblock %}
+{% block content %}
+<p class="muted">投递 = 把数据复制一份到目标空间：副本独立可改、原件不动、单向不同步、不需要接收确认。要回传就再投一次（每次留一条 Delivery 记录）。</p>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>我收到的副本</h2>
+    <span class="muted small">{{ copies|length }} 个</span>
+  </div>
+  {% if copies %}
+  <table class="table">
+    <thead><tr><th>标题</th><th>类型</th><th>来源空间</th><th>来源空间 ID</th><th>收到时间</th><th></th></tr></thead>
+    <tbody>
+    {% for copy in copies %}
+      <tr>
+        <td><a class="strong" href="/deliveries/copy/{{ copy.id }}">{{ copy.title }}</a>
+          <div class="muted small">{{ copy.body[:80] }}{% if copy.body|length > 80 %}…{% endif %}</div></td>
+        <td>{{ copy.kind }}</td>
+        <td>{{ copy.origin.source_owner_name or copy.source_owner }}</td>
+        <td class="mono small">{{ copy.source_owner }}</td>
+        <td>{{ copy.created_at|local }}</td>
+        <td class="row-actions"><a class="btn small ghost" href="/deliveries/copy/{{ copy.id }}">查看 / 编辑</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted small">还没有收到副本。</p>{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>我发出的投递记录</h2>
+    <span class="muted small">{{ sent|length }} 条</span>
+  </div>
+  {% if sent %}
+  <table class="table">
+    <thead><tr><th>类型</th><th>目标空间</th><th>来源对象</th><th>投递人</th><th>时间</th><th></th></tr></thead>
+    <tbody>
+    {% for item in sent %}
+      <tr>
+        <td>{{ item.kind }}</td>
+        <td class="mono small">{{ item.target_owner }}</td>
+        <td class="mono small">{{ item.source_ref.table }}:{{ item.source_ref.id or item.source_ref.name or '—' }}</td>
+        <td class="mono small">{{ item.delivered_by }}</td>
+        <td>{{ item.created_at|local }}</td>
+        <td class="row-actions"><a class="btn small ghost" href="/deliveries/{{ item.id }}">详情</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted small">还没有发出投递。</p>{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>我收到的投递记录</h2>
+    <span class="muted small">{{ received|length }} 条</span>
+  </div>
+  {% if received %}
+  <table class="table">
+    <thead><tr><th>类型</th><th>来源空间</th><th>投递人</th><th>时间</th><th>副本</th></tr></thead>
+    <tbody>
+    {% for item in received %}
+      <tr>
+        <td>{{ item.kind }}</td>
+        <td>{{ item.origin.source_owner_name or item.source_owner }} <span class="mono small">{{ item.source_owner }}</span></td>
+        <td class="mono small">{{ item.delivered_by }}</td>
+        <td>{{ item.created_at|local }}</td>
+        <td class="row-actions">{% if item.copy %}<a class="btn small ghost" href="/deliveries/copy/{{ item.copy.id }}">查看副本</a>{% endif %}<a class="btn small ghost" href="/deliveries/{{ item.id }}">记录</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted small">还没有收到投递记录。</p>{% endif %}
+</section>
+{% endblock %}

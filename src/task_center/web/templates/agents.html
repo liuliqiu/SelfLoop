@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% block title %}AI 空间 · Task Center{% endblock %}
+{% block heading %}AI 空间{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="/requests">我的请求</a>
+  <a class="btn ghost" href="/deliveries">收到的投递</a>
+{% endblock %}
+{% block content %}
+{% if error %}<div class="alert warn">{{ error }}</div>{% endif %}
+{% if created_token %}
+<section class="panel">
+  <div class="panel-head"><h2>新 token（仅显示一次）</h2></div>
+  <p class="mono small">{{ created_token }}</p>
+  <p class="muted small">请立即保存；之后只能通过 CLI <code>task-center token create</code> 重新生成。</p>
+</section>
+{% endif %}
+{% if current_user and current_user.type == 'human' %}
+<section class="panel">
+  <div class="panel-head">
+    <h2>创建 AI 空间</h2>
+    <span class="muted small">AI 账号以 API token 访问，只能读写自己的空间</span>
+  </div>
+  <form method="post" action="/agents" class="filter-bar">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>名称 <input type="text" name="name" required maxlength="128" placeholder="例如 research-ai"></label>
+    <label>同时生成 token 标签（可选） <input type="text" name="token_name" maxlength="128" placeholder="default"></label>
+    <button class="btn primary" type="submit">创建</button>
+  </form>
+  <p class="muted small">也可以使用 API <code>POST /api/v1/agents</code> 或 CLI：<code>task-center user create &lt;name&gt; --type agent --created-by &lt;你的用户名&gt;</code>，再用 <code>task-center token create &lt;name&gt; --name default</code> 生成 token。</p>
+</section>
+{% endif %}
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>我创建的 AI 空间</h2>
+    <span class="muted small">{{ agents|length }} 个</span>
+  </div>
+  {% if agents %}
+  <table class="table">
+    <thead><tr><th>名称</th><th>状态</th><th>创建时间</th><th>访问</th><th></th></tr></thead>
+    <tbody>
+    {% for agent in agents %}
+      <tr>
+        <td><a class="strong" href="/agents/{{ agent.id }}">{{ agent.name }}</a>
+          <div class="muted small mono">{{ agent.id }}</div></td>
+        <td><span class="badge status-muted">{{ agent.status }}</span></td>
+        <td>{{ agent.created_at|local }}</td>
+        <td>
+          <span class="badge status-muted">只读</span>
+          {% if agent.read_only %}<span class="muted small">（人类可读不可写，写操作仅限 AI token）</span>{% endif %}
+        </td>
+        <td class="row-actions"><a class="btn small ghost" href="/agents/{{ agent.id }}">进入空间</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty">
+    <h2>还没有 AI 空间</h2>
+    <p>创建 AI 账号后，你可以向它发送请求，并只读查看它的每周活动与产出。</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

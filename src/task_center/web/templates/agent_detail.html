@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block title %}{{ agent.name }} · AI 空间 · Task Center{% endblock %}
+{% block heading %}AI 空间：{{ agent.name }}{% endblock %}
+{% block actions %}
+  <span class="badge status-muted">只读空间</span>
+  <a class="btn ghost" href="/agents?week={{ activity.week }}">返回 AI 空间</a>
+{% endblock %}
+{% block content %}
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h2>{{ activity.week }} <span class="muted small">{{ activity.week_start }} ~ {{ activity.week_end }}</span></h2>
+      <div class="muted small">只读透明：仅创建者/负责人可查看，不能在此写入；AI 通过 API token 执行请求。</div>
+    </div>
+    <div class="row">
+      <a class="btn small ghost" href="/agents/{{ agent.id }}?week={{ prev_week }}">← 上一周</a>
+      <a class="btn small ghost" href="/agents/{{ agent.id }}">本周</a>
+      <a class="btn small ghost" href="/agents/{{ agent.id }}?week={{ next_week }}">下一周 →</a>
+    </div>
+  </div>
+  <dl class="kv">
+    <dt>账号</dt><dd class="mono">{{ agent.id }}</dd>
+    <dt>创建者</dt><dd class="mono">{{ agent.created_by or '—' }}</dd>
+    <dt>本周请求</dt><dd>{{ activity.totals.requests }}（待处理 {{ activity.status_counts.pending }} · 进行中 {{ activity.status_counts.running }} · 完成 {{ activity.status_counts.done }} · 失败 {{ activity.status_counts.failed }}）</dd>
+    <dt>本周交付物</dt><dd>{{ activity.totals.deliverables }}</dd>
+    <dt>本周投递</dt><dd>{{ activity.totals.deliveries }}</dd>
+    <dt>本周运行</dt><dd>{{ activity.totals.runs }}</dd>
+  </dl>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>本周请求</h2><span class="muted small">{{ activity.requests|length }} 个</span></div>
+  {% if activity.requests %}
+  <table class="table">
+    <thead><tr><th>说明</th><th>发起人</th><th>状态</th><th>创建时间</th><th></th></tr></thead>
+    <tbody>
+    {% for item in activity.requests %}
+      <tr>
+        <td>{{ item.instruction[:120] }}{% if item.instruction|length > 120 %}…{% endif %}
+          {% if item.attachments %}<div class="muted small">{{ item.attachments|length }} 个附件</div>{% endif %}</td>
+        <td>{{ item.from_name or item.from_user_id }}</td>
+        <td><span class="badge">{{ item.status }}</span></td>
+        <td>{{ item.created_at|local }}</td>
+        <td class="row-actions"><a class="btn small ghost" href="/requests/{{ item.id }}">查看</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted small">本周没有请求。</p>{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>未完成项</h2><span class="muted small">{{ activity.unfinished|length }} 个</span></div>
+  {% if activity.unfinished %}
+  <ul>
+    {% for item in activity.unfinished %}
+    <li><span class="badge">{{ item.status }}</span> <a href="/requests/{{ item.id }}">{{ item.instruction[:100] }}</a></li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="muted small">没有未完成请求。</p>{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>本周交付物</h2><span class="muted small">{{ activity.deliverables|length }} 个</span></div>
+  {% if activity.deliverables %}
+  <table class="table">
+    <thead><tr><th>标题</th><th>类型</th><th>来源</th><th>创建时间</th></tr></thead>
+    <tbody>
+    {% for item in activity.deliverables %}
+      <tr>
+        <td class="strong">{{ item.title }}</td>
+        <td>{{ item.type }}</td>
+        <td>{% if item.request_id %}<a href="/requests/{{ item.request_id }}">请求 {{ item.request_id }}</a>{% else %}—{% endif %}{% if item.ai_generated %} <span class="ai-badge">AI 生成</span>{% endif %}</td>
+        <td>{{ item.created_at|local }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted small">本周没有交付物。</p>{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>本周投递记录</h2><span class="muted small">{{ activity.deliveries|length }} 条</span></div>
+  {% if activity.deliveries %}
+  <ul>
+    {% for item in activity.deliveries %}
+    <li><span class="badge">{{ '投出' if item.direction == 'sent' else '收到' }}</span> {{ item.kind }}
+      <span class="muted small">{{ item.kind }} · 来自 {{ item.origin.source_owner_name or item.source_owner }} → {{ item.target_owner }} · {{ item.created_at|local }}</span>
+      <a class="small" href="/deliveries/{{ item.id }}">记录</a></li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="muted small">本周没有投递记录。</p>{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>空间内数据（全部）</h2></div>
+  <h3>请求（全部）</h3>
+  {% if requests %}
+  <ul>
+    {% for item in requests %}
+    <li><span class="badge">{{ item.status }}</span> <a href="/requests/{{ item.id }}">{{ item.instruction[:100] }}</a> <span class="muted small">{{ item.created_at|local }}</span></li>
+    {% endfor %}
+  </ul>
+  {% else %}<p class="muted small">暂无请求。</p>{% endif %}
+  <h3>交付物（全部）</h3>
+  {% if deliverables %}
+  <ul>
+    {% for item in deliverables %}<li>{{ item.title }} <span class="muted small">{{ item.type }} · {{ item.created_at|local }}</span></li>{% endfor %}
+  </ul>
+  {% else %}<p class="muted small">暂无交付物。</p>{% endif %}
+  <h3>收到的副本（全部）</h3>
+  {% if copies %}
+  <ul>
+    {% for copy in copies %}<li><a href="/deliveries/copy/{{ copy.id }}">{{ copy.title }}</a> <span class="muted small">来自 {{ copy.origin.source_owner_name or copy.source_owner }} · {{ copy.created_at|local }}</span></li>{% endfor %}
+  </ul>
+  {% else %}<p class="muted small">暂无副本。</p>{% endif %}
+</section>
+{% endblock %}
