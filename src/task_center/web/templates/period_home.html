@@ -1,0 +1,109 @@
+{% extends "base.html" %}
+{% block title %}本周期 · Task Center{% endblock %}
+{% block heading %}本周期{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="{{ home.calendar_href }}">周期日历</a>
+  <a class="btn ghost" href="{{ home.catchup_href }}">补课</a>
+  <a class="btn ghost" href="/planner">周计划（旧）</a>
+  <a class="btn ghost" href="/summaries">周总结（旧）</a>
+{% endblock %}
+{% block content %}
+{% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+{% include "period_breadcrumb.html" %}
+
+<section class="panel period-card">
+  <div class="panel-head">
+    <div>
+      <h2>本周 {{ home.week }}
+        <span class="muted small">{{ home.start_date }} ~ {{ home.end_date }}</span>
+      </h2>
+      <div class="muted small">周期 {{ home.period.key if home.period else home.week }} · 下周期 {{ home.next_week }} 还有 {{ home.days_to_next_week }} 天</div>
+    </div>
+    <div class="row">
+      <span class="badge {{ home.status_class }}" data-review-status="{{ home.status }}">{{ home.status_label }}</span>
+      <span class="badge {{ 'status-warn' if home.rhythm.needs_attention else 'status-muted' }}"
+            data-rhythm-stage="{{ home.rhythm.stage }}">{{ home.rhythm.label }}</span>
+      {% if home.can_write %}
+      <form method="post" action="{{ home.period_path }}/prepare{{ home.owner_query }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="btn small" type="submit">预备复盘</button>
+      </form>
+      {% endif %}
+      <a class="btn primary small" href="{{ home.review_href }}">打开复盘</a>
+    </div>
+  </div>
+  <div class="stat-grid">
+    <div class="stat-card"><span class="stat-label">Intent</span>
+      <span class="strong">{{ home.intent or '写下本周意图' }}</span>
+      <a href="{{ home.review_href }}">编辑</a>
+    </div>
+    <div class="stat-card"><span class="stat-label">收件箱捕获</span><strong>{{ home.inbox_count }}</strong>
+      <a href="{{ home.capture_href }}">查看收件箱</a></div>
+    <div class="stat-card"><span class="stat-label">已捕获证据</span><strong>{{ home.evidence_count }}</strong>
+      <a href="{{ home.review_href }}">复盘证据</a></div>
+    <div class="stat-card"><span class="stat-label">复盘状态</span>
+      <span class="strong">{{ home.status_label }}</span>
+      <span class="muted small">{{ home.rhythm.prepare_date }} 预备 · {{ home.rhythm.grace_until }} 宽限止</span>
+    </div>
+  </div>
+</section>
+
+<section class="panel" id="capture">
+  <div class="panel-head"><h2>快速捕获</h2><span class="muted small">粘贴链接 / 文本或上传文件，归入收件箱</span></div>
+  {% if home.can_write %}
+  <form method="post" action="/periods/captures{{ home.owner_query }}" enctype="multipart/form-data" class="form-grid">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="field"><label for="qc-title">标题</label>
+      <input id="qc-title" name="title" maxlength="200" placeholder="可选标题"></div>
+    <div class="field"><label for="qc-link">链接</label>
+      <input id="qc-link" name="link" placeholder="https://..."></div>
+    <div class="field"><label for="qc-body">文本</label>
+      <textarea id="qc-body" name="body" rows="3" placeholder="粘贴想法或片段"></textarea></div>
+    <div class="field"><label for="qc-file">文件</label>
+      <input id="qc-file" name="file" type="file"></div>
+    <div class="field"><label for="qc-source">来源</label>
+      <select id="qc-source" name="source">
+        <option value="">自动判断</option>
+        <option value="manual">manual</option>
+        <option value="link">link</option>
+        <option value="text">text</option>
+        <option value="file">file</option>
+        <option value="upload">upload</option>
+      </select></div>
+    <div class="row"><button class="btn primary" type="submit">捕获</button>
+      <span class="muted small">AI 分类（待 P4）</span></div>
+  </form>
+  {% else %}
+  <p class="muted">只读空间：不能在此创建捕获项。</p>
+  {% endif %}
+  {% if home.recent_captures %}
+  <table class="table compact">
+    <thead><tr><th>来源</th><th>标题</th><th>状态</th><th>时间</th></tr></thead>
+    <tbody>
+    {% for cap in home.recent_captures %}
+      <tr><td>{{ cap.source }}</td><td>{{ cap.title or (cap.body or cap.link or '')[:40] }}</td><td>{{ cap.status }}</td><td>{{ cap.occurred_at[:10] }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>最近请求 / 交付</h2>
+    <span class="muted small">请求 {{ home.requests_total }} · 交付 {{ home.deliveries_total }}</span></div>
+  <div class="stat-grid">
+    <div class="stat-card"><span class="stat-label">请求</span><a href="/requests">查看请求</a></div>
+    <div class="stat-card"><span class="stat-label">交付</span><a href="/deliveries">查看交付</a></div>
+    <div class="stat-card"><span class="stat-label">AI 建议</span><span class="muted">AI 建议（待 P4）</span></div>
+    <div class="stat-card"><span class="stat-label">上卷</span>
+      <a href="{{ home.calendar_href }}">周期日历/上卷</a></div>
+  </div>
+  {% if home.recent_requests %}
+  <ul class="muted small">
+    {% for item in home.recent_requests %}
+    <li>{{ item.instruction[:60] if item.instruction is defined else item.id }}</li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,281 @@
+{% extends "base.html" %}
+{% block title %}{{ period.key }} 复盘 · Task Center{% endblock %}
+{% block heading %}{{ kind_label }} {{ period.key }} 复盘{% endblock %}
+{% block actions %}
+  {% if owner_id %}<span class="badge status-muted">只读空间</span>{% endif %}
+  <a class="btn ghost" href="{{ home_href }}">本周期</a>
+  <a class="btn ghost" href="{{ calendar_href }}">日历</a>
+  {% if can_write %}
+  <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/prepare{{ owner_query }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <button class="btn ghost" type="submit">预备/重建草稿</button>
+  </form>
+  {% endif %}
+{% endblock %}
+{% block content %}
+{% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+{% if notice %}<div class="alert warn">{{ notice }}</div>{% endif %}
+{% include "period_breadcrumb.html" %}
+
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h2>{{ period.key }} <span class="muted small">{{ period.start_date }} ~ {{ period.end_date }}</span></h2>
+      <div class="muted small">{{ kind_label }} · 周期状态 {{ period_status_label }} · 复盘状态 {{ review_status_label }}
+        {% if rhythm %} · 节奏 {{ rhythm.label }}（{{ rhythm.prepare_date }} 预备 / {{ rhythm.grace_until }} 宽限止）{% endif %}
+      </div>
+    </div>
+    <div class="row">
+      <span class="badge {{ status_class }}" data-review-status="{{ status }}">{{ review_status_label }}</span>
+      {% if review and review.status == 'confirmed' and review.confirmed_at %}
+      <span class="muted small">确认于 {{ review.confirmed_at }}</span>
+      {% endif %}
+    </div>
+  </div>
+  {% if can_write %}
+  <div class="row">
+    {% if review %}
+    <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/confirm{{ owner_query }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn primary" type="submit">确认复盘</button>
+    </form>
+    <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/skip{{ owner_query }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn ghost" type="submit">跳过</button>
+    </form>
+    {% else %}
+    <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/prepare{{ owner_query }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn primary" type="submit">开始复盘（创建草稿）</button>
+    </form>
+    {% endif %}
+    {% if parent %}
+    <form method="post" action="/periods/{{ parent.kind }}/{{ parent.key }}/rollup{{ owner_query }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn ghost" type="submit">生成/重新生成上卷草稿（{{ parent.kind }} {{ parent.key }}）</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+</section>
+
+{% if can_write %}
+<form method="post" id="review-form" action="/periods/{{ period.kind }}/{{ period.key }}/review/save{{ owner_query }}">
+  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+{% else %}
+<div id="review-form">
+{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><h2>Intent / 意图</h2></div>
+  {% if can_write %}
+  <textarea name="intent" rows="2" placeholder="本周期想达成什么？">{{ form.intent }}</textarea>
+  {% else %}
+  <p>{{ form.intent or '（未填写）' }}</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>输入区 · 我获得了什么</h2>
+    <span class="muted small">证据 {{ evidence|length }} 条 · 快照/关联捕获/运行/上传/健康</span></div>
+  {% if can_write %}
+  <div class="field">
+    <label for="input_summary">一句话「我获得了什么」</label>
+    <textarea id="input_summary" name="input_summary" rows="3">{{ form.input_summary }}</textarea>
+  </div>
+  {% else %}
+  <p>{{ form.input_summary or '（未填写）' }}</p>
+  {% endif %}
+  {% if evidence %}
+  <table class="table compact">
+    <thead><tr><th>角色</th><th>来源</th><th>快照</th></tr></thead>
+    <tbody>
+    {% for ev in evidence %}
+      <tr>
+        <td><span class="pill">{{ role_labels.get(ev.role, ev.role) }}</span></td>
+        <td>{{ source_labels.get(ev.source_type, ev.source_type) }}{% if ev.source_ref %} <code>{{ ev.source_ref }}</code>{% endif %}</td>
+        <td>{{ ev.text_snapshot[:160] }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">暂无证据：可在下方关联捕获或添加运行/上传/健康快照。</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>输出区 · 我产出了什么</h2></div>
+  {% if can_write %}
+  <div class="field">
+    <label for="output_text">输出 / 成果（人工）</label>
+    <textarea id="output_text" name="output_text" rows="4">{{ form.output_text }}</textarea>
+  </div>
+  {% else %}
+  <p>{{ form.output_text or '（未填写）' }}</p>
+  {% endif %}
+  <div class="alert warn" data-ai-placeholder>
+    <strong>AI 线索（待 P4）</strong>：AI 草稿/线索将在此显示，不会覆盖人工内容。
+    {% if ai_fields %}
+    <ul>
+      {% for key, value in ai_fields.items() %}<li><strong>{{ key }}</strong>：{{ value[:200] }}</li>{% endfor %}
+    </ul>
+    {% endif %}
+    {% if review and review.generated_at %}<div class="muted small">规则/上卷草稿生成于 {{ review.generated_at }}</div>{% endif %}
+  </div>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>改变区 · 我改变了什么</h2></div>
+  {% if can_write %}
+  <div class="field">
+    <label for="change_did">做了（change_did）· 计划项结果与证据</label>
+    <textarea id="change_did" name="change_did" rows="3">{{ form.change_did }}</textarea>
+  </div>
+  <div class="field">
+    <label for="change_self">自身反思（change_self，人工）</label>
+    <textarea id="change_self" name="change_self" rows="3">{{ form.change_self }}</textarea>
+  </div>
+  {% else %}
+  <p><strong>做了：</strong>{{ form.change_did or '（未填写）' }}</p>
+  <p><strong>自身反思：</strong>{{ form.change_self or '（未填写）' }}</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>下一步区 · 下周期重点</h2></div>
+  {% if can_write %}
+  <div class="field">
+    <label for="next_steps">next_steps（未完成计划项 / 下周期重点）</label>
+    <textarea id="next_steps" name="next_steps" rows="3">{{ form.next_steps }}</textarea>
+  </div>
+  <div class="row"><button class="btn primary" type="submit">保存草稿</button></div>
+  {% else %}
+  <p>{{ form.next_steps or '（未填写）' }}</p>
+  {% endif %}
+  {% if open_items %}
+  <p class="muted small">未完成计划项：{% for item in open_items %}{{ item.title }}{{ '、' if not loop.last else '' }}{% endfor %}</p>
+  {% endif %}
+</section>
+
+{% if can_write %}</form>{% else %}</div>{% endif %}
+
+{% if can_write %}
+<section class="panel">
+  <div class="panel-head"><h2>证据与计划项管理</h2>
+    <span class="muted small">关联捕获 / 添加快照 / 计划项 CRUD</span></div>
+  {% if evidence %}
+  <table class="table compact">
+    <thead><tr><th>角色</th><th>快照</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for ev in evidence %}
+      <tr>
+        <td>{{ role_labels.get(ev.role, ev.role) }}</td>
+        <td>{{ ev.text_snapshot[:100] }}</td>
+        <td>
+          <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/evidence/{{ ev.id }}/delete{{ owner_query }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="btn small ghost" type="submit">移除</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+  <div class="form-grid" style="margin-top:12px">
+    <div class="field">
+      <label>关联收件箱捕获 → 证据</label>
+      <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/evidence/capture{{ owner_query }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <select name="capture_id">
+          {% for cap in captures %}
+          <option value="{{ cap.id }}">{{ cap.title or (cap.body or cap.link or cap.id)[:40] }}（{{ cap.status }}）</option>
+          {% endfor %}
+        </select>
+        <select name="role">
+          <option value="input">输入</option><option value="output">输出</option><option value="change">改变</option>
+        </select>
+        <button class="btn small" type="submit">关联证据</button>
+      </form>
+    </div>
+    <div class="field">
+      <label>添加外部证据快照（run/upload/health/link/artifact）</label>
+      <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/evidence{{ owner_query }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <select name="source_type">
+          <option value="run">run</option><option value="upload">upload</option>
+          <option value="health">health</option><option value="link">link</option>
+          <option value="artifact">artifact</option><option value="other">other</option>
+        </select>
+        <input name="source_ref" placeholder="引用/链接/ID">
+        <select name="role">
+          <option value="input">输入</option><option value="output">输出</option><option value="change">改变</option>
+        </select>
+        <textarea name="text_snapshot" rows="2" placeholder="快照文本"></textarea>
+        <button class="btn small" type="submit">添加证据</button>
+      </form>
+    </div>
+    <div class="field">
+      <label>新增计划项</label>
+      <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/plan-items{{ owner_query }}">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <input name="title" placeholder="计划项标题" maxlength="200">
+        <textarea name="detail" rows="2" placeholder="详情（可选）"></textarea>
+        <button class="btn small" type="submit">添加计划项</button>
+      </form>
+    </div>
+  </div>
+  {% if plan_items %}
+  <table class="table compact">
+    <thead><tr><th>计划项</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for item in plan_items %}
+      <tr>
+        <td>{{ item.title }}{% if item.detail %} <span class="muted small">{{ item.detail[:80] }}</span>{% endif %}</td>
+        <td><span class="badge">{{ plan_labels.get(item.status, item.status) }}</span></td>
+        <td>
+          <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/plan-items/{{ item.id }}{{ owner_query }}">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <select name="status">
+              {% for value, label in plan_labels.items() %}
+              <option value="{{ value }}" {{ 'selected' if item.status == value else '' }}>{{ label }}</option>
+              {% endfor %}
+            </select>
+            <button class="btn small" type="submit">更新</button>
+            <button class="btn small ghost" type="submit" name="action" value="delete">删除</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>上卷覆盖率</h2>
+    <span class="muted small">子周期已确认/应存在 · 仅统计已确认</span></div>
+  {% if rollup %}
+  <p>覆盖率 {{ rollup.coverage.confirmed }}/{{ rollup.coverage.denominator }}（{{ rollup.coverage.percent }}%）
+    {% if rollup.stale %}<span class="badge status-warn">可能过期</span>{% endif %}</p>
+  {% if rollup.gaps %}
+  <p class="muted small">缺口：{% for gap in rollup.gaps %}{{ gap.key }}（{{ gap.reason }}）{{ '、' if not loop.last else '' }}{% endfor %}</p>
+  {% endif %}
+  {% if rollup.incomplete %}
+  <p class="muted small">未完整覆盖：{% for item in rollup.incomplete %}{{ item.key }}{{ '、' if not loop.last else '' }}{% endfor %}</p>
+  {% endif %}
+  <table class="table compact">
+    <thead><tr><th>子周期</th><th>状态</th><th>归属</th></tr></thead>
+    <tbody>
+    {% for child in rollup.children %}
+      <tr><td>{{ child.key }}</td><td>{{ child.review_status }}</td><td>{{ child.assignment }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">该周期无上卷子周期。</p>
+  {% endif %}
+</section>
+{% endif %}
+{% endblock %}

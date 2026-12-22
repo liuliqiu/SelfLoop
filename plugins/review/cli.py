@@ -1,18 +1,21 @@
-"""Review plugin CLI contributions: ``metrics set`` and ``verify-week``.
+"""Review plugin CLI contributions: ``metrics set``, ``verify-week`` and ``review``.
 
 Command names, arguments and behavior match the legacy kernel CLI; they are
-now mounted only while the ``review`` plugin is enabled.
+now mounted only while the ``review`` plugin is enabled.  ``review`` provides
+the P3B weekly rhythm commands (``prepare`` / ``status`` / ``catchup`` /
+``confirm`` / ``skip``).
 """
 
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 from typing import Annotated, Any
 
 import typer
 
 from task_center.config import ConfigError
-from task_center.services import planner_metrics, planner_summaries
+from task_center.services import planner_metrics, planner_summaries, review_cadence
 from task_center.storage.db import Database, DatabaseError
 from task_center.weekutil import parse_week_label, week_label
 
@@ -140,4 +143,153 @@ def build_metrics_app() -> typer.Typer:
     return metrics_app
 
 
-__all__ = ["build_metrics_app", "verify_week"]
+def _run_db(fn: Any) -> Any:
+    """Run an async DB function under the loaded config, closing the DB."""
+    try:
+        config = _load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+    async def run() -> Any:
+        db = await Database.open(config)
+        try:
+            return await fn(db, config)
+        finally:
+            await db.close()
+
+    try:
+        return asyncio.run(run())
+    except (DatabaseError, OSError) as exc:
+        typer.echo(f"错误: 数据库: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+
+def _week_list(week: str | None, weeks: list[str] | None, count: int) -> list[str]:
+    keys: list[str] = []
+    if week:
+        try:
+            keys.append(week_label(parse_week_label(week)))
+        except ValueError as exc:
+            typer.echo(f"错误: {exc}", err=True)
+            raise typer.Exit(2) from exc
+    if weeks:
+        for raw in weeks:
+            for piece in raw.split(","):
+                text = piece.strip()
+                if not text:
+                    continue
+                try:
+                    label = week_label(parse_week_label(text))
+                except ValueError as exc:
+                    typer.echo(f"错误: {exc}", err=True)
+                    raise typer.Exit(2) from exc
+                if label not in keys:
+                    keys.append(label)
+    if not keys:
+        keys = review_cadence.recent_week_keys(date.today(), count)
+    return keys
+
+
+def build_review_cli() -> typer.Typer:
+    """Build the ``review`` Typer group (``task-center review ...``)."""
+    review_app = typer.Typer(help="周期复盘周节奏：预备/补课/跳过/确认。", no_args_is_help=True)
+
+    @review_app.command("prepare")
+    def review_prepare(
+        week: Annotated[str | None, typer.Option("--week", help="ISO 周，例如 2026-W49")] = None,
+        weeks: Annotated[
+            list[str] | None,
+            typer.Option("--weeks", help="多个周（可重复或逗号分隔）"),
+        ] = None,
+        recent: Annotated[
+            int, typer.Option("--recent", help="未指定周时预备最近 N 周（含本周）")
+        ] = 1,
+    ) -> None:
+        """Create/prepare review drafts (rule evidence summary, no AI)."""
+        keys = _week_list(week, weeks, recent)
+
+        async def run(db: Any, _config: Any) -> list[dict[str, Any]]:
+            return await review_cadence.prepare_weeks(db, keys)
+
+        results = _run_db(run)
+        for item in results:
+            review = item["review"]
+            typer.echo(
+                f"{item['week']}: {item['action']} status={review['status']} "
+                f"rhythm={item['rhythm']['stage']}"
+            )
+
+    @review_app.command("status")
+    def review_status(
+        week: Annotated[str | None, typer.Option("--week", help="ISO 周，默认本周")] = None,
+        recent: Annotated[int, typer.Option("--recent", help="最近 N 周")] = 6,
+    ) -> None:
+        """Show rhythm stage and review status for recent weeks."""
+        today = date.today()
+        keys = _week_list(week, None, recent)
+
+        async def run(db: Any, _config: Any) -> list[dict[str, Any]]:
+            entries = await review_cadence.week_catchup_entries(db, today=today, weeks=recent)
+            by_week = {entry["week"]: entry for entry in entries}
+            out: list[dict[str, Any]] = []
+            for key in keys:
+                entry = by_week.get(key)
+                out.append(
+                    {
+                        "week": key,
+                        "rhythm": review_cadence.week_rhythm(key, today),
+                        "status": entry["status"] if entry else "missing",
+                    }
+                )
+            return out
+
+        rows = _run_db(run)
+        for row in rows:
+            typer.echo(
+                f"{row['week']}: {row['status']} rhythm={row['rhythm']['stage']} "
+                f"due={row['rhythm']['due_date']} grace_until={row['rhythm']['grace_until']}"
+            )
+
+    @review_app.command("confirm")
+    def review_confirm(
+        week: Annotated[str | None, typer.Option("--week", help="ISO 周")] = None,
+        weeks: Annotated[
+            list[str] | None, typer.Option("--weeks", help="多个周（可重复或逗号分隔）")
+        ] = None,
+    ) -> None:
+        """Prepare (when needed) and confirm one or more weeks."""
+        if not week and not weeks:
+            typer.echo("错误: 请提供 --week 或 --weeks", err=True)
+            raise typer.Exit(2)
+        keys = _week_list(week, weeks, 1)
+
+        async def run(db: Any, _config: Any) -> list[dict[str, Any]]:
+            return await review_cadence.confirm_weeks(db, keys)
+
+        for item in _run_db(run):
+            typer.echo(f"{item['week']}: confirmed status={item['review']['status']}")
+
+    @review_app.command("skip")
+    def review_skip(
+        week: Annotated[str | None, typer.Option("--week", help="ISO 周")] = None,
+        weeks: Annotated[
+            list[str] | None, typer.Option("--weeks", help="多个周（可重复或逗号分隔）")
+        ] = None,
+    ) -> None:
+        """Explicitly skip one or more weeks (no penalty, no red dot)."""
+        if not week and not weeks:
+            typer.echo("错误: 请提供 --week 或 --weeks", err=True)
+            raise typer.Exit(2)
+        keys = _week_list(week, weeks, 1)
+
+        async def run(db: Any, _config: Any) -> list[dict[str, Any]]:
+            return await review_cadence.skip_weeks(db, keys)
+
+        for item in _run_db(run):
+            typer.echo(f"{item['week']}: skipped status={item['review']['status']}")
+
+    return review_app
+
+
+__all__ = ["build_metrics_app", "build_review_cli", "verify_week"]

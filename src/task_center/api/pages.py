@@ -115,6 +115,7 @@ def build_context(request: Request, page: str, **extra: Any) -> dict[str, Any]:
         "current_user": getattr(request.state, "current_user", None),
         "csrf_token": getattr(request.state, "csrf_token", ""),
         "plugin_nav_entries": plugin_nav_entries(state),
+        "week_home": getattr(request.state, "week_home", None),
     }
     context.update(extra)
     return context

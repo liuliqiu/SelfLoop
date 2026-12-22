@@ -1,0 +1,26 @@
+id: selfdev-20261223-p3b-ui-fix
+kind: code-fix
+difficulty: 2
+input: |
+  继续完成 P3B 收尾：上个尝试实现了周期/复盘/捕获 UI，742 passed / 1 failed（旧插件测试仍断言 capture 占位文本），aborted。最多 20 轮；直接修复；预算上限 $0.4。
+
+  失败：`tests/unit/test_review_plugins.py::test_capture_and_assistant_placeholder_routes`：访问 `/capture` 仍断言旧占位文本 `"capture 模型将在 P3 提供"`，但现在 `/capture` 已是 P3B 真实捕获/收件箱页面（应包含 captures/收件箱/新建等真实内容）。请更新该测试为验证新的捕获页面（例如状态 200 且包含捕获/收件箱/新建或对应模板关键词；assistant 占位断言保留；若页面按插件注册且默认启用可正常访问）。
+  确认无其他测试失败（目标是全部 743+ passed），最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 0.4
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

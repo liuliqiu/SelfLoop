@@ -15,14 +15,27 @@ Trusted in-process code (no sandbox).
 
 from __future__ import annotations
 
+import importlib.util
+import sys
+import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Request
-from fastapi.responses import Response
-
-from task_center.api.pages import build_context, create_templates
+from task_center.api.pages import create_templates
 from task_center.jobs import JOB_STATUS_SKIPPED, JobContext, JobResult
+
+
+def _load_sibling(module_file: str, name: str) -> Any:
+    path = Path(__file__).resolve().parent / module_file
+    module_name = f"task_center_plugin_capture_{name}_{uuid.uuid4().hex[:8]}"
+    spec = importlib.util.spec_from_file_location(module_name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"无法加载 capture 插件模块: {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[module_name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 @dataclass(frozen=True)
@@ -70,33 +83,22 @@ class Plugin:
         self.handler = CapturePlaceholderJobHandler()
         ctx.register_job_handler("capture.poll", self.handler)
 
+        pages_module = _load_sibling("pages.py", "pages")
         templates = create_templates(ctx.app_config)
-        router = APIRouter()
-
-        @router.get("/capture")
-        async def capture_page(request: Request) -> Response:
-            return templates.TemplateResponse(
-                request,
-                "capture.html",
-                build_context(
-                    request,
-                    "capture",
-                    source_id=self.source.source_id if self.source else "capture.placeholder",
-                ),
-            )
+        router = pages_module.create_router(templates)
 
         @router.get("/api/v1/plugins/capture/info")
         async def capture_info() -> dict[str, Any]:
             return {
                 "plugin": "capture",
-                "status": "placeholder",
+                "status": "active",
                 "source_id": self.source.source_id if self.source else "capture.placeholder",
-                "message": "capture 模型将在 P3 提供（P3A/P3B 捕获与收件箱，P4B AI 分类）",
+                "message": "P3B 收件箱/捕获已启用（manual/link/text/file/upload）；AI 分类待 P4B",
             }
 
         self.router = router
         ctx.register_api_router(router)
-        ctx.register_ui_slot("nav", {"title": "捕获", "href": "/capture"})
+        ctx.register_ui_slot("nav", {"title": "收件箱", "href": "/capture"})
 
     def unload(self) -> None:
         self.source = None

@@ -41,14 +41,18 @@ class Plugin:
 
     def __init__(self) -> None:
         self.router: Any = None
+        self.period_router: Any = None
 
     def register(self, ctx: Any) -> None:
         pages_module = _load_sibling("pages.py", "pages")
+        period_module = _load_sibling("period_pages.py", "period_pages")
         cli_module = _load_sibling("cli.py", "cli")
 
         templates = create_templates(ctx.app_config)
         self.router = pages_module.create_router(templates)
         ctx.register_api_router(self.router)
+        self.period_router = period_module.create_router(templates)
+        ctx.register_api_router(self.period_router)
 
         ctx.register_cli_command(
             "metrics",
@@ -60,9 +64,18 @@ class Plugin:
             cli_module.verify_week,
             help="核验周总结数值与指标一致性。",
         )
+        ctx.register_cli_command(
+            "review",
+            cli_module.build_review_cli(),
+            help="周期复盘周节奏：预备/补课/跳过/确认。",
+        )
 
+        ctx.register_ui_slot("nav", {"title": "本周期", "href": "/periods"})
+        ctx.register_ui_slot("nav", {"title": "周期日历", "href": "/periods/calendar"})
+        ctx.register_ui_slot("nav", {"title": "补课", "href": "/periods/catchup"})
         ctx.register_ui_slot("nav", {"title": "周计划", "href": "/planner"})
         ctx.register_ui_slot("nav", {"title": "周总结", "href": "/summaries"})
 
     def unload(self) -> None:
         self.router = None
+        self.period_router = None

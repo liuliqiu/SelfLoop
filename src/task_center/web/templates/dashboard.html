@@ -5,6 +5,7 @@
   <a class="btn primary" href="/scripts/import">导入脚本</a>
 {% endblock %}
 {% block content %}
+{% include "period_week_card.html" %}
 <div class="stat-grid">
   <div class="stat-card"><span class="stat-label">脚本</span><strong>{{ data.script_count }}</strong><a href="/scripts">查看</a></div>
   <div class="stat-card"><span class="stat-label">任务</span><strong>{{ data.task_count }}</strong><a href="/tasks">查看</a></div>

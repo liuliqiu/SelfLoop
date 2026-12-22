@@ -18,7 +18,7 @@ from task_center.storage.db import Database
 from task_center.storage.models import Capture, Period, PlanItem
 from task_center.timeutil import now_iso
 
-CAPTURE_SOURCES = ("manual", "link", "file", "run", "upload", "health", "other")
+CAPTURE_SOURCES = ("manual", "link", "text", "file", "run", "upload", "health", "other")
 CAPTURE_STATUSES = ("inbox", "linked", "archived")
 PLAN_STATUSES = ("open", "done", "partial", "dropped")
 

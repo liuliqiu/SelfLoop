@@ -1,0 +1,21 @@
+{
+  "task": "P3Bb",
+  "traceId": "run-20261222193902-dac74b",
+  "outcome": "success",
+  "turns": 26,
+  "tokens": {
+    "input": 873660,
+    "output": 3627
+  },
+  "costUsd": 0.251348,
+  "latencyMs": 440379,
+  "preEstimate": {
+    "source": "rules",
+    "difficulty": 4,
+    "expectedTurns": 21,
+    "expectedCostUsd": 0.2088825,
+    "expectedLatencyMs": 307266
+  },
+  "verification": "uv sync --all-groups && uv run pytest -q (743 passed); ruff check/format; mypy src scripts",
+  "accepted": true
+}
