@@ -1,0 +1,33 @@
+{
+  "_comment": "虚构样例数据（非真实个人记录）；字段参考 Capture 服务输出 / /api/v1/captures。",
+  "captures": [
+    {
+      "id": "cap_example0001",
+      "owner_id": "usr_example_admin",
+      "actor_id": "usr_example_admin",
+      "source": "manual",
+      "title": "示例：读完一篇关于本地优先软件的文章",
+      "body": "虚构示例：文章讨论了单机 SQLite 与可解释数据流的好处。这里没有任何真实链接或个人内容。",
+      "link": null,
+      "occurred_at": "2026-01-05T09:30:00+00:00",
+      "status": "inbox",
+      "meta": {"example": true},
+      "created_at": "2026-01-05T09:31:00+00:00",
+      "updated_at": "2026-01-05T09:31:00+00:00"
+    },
+    {
+      "id": "cap_example0002",
+      "owner_id": "usr_example_admin",
+      "actor_id": "usr_example_admin",
+      "source": "link",
+      "title": "示例：一篇虚构的技术笔记",
+      "body": "虚构示例链接（example.invalid 为保留域名，不可解析）。",
+      "link": "https://example.invalid/notes/local-first",
+      "occurred_at": "2026-01-06T14:00:00+00:00",
+      "status": "inbox",
+      "meta": {"example": true, "tag": "示例"},
+      "created_at": "2026-01-06T14:01:00+00:00",
+      "updated_at": "2026-01-06T14:01:00+00:00"
+    }
+  ]
+}

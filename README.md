@@ -4,7 +4,7 @@
 >
 > SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：目标是把通用的「周期复盘 + 自动化执行」内核与个人/集成功能（技术雷达、Garmin 健康/跑步、visuals 出图、服务器同步等）通过插件 SPI 与贡献点解耦，让 AI 作为默认引擎进入「意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」闭环。
 >
-> - **当前阶段**：基线迁移 **P0（文档/基线）与 P1（做缝：先解耦、不改行为）**，并已进入 P2（插件化起步）：P1 已落地 `ReviewSectionProvider` + `JobHandler`，P2 起步已加 `PluginManifest` / `PluginRegistry` 与 `task-center plugin list|info|enable|disable`。当前共 **650 tests**（`uv run pytest -q`）。本仓库当前仍是可运行的 Task Center v0.4.0 基线；包名 `task-center`、Python 模块 `task_center`、CLI、URL 路径与配置键保持兼容，**不重命名**。
+> - **当前阶段**：基线迁移 **P0（文档/基线）与 P1（做缝：先解耦、不改行为）**，并已进入 P2（插件化起步）与 P3–P5（周期模型、AI Gateway、个人插件抽离、开源打包/CI/文档/样例）。P1 已落地 `ReviewSectionProvider` + `JobHandler`，P2 起步已加 `PluginManifest` / `PluginRegistry` 与 `task-center plugin list|info|enable|disable`。当前共 **827 tests**（`uv run pytest -q`）。当前版本 **v0.5.0**；包名 `task-center`、Python 模块 `task_center`、CLI、URL 路径与配置键保持兼容，**不重命名**。
 > - **旧项目保持运行**：旧 `task_center`（`/home/omar/code/task_center`）继续按原方式运行与维护；本仓库从旧工作树复制而来，旧单用户数据后续迁移到默认人类账号空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
 > - **许可证**：MIT（见 [LICENSE](LICENSE)），开源范围见 [docs/open-source-scope.md](docs/open-source-scope.md)。
 > - **设计事实来源**：SelfLoop 的新架构决策以 `docs/adr/`（ADR-001 ~ ADR-006）与 `docs/planning/` 下的规划输入为准；`docs/01`–`docs/21` 为旧 Task Center 历史设计，在新 ADR 与旧文档冲突时以新 ADR 为准。术语见 [docs/glossary.md](docs/glossary.md)。
@@ -16,11 +16,103 @@
 >
 > **P2 插件运行时与内置插件**：新增 `task_center.plugin_runtime` 与 `task-center plugin list|info|enable|disable`，支持从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现插件、校验清单、依赖排序、真实加载贡献点、启停与失败隔离；`[plugins]` 配置可选，旧配置保持兼容；`doctor` 会提示插件错误/禁用状态。内置一方插件（默认启用）：`automation`（脚本/任务/运行/调度）、`review`（周计划/周总结页面与导航、`metrics`/`verify-week` CLI）、`capture`（捕获/收件箱插件壳，P3 落地）、`assistant`（AI 助手插件壳，P4 落地）、`health-review`（周总结健康区块）；禁用 `review` 后 `/planner*` `/summaries*` 404、导航隐藏、`metrics`/`verify-week` 命令消失，核心仍可启动；`plugins/example/` 与 `plugins/template/` 为可加载示例与可复制模板（默认禁用）。进程内插件是受信任代码，**不宣称沙箱**；不自动从 Web 安装。详见 [docs/plugins.md](docs/plugins.md)。
 > **P3A 周期领域模型（schema v10）**：新增 `periods`（week / month / quarter / year / multi_year）、`reviews`（四栏 + intent + next_steps，`draft|confirmed|skipped`，人写字段与 `ai_meta` 分离）、`captures`（收件箱）、`evidence`（角色 + 文本快照）、`plan_items`、`boundary_decisions`（跨月周 prev/next，唯一归属、可审计历史）。领域服务：`services/periods.py`、`services/reviews.py`、`services/captures.py`、`services/rollup.py`（上卷覆盖率/缺口/过期标记/父草稿，只汇总已确认子复盘、不覆盖人工内容，多年块只含完整年份并标记未完整覆盖）、`services/period_migration.py`（旧 `planner_*` 只读适配器/幂等迁移）。JSON API（owner 隔离 + 读写权限 + CSRF）：`/api/v1/periods*`（ensure/list/get/close/adapt-legacy）、`/reviews*`（get/save/confirm/skip/evidence）、`/captures*`（CRUD + inbox）、`/plan-items*`、`/boundary-decisions*`、`/rollups*`。旧 `/planner`、`/summaries` 页面行为与旧表保持不变。详见 [ADR-003](docs/adr/ADR-003-boundary-decisions-and-rollup.md) §5 与 [docs/migration-strategy.md](docs/migration-strategy.md)。
+> - **开源（P5）**：MIT 许可；包元数据已更新为 SelfLoop（保留 distribution/CLI `task-center`）；新增 CI（`.github/workflows/ci.yml`）、贡献/隐私/安全文档（[CONTRIBUTING.md](CONTRIBUTING.md)、[PRIVACY.md](PRIVACY.md)、[SECURITY.md](SECURITY.md)）、虚构样例（[examples/README.md](examples/README.md)）与仓库卫生守卫测试（`tests/unit/test_repo_hygiene.py`）。
+>
 > 以下为原 Task Center README 内容（安装 / 运行 / 配置 / 开发指导保持不变）。
 
-本地优先的脚本与任务中心：把一条已经跑通的 shell 命令导入为可复用脚本，管理参数与任务，在本地 Web 界面中选择文件/目录并主动执行，然后查看输入、输出、错误和简洁摘要。
+本地优先的脚本与任务中心：
 
-> **状态：当前包版本 v0.4.0。** v0.1.0 已实现；v0.1.1 支持 `cd`/解释器/`uv run`/`--help` 参数命名；v0.2.0 增加任务级 cron 定时；v0.2.1 增加报告链接代理、点击统计和结果文件查看；v0.2.2 默认安全阅读模式，新增最新结果页和 Markdown 上传；v0.3.0 增加定时成功策略；v0.4.0 增加周计划、周总结、父总结与可选 AI 汇总（schema v5）。v0.3.0 规划的 gc、备份、通知、指标尚未实现。定时由 `task-center serve` 进程内调度器执行；只在服务运行时生效。复杂 Bash 命令 wrapper、AI 解析器、interval/condition/YAML/自动重试仍待后续版本。`scripts/` 另含独立的技术雷达抓取/周报/服务器结果同步辅助工具。
+## 快速开始（开源安装）
+
+要求 Python 3.11+、[uv](https://docs.astral.sh/uv/) 0.11+、macOS/Linux。前端为 Jinja2 + 原生 JS/CSS，无 Node 构建。SelfLoop 的 Python 导入包仍为 `task_center`、CLI 仍为 `task-center`、PyPI/发行名仍为 `task-center`（兼容旧安装）。
+
+```bash
+# 1. 获取代码
+git clone https://github.com/liuliqiu/LikeWater.git
+cd LikeWater
+
+# 2. 安装依赖（含 dev 组：pytest/ruff/mypy/httpx）
+uv sync --all-groups
+uv run task-center --help
+
+# 3. 初始化配置与数据目录（生成 task-center.toml 与 var/）
+uv run task-center init
+
+# 4. 创建首个 admin 人类账号（首个人类账号自动成为 admin，之后默认 member）
+uv run task-center user create admin --password '换成你的强密码'
+uv run task-center user list
+
+# 5. 启动服务（默认 http://127.0.0.1:8765），浏览器打开后先登录 /login
+uv run task-center serve --open
+```
+
+- 仅安装核心运行时（不含开发/测试依赖）：`uv sync`。个人集成依赖（`garmin-fit-sdk`、`garth`）在可选依赖 `garmin`/`personal`/`all` 中，核心不强制。
+- 页面与 `/api/v1` 默认需要登录；`/health` 保持匿名；写请求需要 CSRF（页面/同源 API）或 Bearer token（AI 账号/脚本）。详见下文「登录与账号」。
+- 首次启动前必须至少有一个账号，否则登录页会提示先运行 `task-center user create`。
+
+### 启动冒烟（在临时目录，不污染仓库）
+
+以下流程在干净副本上用独立临时数据目录与端口验证，命令与结果可复现：
+
+```bash
+TMP=$(mktemp -d)
+git archive HEAD | tar -x -C "$TMP/proj"     # 或复制工作区但不含 .venv/var/output
+cd "$TMP/proj"
+uv sync --all-groups
+TASK_CENTER_DATA_DIR="$TMP/data" uv run task-center user create admin --password 'Smoke-Test-Passw0rd!'
+TASK_CENTER_DATA_DIR="$TMP/data" TASK_CENTER_HOST=127.0.0.1 TASK_CENTER_PORT=18876 \
+  uv run task-center serve --no-open --port 18876 &
+PID=$!
+# 等待启动后验证（期望 health=200、login=200、未登录首页 303 跳转 /login）
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18876/health
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18876/login
+kill $PID; rm -rf "$TMP"
+```
+
+本次 P5B 实测结果（Python 3.13，`uv 0.9.x`）：干净副本 `uv sync --all-groups` 成功，`/health` → `200`，`/login` → `200`，未登录 `/` → `303`（跳转 `/login`）。`TASK_CENTER_DATA_DIR` 决定 SQLite/日志数据目录；`TASK_CENTER_HOST`/`TASK_CENTER_PORT`（或 `serve --host/--port`）覆盖监听地址与端口。
+
+### 运行测试与静态检查
+
+```bash
+uv sync --all-groups
+uv run pytest -q                 # 当前 827 tests（含架构守卫与仓库卫生测试）
+uv run ruff check .
+uv run ruff format --check .
+uv run mypy src scripts
+```
+
+CI（`.github/workflows/ci.yml`）在 Python 3.11 与 3.13 上执行相同命令（`uv sync --all-groups`、`ruff check`、`ruff format --check`、`mypy src scripts`、`pytest -q`），使用 `astral-sh/setup-uv` 与 `uv.lock` 缓存。
+
+### 插件开发
+
+见 [docs/plugins.md](docs/plugins.md)（事实来源）。最小可复制模板：[plugins/template/](plugins/template/)（默认禁用；复制到 `plugins/<my-plugin>/`、改 `plugin.toml` 后 `task-center plugin enable <my-plugin>`）；可加载示例：[plugins/example/](plugins/example/)（默认禁用）。进程内插件是受信任代码，**不宣称沙箱**，不要运行不受信任的插件。
+
+### AI 配置概览
+
+AI Gateway 默认开启但**未配置 model/API key 时不会外发请求**（返回结构化 `unavailable`）。密钥只从环境变量读取：
+
+```bash
+export TASK_CENTER_AI_API_KEY='...'       # 不写入仓库/配置
+# 可选：[ai] provider/base_url/model、[ai.profiles.*] 或 provider = "mock" 离线/测试
+uv run task-center ai status
+uv run task-center ai invocations         # 审计（owner 内）
+```
+
+详见下文「配置」与 [docs/ai-gateway.md](docs/ai-gateway.md)。
+
+### 可选个人/集成插件
+
+`garmin`（Garmin 健康/跑步）、`visuals`（周数据可视化）、`tech-radar`（技术雷达结果/链接）及 `health-review`（周总结健康区块）是个人/集成插件，默认启用但完全可选：不启用/不配置时不抓取外部数据；需要精简时用 `[plugins] disabled = ["garmin", "visuals", "tech-radar", "health-review"]` 或 `task-center plugin disable <id>` 禁用，核心服务仍可启动。
+
+### 开源文档与样例
+
+- [CONTRIBUTING.md](CONTRIBUTING.md)：开发环境、测试/静态检查、插件开发、架构约束、PR 规范。
+- [PRIVACY.md](PRIVACY.md)：本地/自托管数据、AI 外发范围、密钥管理、审计与删除、备份。
+- [SECURITY.md](SECURITY.md)：漏洞报告、HTTPS 反向代理、session/CSRF/token、插件非沙箱、prompt 注入边界。
+- [examples/README.md](examples/README.md)：**全部虚构**的样例配置、捕获项与复盘 JSON（不含真实个人/健康/Garmin 数据）。
+- [LICENSE](LICENSE)（MIT）与 [docs/open-source-scope.md](docs/open-source-scope.md)。把一条已经跑通的 shell 命令导入为可复用脚本，管理参数与任务，在本地 Web 界面中选择文件/目录并主动执行，然后查看输入、输出、错误和简洁摘要。
+
+> **状态：当前包版本 v0.5.0（SelfLoop，兼容 `task-center` v0.4.0 行为）。** v0.1.0 已实现；v0.1.1 支持 `cd`/解释器/`uv run`/`--help` 参数命名；v0.2.0 增加任务级 cron 定时；v0.2.1 增加报告链接代理、点击统计和结果文件查看；v0.2.2 默认安全阅读模式，新增最新结果页和 Markdown 上传；v0.3.0 增加定时成功策略；v0.4.0 增加周计划、周总结、父总结与可选 AI 汇总（schema v5）；v0.5.0 为 SelfLoop 插件化/周期模型/AI Gateway/开源打包里程碑（包名与 CLI 保持兼容）。v0.3.0 规划的 gc、备份、通知、指标尚未实现。定时由 `task-center serve` 进程内调度器执行；只在服务运行时生效。复杂 Bash 命令 wrapper、AI 解析器、interval/condition/YAML/自动重试仍待后续版本。`scripts/` 另含独立的技术雷达抓取/周报/服务器结果同步辅助工具。
 
 ## 解决什么问题
 
@@ -325,20 +417,27 @@ uv run python scripts/report_weekly.py --week last
 .
 ├── AGENTS.md
 ├── README.md
+├── CONTRIBUTING.md       # 贡献指南（开发/测试/插件/架构约束/PR）
+├── PRIVACY.md            # 数据、AI 外发、密钥、审计与删除
+├── SECURITY.md           # 漏洞报告与自托管部署安全
+├── LICENSE               # MIT
 ├── pyproject.toml
 ├── uv.lock
-├── docs/
-├── scripts/              # 技术雷达辅助工具（独立于运行时）
+├── .github/workflows/ci.yml  # CI（ruff / mypy / pytest，Python 3.11 + 3.13）
+├── docs/                 # ADR、规划、插件指南、历史设计（docs/selfdev 为归档）
+├── plugins/              # 插件：automation/review/capture/assistant 通用 + garmin/visuals/tech-radar/health-review 个人可选 + template/example
+├── examples/             # 虚构样例（配置、captures/review JSON），不含真实数据
+├── scripts/              # 技术雷达/健康等独立辅助工具（不进入服务核心依赖）
 ├── tech-radar.toml       # 技术雷达路径/抓取/分类配置
 ├── src/task_center/
 │   ├── api/              # FastAPI app、JSON API、页面
 │   ├── parsing/          # 命令解析、参数校验、模板渲染
 │   ├── storage/          # SQLAlchemy 模型与 SQLite
 │   ├── executor/         # 子进程、日志、超时/取消、摘要
-│   ├── services/         # 脚本/任务/运行/文件选择/链接/结果文件/最新结果/上传/周计划/周总结/周数据可视化
+│   ├── services/         # 脚本/任务/运行/文件选择/链接/结果文件/上传/周期复盘/可视化/AI
 │   ├── web/              # Jinja2 模板 + CSS/JS
-│   └── cli/              # init/serve/doctor/version
-├── tests/                # unit / api
+│   └── cli/              # init/serve/doctor/version/plugin/user/token/ai
+├── tests/                # unit / api（含架构守卫与仓库卫生测试）
 └── var/                  # 运行时数据（忽略）
 ```
 
@@ -350,10 +449,10 @@ uv run task-center version
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src scripts
-uv run pytest
+uv run pytest -q
 ```
 
-v0.1.0 前端为 Jinja2 + 原生 JS/CSS，无 Node 构建。详细约定见 [docs/08-development.md](docs/08-development.md)。
+当前 **827 tests**（`uv run pytest -q`）。前端为 Jinja2 + 原生 JS/CSS，无 Node 构建。详细约定见 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [docs/08-development.md](docs/08-development.md)。
 
 ### 已知差异（v0.1.0）
 

@@ -1,0 +1,27 @@
+id: selfdev-20261223-p5b-flaky-visual-test-fix
+kind: code-fix
+difficulty: 2
+input: |
+  修复一个现有偶发失败测试（flaky），让全量 pytest 稳定通过；当前 P5B 的打包/CI/文档改动已在工作区中，不要改动它们。最多 15 轮；直接修复；预算上限 $0.3。
+
+  失败：`tests/unit/test_weekly_visuals.py::test_render_plan_writes_png_caches_and_forces` 偶发 `assert counter.read_text().count("1") == len(plan.specs)` 得到 1 != 2（全量测试时更易触发，单独跑通过）。原因：`_fake_harness` 里 counter 使用 `path.write_text((path.read_text() if path.exists() else "") + "1\n")`，两个并发渲染进程 read-modify-write 竞争丢写。
+  修复：把 fake harness 的 counter 写入改成并发安全追加（如 `with open(counter, "a", encoding="utf-8") as fh: fh.write("1\n")`；必要时加 `fcntl.flock` 锁），不要削弱断言。检查是否其他类似测试有相同模式（同文件或 test_visuals_scenes? 若是则一并修复）。
+  验证：`uv run pytest -q tests/unit/test_weekly_visuals.py` 多次/并发通过；最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（注意清理临时文件）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 0.3
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

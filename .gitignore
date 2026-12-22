@@ -20,14 +20,30 @@ htmlcov/
 var/
 output/
 
+# Local databases and logs (never commit personal data)
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.log
+
 # Local configuration and secrets
+task-center.toml
 task-center.local.toml
 tech-radar.local.toml
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.p12
+*.pfx
 
 # Garmin tokens (default: ~/.config/garmin/token)
+.config/
 .config/garmin/
 garmin-token*
 

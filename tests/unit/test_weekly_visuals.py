@@ -76,8 +76,12 @@ image_id = json.loads(scene.read_text(encoding="utf-8"))["id"]
 (out / f"{{image_id}}.png").write_bytes(base64.b64decode("{base64.b64encode(PNG_1X1).decode()}"))
 counter = os.environ.get("FAKE_HARNESS_COUNTER")
 if counter:
-    path = Path(counter)
-    path.write_text((path.read_text() if path.exists() else "") + "1\\n")
+    import fcntl
+    with open(counter, "a", encoding="utf-8") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        fh.write("1\\n")
+        fh.flush()
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
 """,
         encoding="utf-8",
     )

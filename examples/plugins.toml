@@ -1,0 +1,16 @@
+# [plugins] 配置片段示例（虚构示例）。
+# 可合并进你的 task-center.toml / task-center.local.toml。
+# 插件发现自项目根 plugins/<id>/plugin.toml 或 Python entry points。
+# 进程内插件是受信任代码；capabilities 仅用于展示/审计，不是沙箱。
+
+[plugins]
+# 白名单：只启用列出的插件（不写则按各插件清单 enabled 默认）。
+# enabled = ["automation", "review", "capture", "assistant", "example"]
+# 黑名单：禁用指定插件（优先级见 docs/plugins.md）。
+disabled = ["garmin", "visuals", "tech-radar", "health-review"]
+
+# 也可按插件覆盖配置：
+# [plugins.example]
+# enabled = false
+# 示例插件自定义配置（任意键，插件通过 ctx.config 读取）：
+# greeting = "hello from example"

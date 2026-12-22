@@ -1,19 +1,48 @@
 [project]
+# Distribution name stays ``task-center`` for compatibility with existing
+# installs/tooling; the import package is ``task_center`` and the console
+# script is ``task-center``.  The project itself is branded SelfLoop.
 name = "task-center"
-version = "0.4.0"
-description = "Local-first task orchestration center for scripts and programs."
+version = "0.5.0"
+description = "SelfLoop: local-first, plugin-based periodic review and automation center (task-center compatible)."
 readme = "README.md"
+license = { text = "MIT" }
 authors = [
-    { name = "liuliqiu", email = "llq17501@gmail.com" }
+    { name = "SelfLoop contributors" }
+]
+keywords = [
+    "selfloop",
+    "task-center",
+    "automation",
+    "periodic-review",
+    "local-first",
+    "self-hosted",
+    "plugins",
+    "sqlite",
+    "fastapi",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Framework :: FastAPI",
+    "Intended Audience :: Developers",
+    "Intended Audience :: End Users/Desktop",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Office/Business :: Scheduling",
+    "Topic :: Utilities",
 ]
 requires-python = ">=3.11"
 dependencies = [
     "aiosqlite>=0.20.0",
     "croniter>=5.0.1",
     "fastapi>=0.115.0",
-    "garmin-fit-sdk>=21.223.0",
-    "garth>=0.5,<0.6",
-    "ipython>=9.19.1",
     "jinja2>=3.1.6",
     "markdown-it-py>=4.0.0",
     "pydantic>=2.9.0",
@@ -26,8 +55,42 @@ dependencies = [
     "uvicorn[standard]>=0.32.0",
 ]
 
+[project.optional-dependencies]
+# Personal/integration extras are optional so the core install stays lean.
+# Garmin health/runs fetching needs ``garth`` and ``garmin-fit-sdk``.
+garmin = [
+    "garmin-fit-sdk>=21.223.0",
+    "garth>=0.5,<0.6",
+]
+# Install everything needed by the bundled personal plugins.
+personal = [
+    "garmin-fit-sdk>=21.223.0",
+    "garth>=0.5,<0.6",
+]
+# Everything needed to run the full test suite and dev tooling.
+all = [
+    "garmin-fit-sdk>=21.223.0",
+    "garth>=0.5,<0.6",
+    "httpx>=0.27.2",
+    "mypy>=1.13.0",
+    "pytest>=8.3.3",
+    "pytest-asyncio>=0.24.0",
+    "pytest-cov>=6.0.0",
+    "ruff>=0.8.0",
+    "types-pyyaml>=6.0.12.20240917",
+]
+
+[project.urls]
+Homepage = "https://github.com/liuliqiu/LikeWater"
+Repository = "https://github.com/liuliqiu/LikeWater"
+Issues = "https://github.com/liuliqiu/LikeWater/issues"
+Documentation = "https://github.com/liuliqiu/LikeWater/tree/main/docs"
+Changelog = "https://github.com/liuliqiu/LikeWater/blob/main/README.md"
+
 [dependency-groups]
 dev = [
+    "garmin-fit-sdk>=21.223.0",
+    "garth>=0.5,<0.6",
     "httpx>=0.27.2",
     "mypy>=1.13.0",
     "pytest>=8.3.3",
