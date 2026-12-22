@@ -22,9 +22,121 @@ from task_center.config import Config
 from task_center.storage.models import Base, SchemaMeta
 from task_center.timeutil import now_iso
 
-SCHEMA_VERSION = "7"
+SCHEMA_VERSION = "8"
 
 _OWNED_TABLES = ("scripts", "tasks", "task_schedules", "runs")
+_REVIEW_OWNED_TABLES = ("planner_entries", "planner_summaries", "planner_meta", "links")
+
+_PLANNER_ENTRIES_DDL = """
+CREATE TABLE {name} (
+    id VARCHAR(40) NOT NULL,
+    owner_id VARCHAR(40) NOT NULL,
+    actor_id VARCHAR(40) NOT NULL,
+    entry_date VARCHAR(10) NOT NULL,
+    tag VARCHAR(80) NOT NULL,
+    start_time VARCHAR(5),
+    end_time VARCHAR(5),
+    content TEXT NOT NULL,
+    created_at VARCHAR(40) NOT NULL,
+    updated_at VARCHAR(40) NOT NULL,
+    PRIMARY KEY (id),
+    FOREIGN KEY(owner_id) REFERENCES users (id) ON DELETE RESTRICT
+)
+"""
+
+_PLANNER_SUMMARIES_DDL = """
+CREATE TABLE {name} (
+    id VARCHAR(40) NOT NULL,
+    owner_id VARCHAR(40) NOT NULL,
+    actor_id VARCHAR(40) NOT NULL,
+    title VARCHAR(200) NOT NULL,
+    period_kind VARCHAR(16) NOT NULL,
+    period_start VARCHAR(10) NOT NULL,
+    period_end VARCHAR(10) NOT NULL,
+    parent_id VARCHAR(40),
+    content TEXT NOT NULL,
+    source VARCHAR(16) NOT NULL,
+    meta JSON NOT NULL,
+    generated_at VARCHAR(40),
+    edited_at VARCHAR(40),
+    created_at VARCHAR(40) NOT NULL,
+    updated_at VARCHAR(40) NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_planner_summaries_owner_period
+        UNIQUE (owner_id, period_start, period_end),
+    FOREIGN KEY(owner_id) REFERENCES users (id) ON DELETE RESTRICT,
+    FOREIGN KEY(parent_id) REFERENCES planner_summaries (id) ON DELETE SET NULL
+)
+"""
+
+_PLANNER_META_DDL = """
+CREATE TABLE {name} (
+    owner_id VARCHAR(40) NOT NULL,
+    key VARCHAR(64) NOT NULL,
+    actor_id VARCHAR(40) NOT NULL,
+    value TEXT NOT NULL,
+    updated_at VARCHAR(40) NOT NULL,
+    PRIMARY KEY (owner_id, key),
+    FOREIGN KEY(owner_id) REFERENCES users (id) ON DELETE RESTRICT
+)
+"""
+
+_LINKS_DDL = """
+CREATE TABLE {name} (
+    id VARCHAR(40) NOT NULL,
+    owner_id VARCHAR(40) NOT NULL,
+    actor_id VARCHAR(40) NOT NULL,
+    url TEXT NOT NULL,
+    title TEXT NOT NULL,
+    source TEXT NOT NULL,
+    created_at VARCHAR(40) NOT NULL,
+    click_count INTEGER NOT NULL,
+    first_clicked_at VARCHAR(40),
+    last_clicked_at VARCHAR(40),
+    PRIMARY KEY (id),
+    CONSTRAINT uq_links_owner_url_source UNIQUE (owner_id, url, source),
+    FOREIGN KEY(owner_id) REFERENCES users (id) ON DELETE RESTRICT
+)
+"""
+
+_REVIEW_DDL = {
+    "planner_entries": _PLANNER_ENTRIES_DDL,
+    "planner_summaries": _PLANNER_SUMMARIES_DDL,
+    "planner_meta": _PLANNER_META_DDL,
+    "links": _LINKS_DDL,
+}
+
+_REVIEW_INDEX_SQL = (
+    "CREATE INDEX IF NOT EXISTS ix_planner_entries_owner_id ON planner_entries (owner_id)",
+    "CREATE INDEX IF NOT EXISTS ix_planner_entries_entry_date ON planner_entries (entry_date)",
+    "CREATE INDEX IF NOT EXISTS ix_planner_entries_tag ON planner_entries (tag)",
+    "CREATE INDEX IF NOT EXISTS ix_planner_summaries_owner_id ON planner_summaries (owner_id)",
+    "CREATE INDEX IF NOT EXISTS ix_planner_summaries_parent_id ON planner_summaries (parent_id)",
+    "CREATE INDEX IF NOT EXISTS ix_links_owner_id ON links (owner_id)",
+    "CREATE INDEX IF NOT EXISTS ix_links_last_clicked_at ON links (last_clicked_at)",
+)
+
+_REVIEW_FALLBACK_COLUMNS: dict[str, dict[str, str]] = {
+    "planner_entries": {
+        "content": "''",
+        "created_at": "''",
+        "updated_at": "''",
+    },
+    "planner_summaries": {
+        "content": "''",
+        "source": "'manual'",
+        "meta": "'{}'",
+        "created_at": "''",
+        "updated_at": "''",
+    },
+    "planner_meta": {"value": "''", "updated_at": "''"},
+    "links": {
+        "title": "''",
+        "source": "''",
+        "created_at": "''",
+        "click_count": "0",
+    },
+}
 
 _SCRIPTS_DDL = """
 CREATE TABLE {name} (
@@ -361,6 +473,90 @@ def _migrate_v7_ownership(conn: Any) -> None:
         conn.exec_driver_sql(statement)
 
 
+def _planner_meta_primary_key(conn: Any, table: str) -> list[str]:
+    rows = conn.exec_driver_sql(f"PRAGMA table_info({table})").all()
+    ordered = sorted(rows, key=lambda row: int(row[5] or 0))
+    return [str(row[1]) for row in ordered if int(row[5] or 0)]
+
+
+def _table_is_v8_review(conn: Any, table: str) -> bool:
+    columns = _table_columns(conn, table)
+    if not {"owner_id", "actor_id"} <= columns:
+        return False
+    sql = _table_sql(conn, table)
+    if "REFERENCES users" not in sql:
+        return False
+    if table == "planner_summaries":
+        return "uq_planner_summaries_owner_period" in sql
+    if table == "links":
+        return "uq_links_owner_url_source" in sql
+    if table == "planner_meta":
+        return _planner_meta_primary_key(conn, table) == ["owner_id", "key"]
+    return True
+
+
+def _migrate_v8_review_ownership(conn: Any) -> None:
+    """Add owner_id/actor_id to review/link tables and scope their unique keys."""
+    if all(_table_is_v8_review(conn, table) for table in _REVIEW_OWNED_TABLES):
+        return
+    default_owner = _default_owner_id(conn)
+    literal = _sql_literal(default_owner)
+    old_columns = {table: _table_columns(conn, table) for table in _REVIEW_OWNED_TABLES}
+
+    for table in _REVIEW_OWNED_TABLES:
+        if _table_exists(conn, table):
+            conn.exec_driver_sql(f"ALTER TABLE {table} RENAME TO _old_{table}")
+
+    for table in _REVIEW_OWNED_TABLES:
+        conn.exec_driver_sql(_REVIEW_DDL[table].format(name=table))
+
+    conn.exec_driver_sql("PRAGMA defer_foreign_keys = ON")
+    try:
+        for table in _REVIEW_OWNED_TABLES:
+            available = old_columns[table]
+            if not available:
+                continue
+            target_columns = [
+                str(row[1]) for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")
+            ]
+            owners = (
+                f"COALESCE(NULLIF(owner_id, ''), {literal})" if "owner_id" in available else literal
+            )
+            actors = (
+                f"COALESCE(NULLIF(actor_id, ''), {literal})" if "actor_id" in available else owners
+            )
+            names: list[str] = []
+            selects: list[str] = []
+            for column in target_columns:
+                if column == "owner_id":
+                    names.append("owner_id")
+                    selects.append(owners)
+                elif column == "actor_id":
+                    names.append("actor_id")
+                    selects.append(actors)
+                elif column in available:
+                    names.append(f'"{column}"')
+                    selects.append(f'"{column}"')
+                else:
+                    fallback = _REVIEW_FALLBACK_COLUMNS.get(table, {}).get(column)
+                    if fallback is None:
+                        continue
+                    names.append(f'"{column}"')
+                    selects.append(fallback)
+            conn.exec_driver_sql(
+                f"INSERT INTO {table} ({', '.join(names)}) "
+                f"SELECT {', '.join(selects)} FROM _old_{table}"
+            )
+    finally:
+        conn.exec_driver_sql("PRAGMA defer_foreign_keys = OFF")
+
+    for table in ("planner_summaries", "planner_entries", "planner_meta", "links"):
+        if _table_exists(conn, f"_old_{table}"):
+            conn.exec_driver_sql(f"DROP TABLE _old_{table}")
+    for statement in _REVIEW_INDEX_SQL:
+        conn.exec_driver_sql(statement)
+
+
 class Database:
     def __init__(self, engine: AsyncEngine) -> None:
         self.engine = engine
@@ -408,6 +604,7 @@ class Database:
             elif version in {"1", "2", "3"}:
                 await conn.run_sync(_ensure_schedule_success_columns)
                 await conn.run_sync(_migrate_v7_ownership)
+                await conn.run_sync(_migrate_v8_review_ownership)
                 await conn.execute(
                     update(SchemaMeta)
                     .where(SchemaMeta.key == "schema_version")
@@ -418,9 +615,11 @@ class Database:
                     .where(SchemaMeta.key == "app_version")
                     .values(value=__version__)
                 )
-            elif version in {"4", "5", "6"}:
-                # v5 planner tables, v6 auth tables, v7 ownership columns.
+            elif version in {"4", "5", "6", "7"}:
+                # v5 planner tables, v6 auth tables, v7 automation ownership,
+                # v8 review/link/uploads ownership.
                 await conn.run_sync(_migrate_v7_ownership)
+                await conn.run_sync(_migrate_v8_review_ownership)
                 await conn.execute(
                     update(SchemaMeta)
                     .where(SchemaMeta.key == "schema_version")

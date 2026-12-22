@@ -140,9 +140,18 @@ class TaskSchedule(Base):
 
 class Link(Base):
     __tablename__ = "links"
-    __table_args__ = (UniqueConstraint("url", "source", name="uq_links_url_source"),)
+    __table_args__ = (
+        UniqueConstraint("owner_id", "url", "source", name="uq_links_owner_url_source"),
+    )
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
     url: Mapped[str] = mapped_column(Text, nullable=False)
     title: Mapped[str] = mapped_column(Text, nullable=False, default="")
     source: Mapped[str] = mapped_column(Text, nullable=False, default="")
@@ -202,6 +211,13 @@ class PlannerEntry(Base):
     __tablename__ = "planner_entries"
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
     entry_date: Mapped[str] = mapped_column(String(10), nullable=False, index=True)
     tag: Mapped[str] = mapped_column(String(80), nullable=False, index=True)
     start_time: Mapped[str | None] = mapped_column(String(5), nullable=True)
@@ -214,10 +230,19 @@ class PlannerEntry(Base):
 class PlannerSummary(Base):
     __tablename__ = "planner_summaries"
     __table_args__ = (
-        UniqueConstraint("period_start", "period_end", name="uq_planner_summaries_period"),
+        UniqueConstraint(
+            "owner_id", "period_start", "period_end", name="uq_planner_summaries_owner_period"
+        ),
     )
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     period_kind: Mapped[str] = mapped_column(String(16), nullable=False)
     period_start: Mapped[str] = mapped_column(String(10), nullable=False)
@@ -240,6 +265,12 @@ class PlannerSummary(Base):
 class PlannerMeta(Base):
     __tablename__ = "planner_meta"
 
+    owner_id: Mapped[str] = mapped_column(
+        String(40),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        primary_key=True,
+    )
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
     value: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)

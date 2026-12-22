@@ -13,6 +13,7 @@ from typing import Any
 
 from task_center.config import Config
 from task_center.services import planner, planner_metrics
+from task_center.services.auth import AuthUser
 from task_center.services.visuals_scenes import (
     DEFAULT_WEEKS,
     MAX_WEEKS,
@@ -110,14 +111,15 @@ async def collect_week_series(
     *,
     end: date,
     weeks: int,
+    actor: AuthUser | None = None,
 ) -> list[WeekMetrics]:
     """Read one window of weekly metrics without writing any application data."""
     clean_end = week_start(end)
     points: list[WeekMetrics] = []
     for offset in range(weeks - 1, -1, -1):
         start = clean_end - timedelta(weeks=offset)
-        entries = await planner.list_week_entries(db, start)
-        manual = await planner_metrics.resolve_week_metrics(db, start)
+        entries = await planner.list_week_entries(db, start, actor=actor)
+        manual = await planner_metrics.resolve_week_metrics(db, start, actor=actor)
         collected = planner_metrics.collect_week_metrics_from_manual(entries, manual)
         points.append(
             WeekMetrics(

@@ -425,11 +425,13 @@ async def create_link(
     request: Request, payload: LinkCreate, response: Response
 ) -> dict[str, object]:
     app = state(request)
+    actor = get_current_user(request)
     item, created = await links.ensure_link(
         app.database,
         url=payload.url,
         title=payload.title,
         source=payload.source,
+        actor=actor,
     )
     response.status_code = 201 if created else 200
     return {
@@ -447,7 +449,13 @@ async def list_links(
     source: str | None = None,
 ) -> dict[str, object]:
     app = state(request)
-    page = await links.list_links(app.database, limit=limit, offset=offset, source=source)
+    page = await links.list_links(
+        app.database,
+        limit=limit,
+        offset=offset,
+        source=source,
+        actor=get_current_user(request),
+    )
     base = str(request.base_url).rstrip("/")
     for item in page["items"]:
         item["proxy_url"] = base + str(item["proxy_path"])

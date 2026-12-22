@@ -96,6 +96,9 @@ def _harness_config(config, tmp_path: Path, harness: Path):
 
 
 async def test_collect_week_series_reads_summaries_and_metrics(database, config) -> None:
+    from task_center.services import access
+
+    owner = await access.ensure_default_admin(database)
     starts = [
         date(2026, 11, 2),
         date(2026, 11, 9),
@@ -114,6 +117,8 @@ async def test_collect_week_series_reads_summaries_and_metrics(database, config)
             session.add(
                 PlannerSummary(
                     id=f"ps_{index}",
+                    owner_id=owner.id,
+                    actor_id=owner.id,
                     title=f"{start.year} 周总结",
                     period_kind="week",
                     period_start=start.isoformat(),

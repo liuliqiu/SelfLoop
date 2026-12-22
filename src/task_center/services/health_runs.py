@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from task_center.services import planner
+from task_center.services.auth import AuthUser
 from task_center.storage.db import Database
 from task_center.storage.models import PlannerEntry
 from task_center.weekutil import week_label, week_start
@@ -960,7 +961,12 @@ def plan_card_updates(
     return plans
 
 
-async def apply_card_updates(db: Database, plans: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+async def apply_card_updates(
+    db: Database,
+    plans: Sequence[dict[str, Any]],
+    *,
+    actor: AuthUser | None = None,
+) -> list[dict[str, Any]]:
     """Apply planned card updates through the planner service."""
 
     results: list[dict[str, Any]] = []
@@ -978,6 +984,7 @@ async def apply_card_updates(db: Database, plans: Sequence[dict[str, Any]]) -> l
                 start_time=plan.get("start_time"),
                 end_time=plan.get("end_time"),
                 content=str(plan["content"]),
+                actor=actor,
             )
         elif action == "create":
             await planner.create_entry(
@@ -987,18 +994,24 @@ async def apply_card_updates(db: Database, plans: Sequence[dict[str, Any]]) -> l
                 start_time=None,
                 end_time=None,
                 content=str(plan["content"]),
+                actor=actor,
             )
         results.append(plan)
     return results
 
 
-async def load_card_entries(db: Database, days: Sequence[date]) -> list[PlannerEntry]:
+async def load_card_entries(
+    db: Database,
+    days: Sequence[date],
+    *,
+    actor: AuthUser | None = None,
+) -> list[PlannerEntry]:
     """Load planner entries for the ISO weeks covering the given run days."""
 
     entries: list[PlannerEntry] = []
     seen: set[str] = set()
     for start in sorted({week_start(day) for day in days}):
-        for entry in await planner.list_week_entries(db, start):
+        for entry in await planner.list_week_entries(db, start, actor=actor):
             if entry.id not in seen:
                 seen.add(entry.id)
                 entries.append(entry)

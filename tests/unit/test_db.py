@@ -377,7 +377,7 @@ def _insert_legacy_rows_raw(config) -> None:
         conn.close()
 
 
-async def _assert_v7_legacy(config, owner_id: str) -> None:
+async def _assert_current_legacy(config, owner_id: str) -> None:
     from task_center.services import access, auth
 
     migrated = await Database.open(config)
@@ -385,7 +385,7 @@ async def _assert_v7_legacy(config, owner_id: str) -> None:
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == "7"
+            assert version.value == SCHEMA_VERSION == "8"
             for table in ("scripts", "tasks", "task_schedules", "runs"):
                 columns = {
                     row[1]
@@ -427,7 +427,7 @@ async def _assert_v7_legacy(config, owner_id: str) -> None:
         await migrated.close()
 
 
-async def test_migrates_v6_database_to_v7_with_legacy_data(config) -> None:
+async def test_migrates_v6_database_to_current_schema_with_legacy_data(config) -> None:
     from task_center.services import auth
 
     database = await Database.open(config)
@@ -437,10 +437,10 @@ async def test_migrates_v6_database_to_v7_with_legacy_data(config) -> None:
         await database.close()
     _downgrade_tables_raw(config, "6")
     _insert_legacy_rows_raw(config)
-    await _assert_v7_legacy(config, admin["id"])
+    await _assert_current_legacy(config, admin["id"])
 
 
-async def test_migrates_v5_database_to_v7_without_users(config) -> None:
+async def test_migrates_v5_database_to_current_schema_without_users(config) -> None:
     from task_center.services import auth
 
     database = await Database.open(config)
@@ -456,7 +456,7 @@ async def test_migrates_v5_database_to_v7_without_users(config) -> None:
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == "7"
+            assert version.value == SCHEMA_VERSION == "8"
             owner_row = (
                 await session.execute(
                     text("SELECT id, type, role FROM users WHERE name='admin' LIMIT 1")

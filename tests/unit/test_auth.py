@@ -227,7 +227,7 @@ async def test_api_token_create_resolve_expire_revoke(config) -> None:
         await db.close()
 
 
-async def test_migrates_v5_database_to_v6_and_keeps_data(config) -> None:
+async def test_migrates_v5_database_to_current_schema_and_keeps_data(config) -> None:
     db = await Database.open(config)
     try:
         user = await auth.create_user(db, name="alice", password="pw-one")
@@ -244,7 +244,7 @@ async def test_migrates_v5_database_to_v6_and_keeps_data(config) -> None:
             version = await session.scalar(
                 text("SELECT value FROM schema_meta WHERE key='schema_version'")
             )
-            assert version == SCHEMA_VERSION == "7"
+            assert version == SCHEMA_VERSION == "8"
             for table in ("users", "sessions", "api_tokens"):
                 name = await session.scalar(
                     text("SELECT name FROM sqlite_master WHERE type='table' AND name=:name"),
