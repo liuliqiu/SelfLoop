@@ -85,3 +85,20 @@
 - P3 新增 `boundary_decisions` 等表并实现 Rollup Planner 与覆盖率/缺口计算；
 - 旧 `planner_summaries` 的父子总结关系迁移为 Period 层级（旧表保留只读）；
 - 旧固定“连续区间父总结”的行为由可配置的归属决定替代，默认值与旧行为尽量一致（按周一所在月，向后兼容说明见 `docs/migration-strategy.md`）。
+
+## 5. P3A 实施定稿（schema v10）
+
+- 新表：`periods`、`reviews`、`captures`、`evidence`、`plan_items`、`boundary_decisions`，全部带 `owner_id`/`actor_id`（ADR-004）。旧 `planner_*` 表保留不删，`schema_version` 由 9 → 10（新增表由 `Base.metadata.create_all` 创建，v5..v9 旧库升级时只补新表，不改旧数据）。
+- 周期 key 约定：`week` = `2026-W51`（ISO 周）；`month` = `2026-12`；`quarter` = `2026-Q4`；`year` = `2026`；`multi_year` = `<起始年>-<结束年>`（如 `2026-2030`）。`multi_year` 长度 3/4/5 与锚点存在 `periods.config`：`{"length": n, "anchor_date": "YYYY-MM-DD"}`，锚点可非 1 月 1 日，结束日期 = 锚点 + n 年 - 1 天。
+- 父子关系：`periods` 同时存 `parent_kind`/`parent_key` 与可空 `parent_id`；`year` 若被某个 `multi_year` 完整包含，则初始挂到该多年块（`parent_kind=multi_year`）。
+- 默认归属：`week → month` 归周一所在月；`month → quarter` 归起始月所在季；`quarter → year` 归起始年。
+- `prev` / `next` 显式决定的语义：
+  - `week → month`：`prev` = 周一所在月，`next` = 周日所在月（仅跨月周有区别）；
+  - `month → quarter`：`prev` = 上一个季度，`next` = 下一个季度（可跨年）；
+  - `quarter → year`：`prev` = 上一年，`next` = 下一年。
+- `boundary_decisions` 唯一键 `(owner_id, child_kind, child_key, parent_kind)`；覆盖决定时把旧值追加到 `history`（可审计）；删除即回到默认。决定只影响上卷归属，不修改 `periods.start_date/end_date/status` 或子周期复盘内容。
+- 上卷解析：`services/rollup.py` 的 `rollup_plan` 为每个父周期枚举可能归属的子周期槽位（跨月周/跨季月会被相邻父周期各枚举一次，再按决定/默认只保留唯一归属，因此一个子周期只属于一个父周期，绝不 50/50）。
+- 覆盖率：分母 = 归属到父**且已存在**的子周期数；分子 = 其中复盘状态为 `confirmed` 的子周期数；`skipped` 计入分母不计入分子；不存在的槽位作为 `gaps`（`missing_period`）列出，不静默丢弃。缺失复盘记为 `missing_review`，草稿记为 `unconfirmed`。
+- `multi_year`：只汇总**完整包含**的年份；边界年份列入 `incomplete`（`reason=incomplete_coverage`），既不计入覆盖率也不丢弃。
+- 父复盘草稿（P3A 为规则拼接，AI 生成留 P4B hook）：只聚合已确认子复盘；AI 内容写入空的人工字段并始终记录在 `reviews.ai_meta`（`ai_fields`/`ai_source`/`ai_generated`/`rollup.sources`），不覆盖已有人写内容；父复盘已 `confirmed` 时 `regenerate` 不自动修改（返回 `reason=parent_confirmed`）；`ai_meta.rollup.sources` 记录每个子复盘的 `updated_at/status`，子复盘变化即 `stale=True`，重新生成刷新。
+- 旧数据：`services/period_migration.py` 提供只读 dry-run（`legacy_report`）与 `adapt_legacy(apply=True)` 适配器：`planner_summaries` → `periods` + `reviews`（manual 内容写 `output_text`/`intent`，生成内容与原始元数据保存在 `ai_meta.legacy`），`planner_entries` → `plan_items`（确定性 id `pi_legacy_<entry_id>`，幂等）；非日历区间（custom）跳过并报告。
