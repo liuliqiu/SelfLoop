@@ -23,14 +23,11 @@
     <nav class="nav">
       {% block nav %}
       <a class="{{ 'active' if page == 'dashboard' else '' }}" href="/" data-short="概览" title="概览">概览</a>
-      <a class="{{ 'active' if page == 'results' else '' }}" href="/results" data-short="最新" title="最新结果">最新结果</a>
       <a class="{{ 'active' if page == 'agents' else '' }}" href="/agents" data-short="AI" title="AI 空间">AI 空间</a>
       <a class="{{ 'active' if page == 'requests' else '' }}" href="/requests" data-short="请求" title="请求">请求</a>
       <a class="{{ 'active' if page == 'deliveries' else '' }}" href="/deliveries" data-short="投递" title="投递">投递</a>
-      <a class="{{ 'active' if page == 'visuals' else '' }}" href="/visuals" data-short="图表" title="周数据可视化">可视化</a>
       <a class="{{ 'active' if page == 'uploads' else '' }}" href="/uploads" data-short="上传" title="上传 Markdown">上传 Markdown</a>
       <a class="{{ 'active' if page == 'artifacts' else '' }}" href="/artifacts" data-short="结果" title="结果文件">结果文件</a>
-      <a class="{{ 'active' if page == 'links' else '' }}" href="/links" data-short="链接" title="链接">链接</a>
       {% for entry in plugin_nav_entries %}
       <a class="{{ 'active' if page and entry.href == '/' + page else '' }}" href="{{ entry.href or '#' }}" data-short="{{ entry.title }}" title="{{ entry.title }}">{{ entry.title }}</a>
       {% endfor %}

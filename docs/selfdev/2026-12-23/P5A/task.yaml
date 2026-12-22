@@ -1,0 +1,39 @@
+id: selfdev-20261223-p5a-personal-plugins
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 P5A：个人/集成插件抽离为可选插件（garmin/health、visuals、tech-radar/links/results）。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $2.5。
+
+  前置：812 tests 全绿；P2A-P2D 插件运行时完整（`plugins/automation` `review` `capture` `assistant` `health-review` 等已抽离/脚手架；plugin_runtime 支持 APIRoute/CLICommand/UISlot/JobHandler/ReviewSectionProvider/EventBus/启停/失败隔离）；U1-U4 用户/归属/AI 投递；P3/P4 周期/复盘/AI 工作流。当前核心仍直接 import 的个人功能：`services/health.py`、`health_runs.py`、`visuals_scenes.py`、`weekly_visuals.py`、`results.py`、`links.py`、`uploads`?（uploads 属通用用户文件保留核心/用户体系），以及 `api/app.py`/`cli/main.py` 中的 `/visuals*`、`/results`、`/links`、`/l/{id}`、`health` CLI/`scripts/health` 等。先读 `plugin_runtime.py`、`plugins/` 现有抽法、`api/app.py`、`api/pages.py`、`api/routes.py`、`cli/main.py`、`services/health*.py`、`visuals_scenes.py`、`weekly_visuals.py`、`results.py`、`links.py`、`tests/unit/test_health.py`、`test_garmin_*.py`、`test_weekly_visuals.py`、`test_visuals_scenes.py`、`test_results.py`、`test_links.py`、`tests/api/test_visuals_pages.py`、`tests/conftest.py`。
+
+  要求（目标：个人/集成功能成为可选插件，启用时现有行为/URL/CLI/测试完全不变；核心不装个人插件可启动/核心测试全绿；个人数据/配置/来源不入仓）：
+  1. `plugins/garmin/`（或整合 health-review？health-review 目前只提供 review section；可将 Garmin/health 服务/CLI/页面/health_runs 等归入 garmin 插件，health-review 可保留独立或在 garmin 中）：
+     - 把 health/health_runs 相关 CLI 子命令（`health append/clean-markers/runs/register-fetch-task` 等，全部从 `cli/main.py` 迁移/注册到 garmin 插件贡献；`task-center health ...` 启用时不变，禁用时命令不存在/明确错误）、相关服务/API（若有 health API/页面）与 Garmin review provider 挂载由 garmin 插件提供；核心 `cli/main.py`/`api/app.py` 不直接 import health_runs/health 业务（允许通用 review section SPI/接口留 core）；health review 相关逻辑可为 garmin 或 health-review 插件（二选一合理，内置插件列表文档说明）；garmin 插件 manifest/plugin.py + 服务模块可打包在插件目录或保留 core 服务但入口由插件注册（优先把入口注册/路由/CLI/UI/定时/必要逻辑归插件，核心无直接引用）。
+     - 禁用 garmin 插件后：核心/登录/周期复盘/AI 工作流/automation 等正常；`health` CLI 消失或提示不可用、健康 review section 不显示（无 provider）、导航/页面无 health 入口；启用时现有 health/garmin tests 全绿（测试 helper 默认启用 built-in plugins）。
+  2. `plugins/visuals/`：
+     - 把 `/visuals`、`/visuals/refresh`、`/visuals/image/{path}` 页面/API 路由、`weekly_visuals`/`visuals_scenes` 渲染/场景、相关配置/外部 imagekit 调用迁入 visuals 插件（或由插件注册路由/UI slot/CLI；核心 app/pages 不再直接 import visuals_scenes/weekly_visuals；P3B 首页/周期复盘若引用 visuals 数据/页面需通过插件 slot/接口或插件禁用时隐藏）；禁用 visuals 插件后 `/visuals*` 404、导航不显示 visuals、核心正常；启用时现有 visuals tests/渲染（mock harness）全绿。保持旧 `/visuals` URL 兼容。
+  3. `plugins/tech-radar/`（或 `plugins/radar/`）：
+     - 把技术雷达相关读取/展示入口与链接/结果功能抽为可选插件：现有 `/results`、`/links`、`/l/{id}` 链接代理/点击统计、`services/links.py`、`services/results.py`、`services/artifacts.py`?（artifacts 结果文件浏览是否通用？链接/结果与技术雷达耦合；可保留通用 artifacts/uploads 在核心，tech-radar 插件提供 `/results` `/links` `/l/{id}` 路由/UI/服务入口；links service 可放插件或 core 但路由由插件注册；核心不直接 import results/links 的路由注册）；插件 manifest/plugin/贡献 CLI/API/UI；禁用后 `/results` `/links` `/l/{id}` 404/导航隐藏，核心其他功能正常；启用时现有 results/links/tech-radar 读取/页面 tests 全绿。`scripts/` 独立抓取脚本可保留仓库 scripts/ 目录（文档说明外部工具/由 tech-radar 插件使用，不进入服务核心依赖/不强制安装依赖）。
+     - 若某些功能边界复杂，可优先完整抽离 Garmin + visuals + tech-radar 的页面/CLI/核心 import 隔离（至少所有 personal modules 不再被 core api/app.py/cli/main.py 直接 import/硬编码注册；personal 数据读取接口通过插件贡献/服务）；不要拆坏旧测试/URL/权限隔离（owner/AI 可见性保持：health/visuals/results/links 访问按当前 user/owner 隔离或沿用插件 owner 规则；测试覆盖禁用/启用+owner 隔离至少关键）。
+  4. 配置/数据/文档：
+     - 插件默认启用（内置插件列表 garmin/visuals/tech-radar 等），可通过配置禁用；`task-center plugin list/info/enable/disable` 显示/操作；`doctor` 提示；核心无个人插件启动测试（临时配置禁用 garmin/visuals/tech-radar 或临时空 plugins 目录测试核心）。README/docs 说明 core vs 一方插件（automation/review/capture/assistant）vs 个人插件（garmin/health-review、visuals、tech-radar）职责、如何禁用/卸载、哪些依赖/脚本可选；`docs/open-source-scope.md`/`docs/plugins.md`/ADR-002 更新。
+     - 确认无真实个人数据/密钥入仓；依赖保持无新增外部依赖（imagekit 外部仅可选，视觉测试用 mock；Garmin SDK 依赖可留可选依赖/文档说明，核心 import 不再无条件依赖 health/garmin 模块）。
+  5. 测试：默认启用所有内置插件时现有 812+ tests 全绿；禁用 garmin/visuals/tech-radar 后核心启动/登录/周期/AI/automation/plugins 正常、对应页面/CLI/API 404/不存在、导航隐藏、health review section 不显示、调度安全；重新启用恢复；插件加载失败隔离；架构守卫测试（core api/app.py/cli/main.py 不直接 import health/health_runs/visuals_scenes/weekly_visuals/results/links 路由实现或仅通过插件/SPI）；owner/AI 可见性；`uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 2.5
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

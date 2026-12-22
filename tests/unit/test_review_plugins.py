@@ -17,7 +17,16 @@ from task_center.jobs import get_job_handler, reset_job_handlers
 from task_center.plugin_runtime import PluginRuntime
 from task_center.plugins import STATUS_DISABLED, PluginRegistry
 
-DEFAULT_PLUGINS = ("automation", "review", "capture", "assistant", "health-review")
+DEFAULT_PLUGINS = (
+    "automation",
+    "review",
+    "capture",
+    "assistant",
+    "health-review",
+    "garmin",
+    "visuals",
+    "tech-radar",
+)
 
 
 def _copy_defaults(root: Path) -> None:
@@ -61,7 +70,7 @@ def test_review_capture_assistant_load_and_contribute(tmp_path: Path) -> None:
     runtime = PluginRuntime(config)
     runtime.load_all()
     try:
-        for plugin_id in ("review", "capture", "assistant", "automation", "health-review"):
+        for plugin_id in DEFAULT_PLUGINS:
             assert runtime.is_loaded(plugin_id), (plugin_id, runtime.errors())
         assert runtime.get("review").status == "enabled"
         assert runtime.get("capture").status == "enabled"

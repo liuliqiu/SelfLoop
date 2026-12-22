@@ -13,7 +13,7 @@ from typing import Annotated, Any
 from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, File, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
@@ -33,7 +33,7 @@ from task_center.api.period_routes import router as period_router
 from task_center.api.routes import router as api_router
 from task_center.api.state import AppState, uptime
 from task_center.config import Config
-from task_center.errors import AppError, NotFoundError
+from task_center.errors import AppError
 from task_center.executor.manager import ExecutorManager
 from task_center.plugin_runtime import PluginRuntime
 from task_center.scheduler.manager import SchedulerManager
@@ -42,15 +42,11 @@ from task_center.services import (
     artifacts,
     auth,
     delivery,
-    links,
-    results,
     uploads,
-    weekly_visuals,
 )
 from task_center.services import (
     requests as request_service,
 )
-from task_center.services.visuals_scenes import MAX_WEEKS, MIN_WEEKS, VisualPlan, VisualSpec
 from task_center.storage.db import Database
 from task_center.storage.models import User
 from task_center.weekutil import shift_week
@@ -251,81 +247,6 @@ async def _upload_scope(state: AppState, actor: Any) -> tuple[list[str], str, tu
     admin = await access.ensure_default_admin(state.database)
     paths = uploads.scoped_upload_dirs(state.config, owners, legacy_admin_id=admin.id, create=False)
     return owners, admin.id, tuple(paths)
-
-
-def _visual_view(
-    spec: VisualSpec,
-    result: weekly_visuals.RenderResult,
-) -> dict[str, Any]:
-    return {
-        "key": spec.key,
-        "title": spec.title,
-        "image_url": f"/visuals/image/{spec.image_relpath}" if result.ok else "",
-        "cached": result.cached,
-        "error": result.error,
-    }
-
-
-async def _visuals_plan(
-    state: AppState,
-    *,
-    weeks_raw: str | None,
-    end_raw: str | None,
-    actor: Any,
-) -> tuple[int, list[str], VisualPlan]:
-    weeks_value, weeks_warning = weekly_visuals.normalize_weeks(weeks_raw)
-    end, end_warning = weekly_visuals.resolve_end_week(end_raw, state.config)
-    points = await weekly_visuals.collect_week_series(
-        state.database,
-        state.config,
-        end=end,
-        weeks=weeks_value,
-        actor=actor,
-    )
-    plan = weekly_visuals.build_plan(points)
-    warnings = [warning for warning in (weeks_warning, end_warning) if warning]
-    return weeks_value, warnings, plan
-
-
-async def _visuals_page_data(
-    state: AppState,
-    *,
-    weeks_raw: str | None,
-    end_raw: str | None,
-    force_window: bool,
-    actor: Any,
-) -> dict[str, Any]:
-    weeks_value, warnings, plan = await _visuals_plan(
-        state,
-        weeks_raw=weeks_raw,
-        end_raw=end_raw,
-        actor=actor,
-    )
-    result_by_key = {
-        result.spec.key: result
-        for result in await weekly_visuals.render_specs(
-            state.config, plan.window_specs, force=force_window
-        )
-    }
-    window_views = [
-        _visual_view(spec, result_by_key.get(spec.key, weekly_visuals.RenderResult(spec=spec)))
-        for spec in plan.window_specs
-    ]
-    errors = [f"{view['title']}：{view['error']}" for view in window_views if view["error"]]
-    weeks = list(plan.weeks)
-    week_rows = [weekly_visuals.week_display(week) for week in weeks]
-    return {
-        "weeks_value": weeks_value,
-        "weeks_options": list(range(MIN_WEEKS, MAX_WEEKS + 1)),
-        "end_week": plan.window,
-        "window_start": weeks[0].start.isoformat(),
-        "window_end": weeks[-1].end.isoformat(),
-        "week_rows": week_rows,
-        "window_views": window_views,
-        "window_visuals": {view["key"]: view for view in window_views},
-        "warnings": warnings,
-        "errors": errors,
-    }
 
 
 def create_app(config: Config) -> FastAPI:
@@ -656,39 +577,6 @@ def create_app(config: Config) -> FastAPI:
             "running": state.executor.active_count,
         }
 
-    @app.get("/l/{link_id}")
-    async def link_redirect(request: Request, link_id: str) -> Response:
-        state: AppState = request.app.state.tc
-        link = await links.get_link(state.database, link_id, system=True)
-        try:
-            await links.record_click(state.database, link_id)
-        except Exception:
-            logger.exception("记录链接点击失败: %s", link_id)
-        return RedirectResponse(link.url, status_code=302)
-
-    @app.get("/links")
-    async def links_page(request: Request) -> Response:
-        state: AppState = request.app.state.tc
-        data = await links.list_links(state.database, limit=200, actor=get_current_user(request))
-        return templates.TemplateResponse(
-            request,
-            "links.html",
-            _context(
-                request,
-                "links",
-                data=data,
-                base_url=str(request.base_url).rstrip("/"),
-            ),
-        )
-
-    @app.get("/results")
-    async def results_page(request: Request) -> Response:
-        state: AppState = request.app.state.tc
-        data = await asyncio.to_thread(results.latest_result, state.config)
-        return templates.TemplateResponse(
-            request, "results.html", _context(request, "results", data=data)
-        )
-
     @app.get("/uploads")
     async def uploads_page(request: Request, uploaded: str | None = None) -> Response:
         state: AppState = request.app.state.tc
@@ -747,54 +635,6 @@ def create_app(config: Config) -> FastAPI:
         return templates.TemplateResponse(
             request, "artifact_view.html", _context(request, "artifacts", artifact=artifact)
         )
-
-    @app.get("/visuals")
-    async def visuals_page(
-        request: Request,
-        weeks: str | None = None,
-        end: str | None = None,
-    ) -> Response:
-        state: AppState = request.app.state.tc
-        data = await _visuals_page_data(
-            state,
-            weeks_raw=weeks,
-            end_raw=end,
-            force_window=False,
-            actor=get_current_user(request),
-        )
-        return templates.TemplateResponse(
-            request, "visuals.html", _context(request, "visuals", **data)
-        )
-
-    @app.post("/visuals/refresh")
-    async def visuals_refresh(request: Request) -> Response:
-        state: AppState = request.app.state.tc
-        form = await request.form()
-        data = await _visuals_page_data(
-            state,
-            weeks_raw=_form_text(form, "weeks"),
-            end_raw=_form_text(form, "end"),
-            force_window=True,
-            actor=get_current_user(request),
-        )
-        target = f"/visuals?weeks={data['weeks_value']}&end={quote(str(data['end_week']))}"
-        return RedirectResponse(target, status_code=303)
-
-    @app.get("/visuals/image/{relpath:path}")
-    async def visuals_image(request: Request, relpath: str) -> Response:
-        state: AppState = request.app.state.tc
-        root = state.config.visuals.output_dir.resolve()
-        try:
-            candidate = (root / relpath).resolve()
-        except (OSError, ValueError) as exc:
-            raise NotFoundError("图片不存在", code="visual_not_found") from exc
-        try:
-            candidate.relative_to(root)
-        except ValueError as exc:
-            raise NotFoundError("图片不存在", code="visual_not_found") from exc
-        if candidate.suffix.lower() != ".png" or not candidate.is_file():
-            raise NotFoundError("图片不存在", code="visual_not_found")
-        return FileResponse(candidate)
 
     # ------------------------------------------------------------------
     # U4: AI spaces, requests, deliverables and deliveries

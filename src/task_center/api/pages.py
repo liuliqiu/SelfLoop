@@ -101,6 +101,18 @@ def plugin_nav_entries(state: Any) -> list[dict[str, Any]]:
     return entries
 
 
+def loaded_plugin_ids(state: Any) -> set[str]:
+    """Return ids of plugins loaded in the running app (empty when none)."""
+
+    runtime = getattr(state, "plugin_runtime", None)
+    if runtime is None:
+        return set()
+    try:
+        return set(runtime.loaded_ids())
+    except Exception:  # pragma: no cover - defensive
+        return set()
+
+
 def build_context(request: Request, page: str, **extra: Any) -> dict[str, Any]:
     state = request.app.state.tc
     context: dict[str, Any] = {
@@ -115,6 +127,7 @@ def build_context(request: Request, page: str, **extra: Any) -> dict[str, Any]:
         "current_user": getattr(request.state, "current_user", None),
         "csrf_token": getattr(request.state, "csrf_token", ""),
         "plugin_nav_entries": plugin_nav_entries(state),
+        "loaded_plugins": loaded_plugin_ids(state),
         "week_home": getattr(request.state, "week_home", None),
     }
     context.update(extra)

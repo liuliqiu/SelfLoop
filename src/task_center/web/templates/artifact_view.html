@@ -4,7 +4,7 @@
 {% block actions %}
   <a class="btn ghost" href="/artifacts?path={{ artifact.parent|urlencode }}">返回目录</a>
   <a class="btn ghost" href="/uploads">上传 Markdown</a>
-  <a class="btn ghost" href="/links">链接点击</a>
+  {% if 'tech-radar' in loaded_plugins %}<a class="btn ghost" href="/links">链接点击</a>{% endif %}
 {% endblock %}
 {% block content %}
 <section class="panel">

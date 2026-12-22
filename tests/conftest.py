@@ -27,7 +27,16 @@ def config(tmp_path: Path) -> Config:
     root = tmp_path.resolve()
     # Default test config mirrors default startup: all first-party default
     # plugins are enabled (and discovered from <project_root>/plugins).
-    for plugin_id in ("automation", "review", "capture", "assistant", "health-review"):
+    for plugin_id in (
+        "automation",
+        "review",
+        "capture",
+        "assistant",
+        "health-review",
+        "garmin",
+        "visuals",
+        "tech-radar",
+    ):
         copy_bundled_plugin(root, plugin_id)
     return Config(
         project_root=root,
