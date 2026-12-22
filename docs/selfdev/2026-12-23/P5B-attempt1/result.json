@@ -1,0 +1,11 @@
+{
+  "task": "P5B-attempt1",
+  "traceId": "run-20261222205716-6eb9f7",
+  "outcome": "aborted",
+  "turns": 76,
+  "costUsd": 1.193964,
+  "latencyMs": 928872,
+  "verification": "archived superseded attempt",
+  "accepted": false,
+  "note": "initial P5B attempt: full-suite flaky visual counter test; fixed in P5Bb"
+}

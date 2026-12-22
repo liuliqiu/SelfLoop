@@ -1,0 +1,11 @@
+{
+  "task": "U3-attempt1",
+  "traceId": "run-20261222164245-89712a",
+  "outcome": "aborted",
+  "turns": 66,
+  "costUsd": 3.043872,
+  "latencyMs": 897278,
+  "verification": "archived superseded attempt",
+  "accepted": false,
+  "note": "initial U3 attempt: tests/ruff/mypy cleanup incomplete; fixed by U3b"
+}

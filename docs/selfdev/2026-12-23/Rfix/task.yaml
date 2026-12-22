@@ -1,0 +1,34 @@
+id: selfdev-20261223-r-doc-consistency-fix
+kind: docs
+difficulty: 2
+input: |
+  修复 SelfLoop 文档中残留的过时表述，使其与当前实现一致（只改文档，不改代码行为，不改 docs/selfdev 归档）。最多 20 轮；直接编辑；预算上限 $0.5。
+
+  已知过时点（先读列出的片段，必要时读对应实现确认）：
+  1. `docs/plugins.md`：
+     - §内置插件表/说明仍把 `capture` 写成“占位页面 `/capture`、P3A/P3B 将实现…”，`assistant` 写成“占位页面、P4A/P4B 将实现…”，`review` 描述可能仍是旧 /planner；请更新为当前真实实现：`capture` 提供真实收件箱 `/capture`、捕获 CRUD/归档/关联周期/转证据、`capture.poll` JobHandler、API/页面（P3A/B），AI 分类建议由 P4B 工作流提供；`assistant` 贡献 `/assistant` 说明页、`/ai/audit` 审计/反馈页与 info API（AI Gateway/工作流由内核 `task_center.ai_gateway` + `services/ai_workflows.py` 提供，插件不直接调真实 AI）；`review` 现提供 `/periods*`（周期首页/复盘/收件箱/日历/补课）与旧 `/planner*` `/summaries*`、`review`/`metrics`/`verify-week` CLI；`garmin` 与 `health-review` 关系（garmin 提供 health CLI + 健康区块，health-review 作为独立旧布局/兼容区块，garmin 启用时让位）；`visuals`、`tech-radar` 已作为个人插件抽离。
+     - §10 边界中“`visuals` 属个人插件，后续 P5A 再拆；tech-radar 等集成模块尚未迁为独立插件包”已过时：改为当前三方分类：内核、core 仓库默认启用的一方通用插件（automation/review/capture/assistant）、个人/集成插件（garmin/health-review/visuals/tech-radar，可禁用/卸载），不存在尚未迁出的个人运行时模块（可说明 scripts/ 外部抓取工具仍可独立运行）。全文搜一遍“占位/将实现/后续 P/尚未迁/待 P”确保没有过时未来时态（模板/example 的占位说明可保留为模板描述）。
+  2. `docs/adr/ADR-002-plugin-spi-and-contributions.md`：把 capture/assistant/review 的“插件壳/将实现”描述更新为当前实现状态；补充个人插件 garmin/visuals/tech-radar 已抽离与禁用降级说明（若 ADR 后部已有落地章节则统一）。
+  3. `docs/adr/ADR-005-identity-auth-and-agent-spaces.md` 第 45 行左右“展示形态（待定）…待 P3/P4 原型再定”：更新为已定/已落地：`/agents` 列表 + `/agents/{id}` AI 空间只读页，含本周活动（请求/运行/交付/未完成）与数据入口，API `GET /api/v1/agents/{id}/activity?week=`（仅创建者/负责人可读，其他人/admin 不可见）。
+  4. `docs/adr/ADR-003-boundary-decisions-and-rollup.md` 第 103 行“AI 生成留 P4B hook”：更新为 P4B 已接入 `services/ai_workflows.py` 的 `generate_rollup_draft`（经 AI Gateway，AI 草稿独立保存/不覆盖人工，无 AI 或失败时保留 P3A 规则拼接降级），P3A rollup 规则逻辑仍保留。
+  5. 全文检查 README/docs/plugins/adr 是否有其他明显过时“尚未/待定/P4 将/后续”表述（区分真实遗留清单如 README 限制章节，应保留）；不要编造未实现功能。
+
+  最后跑 `uv sync --all-groups && uv run pytest -q`（827 passed）确保文档测试/仓库卫生测试通过；可跑 ruff/format/mypy 确认无影响。清理临时文件。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 0.5
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

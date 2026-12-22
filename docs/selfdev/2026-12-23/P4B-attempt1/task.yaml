@@ -1,0 +1,46 @@
+id: selfdev-20261223-p4b-ai-workflows
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 P4B：AI 原生工作流（周复盘预备、输出陪练、上卷草稿、捕获整理、计划建议、维护提醒）。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $3.0。**测试只用 mock provider/假 AI 响应，不发起真实付费 API 请求**。
+
+  前置：812 tests 全绿；P4A 已实现 AI Gateway（`ai_gateway.py` AI Gateway/invoke、`ai_provider.py` mock/OpenAI-compatible provider、prompt_registry.py 内置 prompts、tool_registry.py、context_builder.py、ai_schema.py、ai_invocations 审计表、`ai.enabled` 默认开启/`task-center ai status`）；P3A/P3B Period/Review/Capture/Evidence/PlanItem/BoundaryDecision/Rollup + UI 已实现（`services/periods.py`、`reviews.py`、`captures.py`、`rollup.py`、`period_actions.py`、`period_home.py`、`review_cadence.py`、`plugins/review/`、`plugins/capture/`、模板 period_*.html）；P4B 需优先读这些接口/模板/测试与 `docs/planning/规划输入说明.md` §6（只读必要片段）。
+
+  要求（按规划 §6.2/§6.3/§6.4 + ADR-007/006；AI 默认开启但无 provider/key 时清晰降级不阻塞人工；AI 输出必须带标记与来源，人写字段受保护）：
+  1. 工作流服务（建议 `services/ai_workflows.py` 或按领域放 review/capture 插件/服务，但需供 API/CLI/UI 使用；依赖注入 mock AIGateway/provider 便于测试）：
+     - **周复盘预备**：周日定时/手动 prepare（`prepare_weekly_review(owner, week, gateway)` / `review prepare` CLI/API/页面按钮）：收集本周 Period/Review 相关证据（captures/evidence/plan_items/artifacts/runs/插件 ReviewSectionProvider sections/健康等按 provider 聚合） → 调 Gateway（prompt `review.draft`/outline）生成四栏草稿（intent 线索、input 总结/一句收获线索、output 提示/线索、change_did/change_self 线索、next 建议）+ 来源引用 source_ids + AI 标记；写入 Review 的独立 AI 草稿字段/meta（如 `ai_draft`/`ai_meta` 或 ai_drafts 表），**绝不覆盖人写字段** intent/input_summary/output_text/change_did/change_self/next_steps；人工可采纳/编辑/忽略；无 AI/失败显示可重试错误，不阻塞人工；打开首页/周期即能看到草稿；周日自动/按访问触发生成（可 service `ensure_weekly_draft` 在访问/CLI，不依赖外部系统；测试可用日期注入）。
+     - **输出陪练**：用户主动触发的陪练交互（如 `coach(owner, review_id/period, message, history?)` / API/页面表单/会话记录）：调用 prompt `review.coach`（提问/要复述/找矛盾/要例子风格 system prompt），返回回答并保存会话/审计（可存 review ai_meta 或 ai_conversations/ai_messages 表/消息 JSON）；人工可将建议采纳进 output_text 但 AI 不直接写死 output；对话记录/来源/AI 标记；无 AI 降级提示。
+     - **上卷草稿**：`generate_rollup_draft(owner, parent_period, gateway)` / API/页面按钮/CLI：基于 P3A rollup 覆盖率/缺口 + 已确认子复盘内容，调 prompt `rollup.draft` 生成父 Review 草稿（四栏/摘要 + 来源引用 + 覆盖率/缺口说明），写入父 Review 的独立 AI 草稿/meta，不覆盖人工内容；父已 confirmed 时不自动覆盖，可标 stale/重新生成；子复盘变化→过期标记/重新生成；无 AI 时用规则拼接降级草稿；多年块不完整覆盖提示。
+     - **捕获整理**：`classify_captures(owner, capture_ids?/inbox, gateway)` 后台/手动：对 Capture 分类/建议关联意图或周期/去重/摘要（AI 建议存入 capture meta/ai_suggestions，不自动删除/归档；人工可采纳/忽略）；prompt `capture.classify`；无 AI 跳过/降级；去重建议不自动合并。
+     - **计划建议**：`suggest_plan(owner, period, gateway)`：结合 Intent/上周负荷/未完成 PlanItem 生成 1–3 个本周重点/PlanItem 候选（AI 建议存草稿/建议列表，**不自动创建 PlanItem/Task**，需人工确认后创建）；prompt `plan.suggest`；无 AI 降级为空/规则建议。
+     - **维护提醒**：`maintenance_scan(owner, gateway?)`：发现陈旧证据/未确认复盘/重复链接/漏复盘等，只生成建议列表/通知（不执行破坏操作）；可规则为主+AI可选摘要；返回/存建议；不自动删改。
+  2. AI 标记/来源/人写保护/审计/反馈：
+     - 所有 AI 生成内容带 `ai_generated` 元数据（prompt_id/version/model/provider/created_at/source_ids/usage/cost/ai_invocations id 等）并可通过 API/页面看到“AI 生成”标记/来源；AI 草稿与人写字段分离（Review 模板/API 返回包含 ai_draft/ai_meta、人写字段不变；测试修改后仍保护）。
+     - 审计：每次调用经 P4A Gateway 记录 ai_invocations（owner_id/actor_id/prompt/模型/tokens/cost/source_refs）；可查询（`AIGateway.list_invocations(owner)`/`GET /api/v1/ai/invocations` owner 过滤）；反馈（有用/无用）可记录（如 ai_feedback 表/ai_invocations metadata 或独立 feedback API/字段）；API/`GET /api/v1/ai/invocations` 可选。
+     - `ai.enabled=false` 或 provider 不可用/缺 key：所有工作流不崩溃、返回 disabled/unavailable/fallback（上卷/预备可用规则降级；陪练/分类提示不可用）；人工流程完整可用。
+     - 外部内容（capture/tech radar 等）标记 untrusted 传入 ContextBuilder；提示注入防护由 ContextBuilder/Prompt 说明并测试（不执行外部指令）；写操作/工具不使用未确认写工具。
+  3. UI/API/CLI 接入（最小完整可用，遵循登录/CSRF/owner，AI 空间只读可见）：
+     - API：`POST /api/v1/reviews/{period_or_id}/ai/prepare`（或 `/periods/.../ai/prepare`）、`POST /api/v1/reviews/{id}/ai/coach`（message/history）、`POST /api/v1/periods/{id}/ai/rollup`、`POST /api/v1/captures/ai/classify`、`POST /api/v1/periods/{id}/ai/plan-suggest`、`GET /api/v1/ai/suggestions` or `GET /api/v1/ai/invocations` / feedback 端点；响应包含 ai_draft/suggestions/ai_generated/source/error/disabled 状态；owner 隔离、AI 空间只读/写拒绝、未登录 401。
+     - 页面：复盘页显示 AI 草稿区（“AI 草稿（未采纳）”+来源 + 采纳/忽略按钮/重新生成按钮）、陪练区（输入问题/显示回答/历史/AI 标记）；首页/计划区显示 AI 计划建议（采纳后创建 PlanItem）；捕获页显示分类建议/采纳（不自动改）；上卷页显示草稿/覆盖率/过期；AI 状态/审计/反馈最小显示；表单走 CSRF/登录；模板中文简洁复用现有样式。
+     - CLI：`task-center review prepare --week <key>`（或等价）、`task-center ai ...` 可选；至少 API/页面可用；现有 `review prepare`/P3B cadence 调用 AI workflow when available?（P3B CLI review prepare 可能已存在，可接入 AI draft；若无新增）。
+  4. 测试（新增 tests/unit/test_ai_workflows.py / tests/api/test_ai_workflows_api.py / mock provider）：
+     - mock gateway/provider 测试：周复盘预备生成四栏草稿+来源+ai_generated、不覆盖人写字段、重新生成/采纳/忽略；陪练问答/保存/不直接写 output；上卷草稿含覆盖率/缺口、不覆盖人工/过期/重新生成、无 AI 规则降级；捕获分类建议不自动改/去重建议不删除；计划建议不自动创建 PlanItem，人工确认后创建；维护提醒只建议；ai.enabled=false/缺 provider/失败降级；审计 ai_invocations 记录/owner 过滤/反馈；untrusted 内容标记/提示注入测试；API owner 隔离/AI 空间只读/CSRF；页面包含 AI 草稿/标记/来源/按钮；现有 812 tests 全绿（适配无变化或按需更新 helper）。
+  5. 文档 README/docs/AI/ADR 更新工作流/AI 标记/人写保护/隐私/降级/反馈；最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 3.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

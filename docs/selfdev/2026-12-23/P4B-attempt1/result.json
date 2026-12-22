@@ -1,0 +1,11 @@
+{
+  "task": "P4B-attempt1",
+  "traceId": "run-20261222200844-f460cf",
+  "outcome": "aborted",
+  "turns": 67,
+  "costUsd": 3.033826,
+  "latencyMs": 1261563,
+  "verification": "archived superseded attempt",
+  "accepted": false,
+  "note": "initial P4B attempt: 14 mypy errors; fixed by P4Bb"
+}

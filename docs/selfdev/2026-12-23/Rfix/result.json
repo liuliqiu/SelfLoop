@@ -1,0 +1,21 @@
+{
+  "task": "Rfix",
+  "traceId": "run-20261222213650-9da781",
+  "outcome": "aborted",
+  "turns": 26,
+  "tokens": {
+    "input": 1751396,
+    "output": 24028
+  },
+  "costUsd": 0.522821,
+  "latencyMs": 131898,
+  "preEstimate": {
+    "source": "rules",
+    "difficulty": 4,
+    "expectedTurns": 23,
+    "expectedCostUsd": 0.2113855,
+    "expectedLatencyMs": 232418
+  },
+  "verification": "uv sync --all-groups && uv run pytest -q (827 passed); ruff check/format; mypy src scripts",
+  "accepted": true
+}

@@ -1,0 +1,39 @@
+id: selfdev-20261223-p5b-packaging-ci
+kind: feature
+difficulty: 4
+input: |
+  在 SelfLoop 实现 P5B：开源打包/CI/隐私安全文档/样例数据/全新安装冒烟。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $1.8。
+
+  前置：820 tests 全绿；SelfLoop 是旧 task_center 迁移重构版，包/模块/CLI 仍名 `task-center`/`task_center` 兼容；MIT LICENSE 已存在；P5A 已把个人插件 garmin/visuals/tech-radar 及 automation/review/capture/assistant/health-review 抽到 `plugins/`；README 已有安装运行说明；`pyproject.toml`、`.gitignore`、`plugins/template/`、`plugins/example/` 已存在（先读）。不要修改 `docs/selfdev/` 下已有归档，不要提交 var/本地数据/密钥。不要发真实网络请求/真实 AI 调用。预算上限 $1.8。
+
+  要求：
+  1. 包元数据/安装（`pyproject.toml`）：项目名/描述/关键词/classifiers 更新为 SelfLoop（保留 distribution/console script `task-center` 兼容；包名若改为 selfloop 需谨慎，保留 `task_center` 导入包名与 `task-center` CLI，避免破坏现有导入/测试；至少 description/readme/license/authors/urls 等完善；核心依赖不强制个人集成依赖，如已有可选依赖保留/整理 optional-dependencies；版本号合理）。检查 `uv sync --all-groups` 与 `uv run task-center --help` 可用。
+  2. 全新安装/启动冒烟（在 `/tmp` 临时目录，不污染仓库）：用 `git archive HEAD` 或临时目录复制（不含 .venv）做一次干净安装：`uv sync --all-groups`（可用环境已有缓存）、`uv run pytest -q`（全绿，记录最终测试数）、以及启动服务/冒烟：用独立临时 `TASK_CENTER_DATA_DIR`/数据库（查看 config 如何指定 data dir/env）+ 非冲突端口启动 `uv run task-center serve`（或等价 CLI，查看实际命令；后台启动等待 `/health` 返回 200 后 kill），并验证登录页 `/login` 返回 200。如测试中已有 TestClient 冒烟可补充脚本/文档但必须真实执行一次启动冒烟；把冒烟命令/结果写进 README 或 docs（不要写死个人路径）。临时目录用完删除。
+  3. CI：新增/完善 `.github/workflows/ci.yml`：checkout、安装 uv（astral-sh/setup-uv）、`uv sync --all-groups`、`ruff check .`、`ruff format --check .`、`mypy src scripts`、`pytest -q`（可加 architecture tests 同 pytest）。Python 版本与 pyproject requires-python 一致，缓存合理；本地无法跑 GitHub Actions，确保 YAML 合法可读、命令与本地一致。
+  4. 开源文档：
+     - 新增 `CONTRIBUTING.md`：开发环境（uv）、运行测试/静态检查、插件开发（指向 docs/plugins.md + plugins/template/）、架构约束（ADR/owner 隔离/插件化/不直接 import 个人模块/不绕开 owner 过滤）、提交/PR 规范。
+     - 新增 `PRIVACY.md`：本地/自托管数据（SQLite/var 上传/健康/视觉等）、AI provider 仅发送构建的上下文（最小必要/来源引用/untrusted）、API key 只从 env/本地配置不存仓库、审计 ai_invocations 与删除、无遥测/不向第三方上传除非配置 provider、备份/删除数据指引。
+     - 新增 `SECURITY.md`：支持版本、漏洞报告方式（私下报告/不要公开 issue 细节）、自托管部署安全（HTTPS 反向代理、session/CSRF/API token 管理、默认 admin 初始化/改密、不暴露到公网无认证、插件非沙箱仅安装可信插件、AI prompt 注入/外部内容 untrusted、个人插件可选禁用）。
+     - 更新 `README.md` 快速开始（克隆、uv sync、初始化/登录管理员流程、启动、CLI、测试、插件、AI 配置概览、可选个人插件说明、开源文档链接）；确保安装运行指导切实可行（以本次真实冒烟为准）；测试数更新为最终数字。
+  5. 样例数据/仓库卫生：
+     - 提供不含真实数据的样例/演示说明或 `examples/` 样例（如示例插件配置/样例 capture/复盘 JSON 或 seed 文档/脚本，明确标注虚构；可选 `task-center demo-seed` 之类，若做需测试；不要包含真实健康/Garmin/个人数据/真实 URL token）。
+     - 检查并更新 `.gitignore`，确保 `var/`、`.env`、本地 db、个人数据/密钥、缓存不进入 git；扫描 `git ls-files` 确认无真实密钥/个人数据/var 文件（测试用假值可保留）；如发现已跟踪的个人数据/敏感文件，报告并处理（但不要动 docs/selfdev 归档）。`plugins/template/` 确保可直接复制开发（README/docs/plugins.md 提到）。
+  6. 测试：如有新代码（如 demo seed/CI lint 测试/仓库卫生测试）需测试；新增 `tests/unit/test_repo_hygiene.py` 或测试脚本验证 `.github/workflows/ci.yml` 存在且包含关键命令、CONTRIBUTING/PRIVACY/SECURITY 存在、README 引用、gitignore 关键项、plugins/template 可加载（已有则复用）、无真实密钥模式（仅检查明显敏感文件名/密钥模式，不误报测试假值）。现有 820 tests 全绿；最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件；注意 ruff check 可能扫描新脚本）。完成后列出改动文件 + 冒烟命令与结果 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 1.8
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

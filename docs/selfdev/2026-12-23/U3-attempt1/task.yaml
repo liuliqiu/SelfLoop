@@ -1,0 +1,40 @@
+id: selfdev-20261223-u3-review-ownership
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 U3：复盘/链接/上传等剩余数据归属隔离 + AI 空间只读可见覆盖。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $3.0。
+
+  前置：U1 认证 + U2 自动化核心归属隔离已完成（683 tests 全绿，schema v7，`services/access.py` 有 `can_view_space/can_write_space` 等 helper；users表含 type/created_by；`api/deps.py` current user；`storage/db.py` 支持 v5/v6/v7 迁移）。先读 `services/access.py`、`api/deps.py`、`storage/db.py`、`storage/models.py`、`services/planner.py`、`planner_summaries.py`、`planner_metrics.py`、`links.py`、`uploads.py`、`api/app.py`、`api/routes.py`、`tests/auth_helpers.py` 及 U2 的 owner 隔离测试模式。
+
+  要求：
+  1. Schema v8 迁移（兼容 v7/v6/v5，旧数据归默认 admin）：
+     - `planner_entries`、`planner_summaries`、`planner_meta`、`links` 增加 `owner_id`（NOT NULL/index）与 `actor_id`；旧数据回填默认人类 admin（可复用 U2 的默认 admin helper）；复合唯一/主键调整：`planner_summaries` 的 unique(period_start,period_end) → unique(owner_id, period_start, period_end)；`links` unique(url,source) → unique(owner_id,url,source)；`planner_meta` 主键/唯一改为 `(owner_id, key)`（或等价复合唯一，SQLite 重建表/迁移，保持数据）。
+     - 可选：`uploads` 文件元数据表（id/owner_id/actor_id/name/relative_path/size/mtime/created_at）用来记录归属；若用文件系统目录布局则也要有查询/校验依据；旧 upload_dir 文件归默认 admin（可迁移到其空间目录或兼容读取，测试覆盖新上传隔离）。
+     - schema_meta 更新到 8；旧 v5/v6/v7 都可 migrate 启动。
+  2. 服务/API/页面/CLI 按当前用户 owner 过滤（人类只能自己空间 + 自己创建的 AI 空间只读；其他人类/admin 不可见；AI token 仅 own space；写仅 owner）：
+     - `planner.py`（entries CRUD/move/list_week/tag_options/week_view/build_weekly_content 等）、`planner_summaries.py`（standalone/weekly generate/list roots/children/detail/update/delete/parent plan/append/verify/ensure_previous...）、`planner_metrics.py`（提取/校验/collect metrics 与 owner 数据）、`services/links.py`（create/list/get/click stats；代理 `/l/{id}` 点击需要登录还是公开？`/l/{id}` 是报告链接代理应保持可公开跳转（否则周报链接失效）但点击/列表管理需 owner 过滤；明确并测试）、`uploads.py`（上传 Markdown 保存到 owner 空间目录，如 `var/spaces/<owner_id>/uploads` 或等价；列表只显示当前用户空间；上传路径/名称/大小/realpath 校验不变；旧全局 upload_dir 默认 admin 兼容；AI 空间上传 owner=AI；人类查看 AI 空间上传只读、不可删/传）。
+     - API/页面：`/api/v1/links*`、页面 `/planner*`、`/summaries*`、`/links`、`/uploads*` 等全部 auth + owner 过滤；越权 404/403；当前用户列表/创建 owner 正确；人类查看自己创建的 AI 空间数据只读（GET 页面/列表可读，POST 写 403/404）；其他人类/admin 看不到；AI token 只能 own space。
+     - `services/planner_summaries` 与 `review_sections`/health provider 的 owner 上下文：周总结默认 provider（health）读取的数据路径/owner 需要传 owner/dir 参数或至少不跨 owner 泄漏；若 health 文件仍全局路径，至少 ensure owner-specific review 只引用该 owner 的数据或按当前 owner 目录（如 `var/spaces/<owner_id>/health` 兼容回退默认 admin），并测试 A/B 周总结不串数据。
+     - `results.py`/artifacts/visuals/health 文件全局共享部分：明确处理/文档说明（本任务重点是 DB 表 + uploads 归属；若容易可按 owner 分目录，否则文档列出共享只读遗留并确保 DB 数据不泄漏；不要暴露其他 owner 的 DB 内容）。
+  3. 迁移旧数据：旧 v7 DB 有单 admin 数据，迁移到 v8 后管理员仍看到全部旧数据；新建用户 B 看不到；测试覆盖新旧 DB。
+  4. 测试（新增 tests/unit/test_ownership_review.py / tests/api/test_isolation_review.py 或扩展）：
+     - A/B 用户 planner entries/summaries/links/uploads 互不可见/不可改/不可删/不可看详情/不可生成/不可追加/不可上传同一目录（文件路径隔离）；A 创建 AI agent，可只读查看其 planner/summaries/links/uploads（GET/详情可读，POST/PUT/DELETE 403/404），B/admin 不可见；AI token 只读/写自己空间；A 不能看 B 的 AI 空间；旧数据归 admin；schema v5/v6/v7→v8 迁移测试；周总结默认 health provider 不串 owner；现有 683 tests 适配更新全绿。
+  5. 文档 README/ADR-004/005 更新归属隔离实现状态、上传目录布局/遗留共享路径说明；最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（注意清理临时文件）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 3.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

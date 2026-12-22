@@ -1,0 +1,39 @@
+id: selfdev-20261223-p3b-period-review-ui
+kind: feature
+difficulty: 4
+input: |
+  在 SelfLoop 实现 P3B：Period/Review/Capture/Plan UI + 周复盘节奏（周日预备、+3 天宽限、补课/跳过）+ 边界/日历页面。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $2.5。
+
+  前置：P3A 已完成（743 tests）：`services/periods.py`、`reviews.py`、`captures.py`、`rollup.py`、`period_migration.py`、`api/period_routes.py`（Period/Review/Capture/Evidence/PlanItem/BoundaryDecision/Rollup services + JSON API）；旧 planner/summaries 页面保留；U1 auth/owner、P2D review/capture/assistant 插件。先读 `services/periods.py`/`reviews.py`/`captures.py`/`rollup.py`、`api/period_routes.py`、`api/app.py`、`api/pages.py`、`web/templates/base.html`/`home.html`/`planner.html`/`summaries.html`、`plugins/review/`、`plugins/capture/`、`tests/auth_helpers.py`、`tests/api/test_planner_pages.py`、`test_period_api.py`。
+
+  要求（最小完整可用 UI/流程，保持旧页面/测试/URL 兼容；新页面通过登录/CSRF/owner 过滤，人类只能自己空间，AI 空间只读可见；路由可挂在 review/capture 插件或 core，但遵循插件运行时）：
+  1. 新页面路由（建议 `/periods`/`/periods/{kind}/{key}` 或复用合理 URL；页面与 JSON API 均可；确保导航/links 在 base/home 添加，插件禁用行为合理）：
+     - **本周期首页**（登录后首页或 `/` 显示）：当前周卡：周期 key/范围、Intent（或提示）、已捕获证据/收件箱数量、复盘状态（未准备/draft/待确认/已确认/跳过）、下周期倒计时（简单日期计算）；上卷面包屑 周→月→季→年（+ 多年块）可点击；快速捕获表单（粘贴链接/文件/文本 → 创建 capture，归属当前用户）；最近请求/交付入口/AI 建议占位（如 P4 未做显示“AI 建议（待 P4）”）；保留旧 dashboard 链接/内容不破坏。
+     - **复盘页**（周期详情/编辑页）：显示周期信息/面包屑/状态；Intent 文本；输入区（证据列表/快照/关联 capture/run/upload/健康等 + 一句话“我获得了什么”）；输出区（人写 output_text + AI 线索占位区，不覆盖人工）；改变区（change_did 做了：plan items 结果/证据；change_self 自身反思人写）；下一步区（next_steps/未完成 plan items/下周期重点）；操作：保存草稿、确认（确认时调用 service 快照 evidence）、跳过、生成/重新生成上卷草稿（父周期）、关联/添加 evidence/capture、管理 plan items；错误/CSRF/owner 处理。
+     - **收件箱/捕获页**：当前用户 capture 列表（按来源/状态分组/筛选）、新建/编辑/归档/关联周期、转成 Evidence；支持 manual/link/text/file/upload 等来源标注；AI 分类占位（P4 后接入）。
+     - **周期日历/时间线页**：周/月/季/年/多年块列表与切换/选择周；创建 multi_year 块表单（3/4/5 年 + anchor 起始年）；显示父/子关系、状态、覆盖率（如已有 review）；边界归属设置入口（跨月周 prev/next 决定、重置默认）；保存后调用 boundary service；覆盖/缺口显示。
+     - **周复盘节奏/补课**：service/CLI/路由：`review prepare`（或 CLI/页面按钮/访问触发）为指定周创建/预备 Review 草稿（无 AI 时规则草稿/空白草稿+证据摘要；AI 草稿由 P4B 填，不阻塞）；周日/周一前/+3 天宽限状态显示（基于当前日期计算提示/逾期标记；不做每日弹窗/红点）；漏几周补课页面/列表：按周批量生成草稿（一周一卡/列表）、一次确认多周或显式 skipped；`skipped` 无惩罚无红点；下周期继续正常；提供 CLI（如 `task-center review prepare --week ...`）或 API/页面按钮 + 测试；确保 P3A service 可复用。
+  2. 旧 `/planner`、`/summaries*` 页面/API/现有 tests 全部保持可用/通过（可保留旧页面，在新 UI 导航中加新入口；如重定向要兼容旧测试）；旧数据/owner 隔离/登录 CSRF 保持。
+  3. 测试（新增 tests/api/test_period_pages.py 等；可在 plugins/review tests 补）：
+     - 登录后访问首页/复盘/收件箱/日历页面含关键内容（周期/状态/意图/证据/四栏/快速捕获/面包屑）；未登录跳登录/隔离；
+     - 表单操作（CSRF 通过）创建 capture→转 evidence；保存 review→确认→状态/快照；skip；plan item CRUD/状态；boundary decision 设置/重置在页面可见；multi_year 创建与显示；补课/批量确认/skip 流程；周节奏状态函数单测（周日预备/周一前/+3宽限/过期）；
+     - 旧 planner/summaries/period_api tests 全绿；owner A/B 隔离 & AI 空间只读可见；现有 743 tests 适配后全绿。
+  4. 文档 README/docs（新页面/命令/周期流程/补课说明）；验证 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 2.5
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

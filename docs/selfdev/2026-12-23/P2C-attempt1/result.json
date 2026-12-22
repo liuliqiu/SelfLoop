@@ -1,0 +1,11 @@
+{
+  "task": "P2C-attempt1",
+  "traceId": "run-20261222180249-ebda9d",
+  "outcome": "aborted",
+  "turns": 66,
+  "costUsd": 3.050982,
+  "latencyMs": 1174373,
+  "verification": "archived superseded attempt",
+  "accepted": false,
+  "note": "initial P2C attempt: default automation JobHandler not loaded in unit tests; fixed by P2Cb"
+}

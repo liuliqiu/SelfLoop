@@ -1,0 +1,40 @@
+id: selfdev-20261223-p2c-automation-plugin
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 P2C：将自动化领域（scripts/tasks/runs/schedules 的服务入口/API/页面/CLI）抽成真正的一方可选插件。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $3.0。
+
+  前置：P2A/P2B 已完成插件运行时（`plugin_runtime.py`、`plugins.py`、`plugins/example/`、`plugins/template/`、`plugins/health-review/`；支持 APIRoute/CLICommand/UISlot/JobHandler/ReviewSectionProvider/EventBus 等；`api/app.py` create_app 加载插件；`cli/main.py`；715 tests 全绿）。U1-U4 已实现认证/归属隔离/AI 请求投递（所有路由/页面有 auth/owner 过滤）。当前 automation 相关：`services/scripts.py/tasks.py/runs.py/schedules.py`、`api/routes.py`（/api/v1 scripts/tasks/runs/fs?）、`api/app.py` 页面 `/scripts*` `/tasks*` `/runs*`、`web/templates/{scripts,tasks,runs,run_detail,script*,task*,run*,base}.html`、`cli/main.py`（是否涉及 run 等命令；现有 CLI 主要是 user/token/plugin/health 等，保留兼容）。先读这些 + plugin runtime/example + tests。
+
+  要求：
+  1. 创建一方内置插件 `plugins/automation/`（或等价 entry point 插件包，按 P2A 发现/加载约定）：plugin.toml（id `automation`、version/api_version、entrypoint 指向 plugin.py）默认启用；plugin.py 通过 PluginContext 贡献自动化相关：
+     - API 路由：现有 `/api/v1/scripts/*`、`/api/v1/tasks/*`、`/api/v1/runs/*`、相关 commands/parse?（`/api/v1/commands/parse` 属于 autom 命令解析可留 kernel 或随 automation；至少 scripts/tasks/runs 路由全部由插件注册，URL/行为/认证/owner 过滤/状态码/响应 schema/测试完全不变）；可注册 APIRouter 到 app 或插件贡献路由机制（按 P2A API）。
+     - 页面路由：`/scripts*`、`/tasks*`、`/runs*`（含 import/edit/run/schedule/archive/duplicate/rerun 等所有现有页面）由插件注册；模板/静态仍可复用；UI slot/nav 项由插件贡献（启用时导航含脚本/任务/运行；禁用时无对应入口且页面 404）。
+     - JobHandler：automation 默认 `automation.argv` JobHandler 注册由 automation 插件负责（scheduler 启用 automation 插件时正常触发 Task cron；plugin 禁用时无 automation handler — 调度 tick 对 automation schedules 安全跳过/报错不崩溃；核心仍提供 JobHandlerRegistry/Executor/调度机制）。
+     - CLI（如现有有涉及 scripts/tasks/runs 命令，挂插件；若 CLI 只管理 user/token/plugin/health 则无需新增，保持现有命令兼容）。
+     - 服务模块可留在 `task_center/services/` 供插件 import（或迁移到插件包；若移动则保留兼容导入/文档；关键是核心 app/CLI/路由不直接 import/注册 automation 页面/路由/CLI，仅通过插件加载；`api/routes.py`/`api/app.py` 保留 kernel 部分如 commands/fs/links/planner/collab/auth/plugin 等）。
+  2. 核心与禁用：
+     - 启用 automation（默认）时全部现有 URL/页面/API/CLI/测试行为不变（715+ tests 全绿，含 U1-U4 隔离/请求测试）。模板/页面依赖 owner/current user 仍正确。
+     - 禁用 automation 插件后：核心 `/health`、`/login`、`/plugins`?、`/api/v1/plugins`、用户/认证、请求/投递/AI 空间、planner/links/uploads 等仍正常启动与工作；`/scripts* /tasks* /runs*` 页面与 `/api/v1/scripts|tasks|runs*` 返回 404（或明确不存在，不 500），导航不显示脚本/任务/运行入口；调度器 tick 不因 automation schedules 崩溃（安全跳过/错误记录）；重新启用恢复全部功能（可在测试中通过配置/环境启用禁用/重新创建 app/CLI 验证）。注意默认测试必须启用 automation 以保持旧测试全绿；提供一个测试场景禁用验证核心可启动（如临时 config 禁用 automation；可能需要调整旧测试 conftest/helper 默认配置）。
+     - 插件加载失败/卸载/失败隔离测试：automation 插件禁用不影响其他插件（health-review/example）；`task-center plugin list` 显示 automation；doctor 正常。
+  3. 架构守卫测试：核心模块（如 `api/routes.py`/`api/app.py` 非插件注册逻辑、`plugin_runtime.py`、`core services`）不得直接 import/硬编码 automation 页面/路由；可以允许 services/scripts 等被插件 import（或移动）；加静态 AST/import 测试断言 `api/app.py` 不直接注册 /scripts|tasks|runs 页面或 import automation 路由；`api/routes.py` 中自动化的 router 移入插件或条件注册；核心无 automation 插件启动测试。
+  4. 文档：更新 README/docs/plugins.md/ADR-002（内置插件列表 automation；如何启用/禁用；核心保留哪些；旧导入兼容说明）。确保 `task-center plugin list` 等命令在默认启动看到 automation。
+  5. 测试：启用时现有 715+ tests 全绿；新增无 automation 插件核心启动/登录/health/请求投递/plugins 页面正常 + automation 页面/API 404 + 导航不显示 + 调度安全跳过测试；重新启用后可用；架构守卫测试；`plugin list/info` 状态；验证 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 3.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

@@ -1,0 +1,11 @@
+{
+  "task": "P3B-attempt1",
+  "traceId": "run-20261222191113-4f9fd7",
+  "outcome": "aborted",
+  "turns": 69,
+  "costUsd": 2.52922,
+  "latencyMs": 1582666,
+  "verification": "archived superseded attempt",
+  "accepted": false,
+  "note": "initial P3B attempt: placeholder capture plugin test outdated; fixed by P3Bb"
+}
