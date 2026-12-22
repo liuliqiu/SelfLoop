@@ -1,6 +1,6 @@
 # ADR-002：插件 SPI、贡献点集合与启停隔离
 
-- 状态：已接受（P0，最小版）
+- 状态：已接受（P0/P1 最小缝已落地；P2A 插件运行时已落地，见 §2.10）
 - 日期：2026-12-21
 - 相关：[ADR-001](ADR-001-domain-boundaries.md)、[docs/planning/规划输入说明.md](../planning/规划输入说明.md) §4.4–§4.7、§12.2–§12.3
 
@@ -123,6 +123,20 @@ config_schema = "review"
   - 配置 `[plugins]`：可选 `enabled` 白名单、`disabled` 列表、`[plugins.<id>].enabled` 覆盖；env `TASK_CENTER_PLUGINS_ENABLED`/`TASK_CENTER_PLUGINS_DISABLED`（逗号分隔）；缺省保持旧行为。
   - CLI：`task-center plugin list [--json]`、`task-center plugin info <id> [--json]`、`plugin enable/disable <id>`（仅当前内存态并提示配置写法）；`doctor` 输出插件统计、错误与禁用提示，无插件时正常。
 - 边界：本地清单只解析不导入插件代码；entry point 仅解析清单对象；不迁移/不自动挂载贡献点/不宣称沙箱/不从 Web 安装。详见 [docs/plugins.md](../plugins.md)。
+
+### 2.10 P2A 落地：插件运行时、贡献点、事件总线与迁移登记
+
+- 模块 `task_center.plugin_runtime`：`PluginRuntime`、`PluginContext`、`MigrationRegistry`、`load_runtime`。
+  - 真实加载本地 `plugins/<id>/plugin.toml` + 相邻 `plugin.py`（相对路径或点分模块）与 entry points（group `task_center.plugins`，支持返回 manifest 对象或带 manifest/register 的类/实例）；无入口代码的清单保持 `loaded: false`。
+  - 生命周期：`register(ctx)`（同步推荐；awaitable best-effort），可选 `unload()`/`shutdown()`；启用/禁用/卸载时撤销全部贡献点。
+  - 贡献点：`register_job_handler`（接入 `jobs` registry，scheduler 直接调用）、`register_review_section_provider`（接入 `review_sections`，参与周总结）、`register_cli_command`（`task-center` 动态子命令，禁用后消失）、`register_api_router`/`register_api_route`（挂载到 FastAPI app，禁用后 404）、`register_ui_slot`（`nav` 槽位渲染到 `base.html`，其它槽位可查询）、`subscribe_event`/`emit_event`（自动取消订阅）、`register_migration`。所有贡献点带 `plugin_id` 所有权；重复/冲突记录错误并跳过。
+  - 失败隔离：坏清单、坏模块、`register` 抛错、迁移登记失败均记录并禁用该插件，不影响其他插件与核心启动。
+- 事件总线 `task_center.services.events`：`EventBus`（subscribe/emit/unsubscribe/unsubscribe_owner/errors）、模块级 `get_event_bus`/`subscribe_event`/`emit_event`/`clear_event_bus`；同步/async 回调兼容，订阅者异常隔离记录。内核发出 `plugin.loaded/unloaded`、`request.created/status_changed/delivered`、`delivery.created`。
+- 迁移登记：新增 `plugin_migrations(plugin_id, version, applied_at, note)` 表（`create_all` 自动兼容旧库，无需提升 `schema_version`）；加载启用插件时登记清单版本与插件声明的迁移版本；`apply_migrations` 幂等，重复启动跳过。
+- 启停：`PluginsConfig.state_overrides` 读取 `<data_dir>/plugins-state.json`（CLI `plugin enable/disable` 写入，最高优先级，兼容旧配置）；`PluginRegistry` 记录 `loaded`/`entry_point_name` 并支持 `mark_loaded`/`mark_failed`。`create_app` 构造时加载启用插件，lifespan 内打开 DB 后登记迁移并在关闭时卸载；CLI 惰性加载启用插件命令并感知状态变化。
+- CLI/doctor：`plugin list/info` 显示真实 `status`/`loaded`/`error` 与运行时贡献；`plugin enable/disable` 持久化；`doctor` 显示已加载/错误/禁用插件与提示。
+- 示例：`plugins/example` 更新为可加载插件（JobHandler/ReviewSectionProvider/CLI/API/UI/Event）。文档见 [docs/plugins.md](../plugins.md)。
+- 边界：不宣称沙箱；不提供 Web 安装；不拆现有模块为独立插件包。
 
 ## 3. 后果
 

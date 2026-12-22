@@ -19,6 +19,7 @@ from task_center.config import Config
 from task_center.errors import ForbiddenError, NotFoundError, ValidationError
 from task_center.services import access, uploads
 from task_center.services.auth import AuthUser
+from task_center.services.events import emit_event
 from task_center.storage.db import Database
 from task_center.storage.models import Delivery, DeliveryCopy, User
 from task_center.timeutil import now_iso
@@ -155,6 +156,16 @@ async def deliver(
         session.add(copy)
         session.add(delivery)
         await session.commit()
+    emit_event(
+        "delivery.created",
+        {
+            "delivery_id": delivery_id,
+            "copy_id": copy_id,
+            "kind": clean_kind,
+            "source_owner": source.id,
+            "target_owner": target.id,
+        },
+    )
     return {
         "delivery": delivery_dict(delivery, copy),
         "copy": copy_dict(copy),

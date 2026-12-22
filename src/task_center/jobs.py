@@ -121,6 +121,11 @@ class JobHandlerRegistry:
             raise ValueError("JobHandler id 不能为空")
         self._handlers[clean] = handler
 
+    def unregister(self, handler_id: str) -> bool:
+        """Remove a handler if present (used when a plugin is unloaded)."""
+
+        return self._handlers.pop(handler_id, None) is not None
+
     def get(self, handler_id: str) -> JobHandler | None:
         return self._handlers.get(handler_id)
 
@@ -157,6 +162,10 @@ def get_job_handler_registry() -> JobHandlerRegistry:
 
 def register_job_handler(handler_id: str, handler: JobHandler) -> None:
     get_job_handler_registry().register(handler_id, handler)
+
+
+def unregister_job_handler(handler_id: str) -> bool:
+    return get_job_handler_registry().unregister(handler_id)
 
 
 def get_job_handler(handler_id: str) -> JobHandler | None:

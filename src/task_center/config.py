@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import tomllib
 from dataclasses import dataclass, field
@@ -63,6 +64,11 @@ class PluginsConfig:
     disabled: tuple[str, ...] = ()
     overrides: dict[str, bool] = field(default_factory=dict)
     configs: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Runtime enable/disable state persisted by ``task-center plugin enable/disable``
+    # in ``<data_dir>/plugins-state.json``.  Highest precedence but optional so
+    # legacy configurations and direct ``PluginsConfig(...)`` construction stay
+    # compatible.
+    state_overrides: dict[str, bool] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -177,7 +183,32 @@ def _plugin_id_list(value: Any, label: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(item.strip() for item in value if item.strip()))
 
 
-def _load_plugins_config(section: dict[str, Any]) -> PluginsConfig:
+PLUGIN_STATE_FILENAME = "plugins-state.json"
+
+
+def read_plugin_state(data_dir: Path) -> dict[str, bool]:
+    """Read persisted per-plugin enable/disable state (tolerant of missing/broken)."""
+
+    path = data_dir / PLUGIN_STATE_FILENAME
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    entries = raw.get("plugins", raw)
+    if not isinstance(entries, dict):
+        return {}
+    state: dict[str, bool] = {}
+    for key, value in entries.items():
+        if isinstance(key, str) and isinstance(value, bool):
+            state[key] = value
+    return state
+
+
+def _load_plugins_config(section: dict[str, Any], data_dir: Path | None = None) -> PluginsConfig:
     enabled = _plugin_id_list(section.get("enabled", []), "plugins.enabled")
     disabled = _plugin_id_list(section.get("disabled", []), "plugins.disabled")
     overrides: dict[str, bool] = {}
@@ -202,7 +233,14 @@ def _load_plugins_config(section: dict[str, Any]) -> PluginsConfig:
     if env_disabled is not None:
         extra = [item.strip() for item in env_disabled.split(",") if item.strip()]
         disabled = tuple(dict.fromkeys([*disabled, *extra]))
-    return PluginsConfig(enabled=enabled, disabled=disabled, overrides=overrides, configs=configs)
+    state_overrides = read_plugin_state(data_dir) if data_dir is not None else {}
+    return PluginsConfig(
+        enabled=enabled,
+        disabled=disabled,
+        overrides=overrides,
+        configs=configs,
+        state_overrides=state_overrides,
+    )
 
 
 def _load_ai_config(section: dict[str, Any]) -> AiConfig:
@@ -419,7 +457,7 @@ def load_config(
         raise ConfigError("health.data_dir 必须是非空字符串")
     health = HealthConfig(data_dir=_resolve_path(project_root, health_dir_value))
 
-    plugins = _load_plugins_config(_toml_section(data, "plugins"))
+    plugins = _load_plugins_config(_toml_section(data, "plugins"), data_dir)
 
     log_level = str(core.get("log_level", "INFO")).upper()
     open_browser = bool(server.get("open_browser", True))

@@ -1,104 +1,161 @@
-# 插件最小骨架（P2 起步）
+# 插件开发指南（P2 插件运行时）
 
-本页说明 P2 起步落地的最小插件清单/注册表骨架（模块 `task_center.plugins`）。
-它只负责**发现、校验清单、依赖排序、启停、失败隔离**，不把现有模块拆成独立插件包，也不改变现有配置键、CLI、URL 或行为。
+本页说明 Task Center 的插件运行时：发现 → 校验清单 → 依赖排序 → 真实加载 Python 入口 → 注册贡献点 → 迁移登记 → 启停 → 卸载撤销 → 失败隔离。
 
-> **不宣称沙箱**：进程内 Python 插件是受信任代码。清单中的 `capabilities` 仅用于展示/审计，不构成权限边界；插件可以访问进程内一切资源。不受信任的扩展应走未来的子进程/独立服务（不在当前范围）。
+> **不宣称沙箱**：进程内 Python 插件是受信任代码。清单中的 `capabilities` 仅用于展示/审计，不构成权限边界；插件可以访问进程内一切资源。不受信任的扩展应走子进程/独立服务（不在当前范围）。Web 端**不提供**任意插件安装，所有插件必须显式放置/启用。
 
-## 发现方式
+## 1. 发现方式
 
-`PluginRegistry.discover()` 会扫描两个来源，均无需额外依赖：
+`PluginRegistry.discover()`（运行时由 `PluginRuntime.load_all()` 触发）扫描两个来源：
 
-1. **本地 `plugins/` 目录**（项目根下，即 `config.project_root / "plugins"`）：
-   - `plugins/<id>/plugin.toml`（推荐，一个插件一个目录）
-   - `plugins/*.toml`（单文件清单）
-2. **Python entry points**：group `task_center.plugins`（在插件包 `pyproject.toml` 中声明
-   `[project.entry-points."task_center.plugins"]`）。entry point 可指向 `PluginManifest`、映射（TOML 同形 dict）或返回这两者的可调用对象。
+1. **本地 `plugins/` 目录**（`config.project_root / "plugins"`，可用 `plugins_dir` 覆盖以便测试）：
+   - `plugins/<id>/plugin.toml` + 相邻 `plugin.py`（推荐）
+   - `plugins/*.toml` 单文件清单（仅元数据，无入口代码时标记 `loaded: false`）
+2. **Python entry points**：group `task_center.plugins`。entry point 可返回 `PluginManifest`、映射、可调用对象，或直接返回带 `manifest` 属性/`get_manifest()` 与 `register(ctx)` 的插件类/实例。
 
-本地清单不会导入/执行任何插件代码；entry point 只解析清单对象，不调用插件入口。
-Web 端**不提供**任意插件一键安装；所有插件必须显式放置/启用。
-
-## 清单字段（`PluginManifest`）
+## 2. 清单字段（`PluginManifest`）
 
 ```toml
 [plugin]
-id = "example"                # 必填；kebab-case（小写字母/数字/连字符，如 tech-radar）
-name = "示例插件"              # 必填；非空
-version = "0.1.0"             # 必填；semver
-api_version = "1"             # 必填；当前内核只兼容主版本 1（"1" / "1.x"）
-description = "..."           # 可选
-entrypoint = "pkg.mod:Plugin" # 可选；module:attr 形式
-module = "pkg.mod"            # 可选；点分模块路径
-requires = ["base>=1.0"]      # 可选；插件 id，可带 >= <= == > < 版本约束
-enabled = true                # 可选；清单默认启停状态（默认 true）
+id = "example"                  # 必填；kebab-case
+name = "示例插件"               # 必填
+version = "0.1.0"               # 必填；semver
+api_version = "1"               # 必填；当前内核兼容主版本 1
+description = "..."             # 可选
+entrypoint = "plugin.py:Plugin" # 可选；module:attr、module 或 plugin.py[:attr]
+module = "pkg.mod"              # 可选；点分模块路径（等价入口写法）
+requires = ["base>=1.0"]        # 可选；依赖声明
+enabled = false                 # 可选；清单默认启停（默认 true）
 
-[plugin.capabilities]         # 可选；布尔或嵌套表；仅展示/审计，不是沙箱
-storage = true
+[plugin.capabilities]           # 可选；仅展示/审计，不是沙箱
 ui = true
 ai = false
 
-[plugin.contributions]        # 可选；表或数组，原样保留供未来贡献点注册
+[plugin.contributions]          # 可选；表或数组，原样保留供审计/文档
 job_handlers = ["example.run"]
-ui_slots = ["nav.example"]
+review_sections = ["example.weekly"]
+cli_commands = ["example-hello"]
+api_routes = ["/api/v1/plugins/example/ping"]
+ui_slots = ["nav"]
 ```
 
-也接受把字段直接写在清单顶层的扁平写法（无 `[plugin]` 段）。未知字段会被忽略以保持前向兼容。
+也接受字段直接在顶层的扁平写法（无 `[plugin]` 段）。未知字段忽略。
 
-校验失败（`PluginManifestError`）：非法 `id`/`version`/`api_version`、空 `name`、非法 `requires`、非布尔 `enabled`、`capabilities`/`contributions` 类型错误等。
+入口解析规则：
 
-## 配置 `[plugins]`（可选）
+- `entrypoint = "plugin.py:Plugin"` 或 `module = "plugin"` / `entrypoint = "pkg.mod:Plugin"`：
+  - 相对路径 `.py` 或 `plugin.py`：按清单目录 `importlib.util.spec_from_file_location` 加载（模块名带唯一后缀，避免污染）；
+  - 点分模块名：临时把清单目录加入 `sys.path` 后 `importlib.import_module`；
+  - `:attr` 指向类/实例/对象；无 `:attr` 时优先取模块的 `Plugin`，其次模块自身（含 `register`）。
+- 若既无 `entrypoint`/`module` 又无相邻 `plugin.py`：只登记元数据（`loaded: false`），不报错。
+- 加载失败（模块导入错误、`register` 抛错）隔离记录，状态置 `error` 并禁用该插件，不影响其他插件/核心启动。
 
-旧配置不含 `[plugins]` 时行为完全不变。支持的配置：
+## 3. 生命周期约定
+
+入口对象（模块或实例/类）需提供：
+
+- `register(ctx)`：必填。**同步**调用；若返回 awaitable 会以 best-effort 调度（推荐在 `register` 内同步完成注册，不要在 `register` 中做 I/O）。
+- `unload()` 或 `shutdown()`：可选。在禁用/卸载时调用（同步；返回 awaitable 同样 best-effort）。
+- 作为类（如 `class Plugin`）时会无参实例化；作为模块时直接调用模块级 `register`。
+
+启动顺序：`app` 在 `create_app(config)` 中同步发现并加载启用插件（以注册 API 路由/UI slot/CLI），数据库打开后 `lifespan` 调用 `apply_migrations(database)` 幂等登记迁移；关闭时 `unload_all()` 撤销全部贡献点并发出 `plugin.unloaded` 事件。CLI 按当前配置惰性加载启用插件以挂载命令。
+
+## 4. `PluginContext` 与贡献点
+
+每个启用插件收到独立的 `PluginContext`：
+
+- `plugin_id`、`manifest`、`config`（`[plugins.<id>]` 表内容）、`app_config`（全局 `Config`）、`registry`、`db`/`database`（lifespan 打开后可用）
+- `event_bus`（内存 `EventBus`）
+- `migrations`（`register(version, note="")`；也提供 `ctx.register_migration(version, note)`）
+
+贡献点注册 API（均按 `plugin_id` 记录所有权，禁用/卸载时全部撤销）：
+
+```python
+def register(self, ctx):
+    ctx.register_job_handler("example.run", handler)  # -> task_center.jobs registry
+    ctx.register_review_section_provider(provider)  # -> review_sections registry（参与周总结）
+    ctx.register_cli_command("example-hello", callback, help="…")  # -> task-center CLI 子命令
+    ctx.register_api_router(router, prefix="/api/v1/plugins/example")  # FastAPI APIRouter
+    ctx.register_api_route("/api/v1/plugins/example/ping", endpoint, methods=("GET",))
+    ctx.register_ui_slot("nav", {"title": "示例插件", "href": "/example"})  # base.html 导航显示
+    ctx.subscribe_event("request.created", callback)  # 卸载自动取消订阅
+    ctx.emit_event("plugin.example.pinged", {"ok": True})
+    ctx.register_migration(manifest.version, "initial")
+```
+
+约定：
+
+- 重复注册：JobHandler、CLI 命令、ReviewSectionProvider、同 slot 同标题/链接的 UI 条目冲突时记录错误并跳过（不抛异常拖垮插件）；内置 `automation.argv` 与默认健康 `ReviewSectionProvider` 始终优先可用。
+- CLI 命令回调为普通可调用对象（Typer 会按函数签名解析选项）；`register_api_route` 的 `endpoint` 可直接是 async 函数。
+- `register_api_router`/`register_api_route` 在无 FastAPI app 的上下文（如 `plugin list`/`doctor`）中是空操作（不报错）。
+- UI slot `"nav"` 的条目会出现在 `base.html` 侧边导航；其它 slot（如 `"dashboard"`）可通过 `runtime.ui_slot_entries(slot)` 查询。
+- 卸载/禁用：调用 `unload()`/`shutdown()`，撤销 job handler、review provider、CLI 命令、API 路由、UI slot、事件订阅，并更新运行态记录。
+
+## 5. 事件总线
+
+模块 `task_center.services.events`：
+
+- `get_event_bus()` / `subscribe_event(event, cb, plugin_id=...)` / `emit_event(event, payload)` / `clear_event_bus()`
+- `EventBus.subscribe/emit/unsubscribe/unsubscribe_owner/subscribers/errors/clear`
+- 同步回调直接执行；async 回调在有事件循环时 `create_task`、否则 `asyncio.run`；订阅者异常被捕获并记录在 `bus.errors()`，不传播、不影响其他订阅者。
+- 内核实际发出的事件：`plugin.loaded`、`plugin.unloaded`、`request.created`、`request.status_changed`、`request.delivered`、`delivery.created`（插件可订阅，也可用 `ctx.emit_event` 发自定义事件）。
+
+## 6. `plugin_migrations` 表
+
+内核维护的 `plugin_migrations(plugin_id, version, applied_at, note)`（主键 `plugin_id+version`；由 `create_all` 为新旧数据库自动建表，无需提升 `schema_version`）。
+
+- 加载每个启用插件时自动登记清单版本（`note="manifest version"`），插件可用 `ctx.register_migration(version, note)` 追加自己的迁移版本。
+- `PluginRuntime.apply_migrations(database)` 幂等写入：已存在记录跳过；写入失败记录错误并禁用该插件（保留旧数据）。
+- 重复启动幂等；测试可查询 `plugin_migrations` 验证。
+
+## 7. 配置与启停
+
+旧配置不含 `[plugins]` 时行为完全不变。
 
 ```toml
 [plugins]
-enabled = ["a", "b"]          # 可选：若设置，则只有列出的插件启用（白名单）
-disabled = ["example"]        # 可选：强制禁用
+enabled = ["a", "b"]          # 可选白名单（若设置，只有列出的启用）
+disabled = ["example"]        # 强制禁用
 
 [plugins.example]
-enabled = false               # 单插件覆盖，优先级最高
+enabled = false               # 单插件覆盖
+foo = "bar"                   # 插件私有配置，经 ctx.config 读取
 ```
 
-优先级：`[plugins.<id>].enabled`（overrides） > `disabled` 列表 > `enabled` 白名单（若设置）> 清单 `enabled`。
+优先级：`<data_dir>/plugins-state.json`（`plugin enable/disable` 写入的运行时状态，最高） > `[plugins.<id>].enabled` > `disabled` > `enabled` 白名单 > 清单 `enabled`。环境变量仍可用：`TASK_CENTER_PLUGINS_ENABLED`、`TASK_CENTER_PLUGINS_DISABLED`。
 
-环境变量覆盖（逗号分隔）：
-
-- `TASK_CENTER_PLUGINS_ENABLED=a,b`：覆盖白名单；
-- `TASK_CENTER_PLUGINS_DISABLED=x,y`：追加禁用项。
-
-`task-center init` 生成的配置带有注释掉的 `[plugins]` 示例。
-
-## 注册表 API（`task_center.plugins`）
-
-- `PluginRegistry(plugins_dir=..., config=...)` / `PluginRegistry.from_config(config)` / `load_plugins(config)`
-- `discover(entry_points=...)` → 返回按依赖排序的记录（健康的启用插件按依赖在前，随后是禁用插件与错误记录）
-- `list()` / `get(id)` / `errors()`（`{id 或来源键: 错误信息}`）
-- `register(manifest, source=...)` 内存登记；`set_enabled(id, bool)` 仅改当前内存态
-- 状态：`enabled` / `disabled` / `error`；来源：`local` / `entry_point` / `registered`
-
-## 失败隔离与依赖
-
-- 单个清单解析失败、entry point 导入/形状错误：记录到 `errors()`，状态标记 `error`，不影响其他插件与服务启动。
-- 依赖缺失、依赖被禁用、依赖版本不满足、依赖环：该插件标记 `error` 并记录原因；依赖它的插件级联标记 `error`（`依赖插件加载失败`）。
-- 已禁用插件不校验其依赖。
-- 这些规则只是最小骨架；不执行迁移、不自动注册贡献点、不宣称运行时隔离。
-
-## CLI
+CLI：
 
 ```bash
-task-center plugin list            # 表格：id/version/api_version/status/source/error
-task-center plugin list --json     # JSON（含 errors）
-task-center plugin info <id>       # 单项详情
-task-center plugin enable <id>     # 仅当前进程内存态；持久化请写配置
-task-center plugin disable <id>    # 同上
-task-center doctor                 # 输出插件统计、错误与禁用提示（无插件时正常）
+task-center plugin list [--json]     # 反映真实 status/loaded/error
+task-center plugin info <id> [--json]
+task-center plugin enable <id>       # 持久化到 <data_dir>/plugins-state.json，重启生效
+task-center plugin disable <id>      # 同上；重启后该插件不再加载、贡献点不存在
+task-center doctor                   # 展示已加载/错误/禁用插件与提示
 ```
 
-`enable` / `disable` 只修改当前进程内的注册表内存态，并提示如何写入 `task-center.toml` 持久化（`[plugins.<id>] enabled = true/false`）。
+`enable`/`disable` 不重写 `task-center.toml`（保留注释/格式），使用 JSON sidecar；状态为 `error` 的插件不能直接 enable。禁用后的插件在下次创建 app/CLI 时不再加载，其 API 路由 404、CLI 命令不存在、UI/nav 条目不显示、事件订阅不再触发。
 
-## 示例与模板
+## 8. 失败隔离
 
-仓库内提供 `plugins/example/plugin.toml`，默认 `enabled = false`，用于演示字段与本地发现；它不会被服务自动加载，也不影响现有测试与 `plugin list`。
+- 清单非法、`plugin.toml` TOML 语法错误、模块导入失败、`register` 抛错、依赖缺失/禁用/版本不满足/环：记录到 `errors()`，该插件标记 `error` 并被禁用，其他插件和核心服务照常启动。
+- 迁移登记失败：记录错误并禁用该插件。
+- 事件订阅者异常：捕获记录到 `EventBus.errors()`，继续通知其余订阅者。
+- `doctor` 汇总已加载/错误/禁用状态与修复提示。
+- 不宣称运行时/权限隔离。
+
+## 9. 示例与模板
+
+仓库 `plugins/example/` 是可加载示例（默认禁用）：`plugin.toml` + `plugin.py`，演示注册 JobHandler、ReviewSectionProvider、CLI 命令、API 路由、UI nav slot 与事件订阅。
+
+启用示例（复制到目标项目 `plugins/` 或直接用仓库目录）：
+
+```bash
+task-center plugin enable example
+task-center plugin info example      # loaded: yes
+task-center example-hello
+task-center plugin disable example
+```
 
 最小模板：
 
@@ -109,22 +166,26 @@ name = "我的插件"
 version = "0.1.0"
 api_version = "1"
 description = "说明"
+entrypoint = "plugin.py:Plugin"
 enabled = false
 requires = []
-
-[plugin.capabilities]
-storage = false
-ui = false
-ai = false
-
-[plugin.contributions]
-job_handlers = []
-ui_slots = []
 ```
 
-## 边界（当前不做的）
+```python
+class Plugin:
+    def register(self, ctx):
+        def _hello():
+            print("hello")
+
+        ctx.register_cli_command("my-plugin-hello", _hello, help="示例")
+
+    def unload(self):
+        pass
+```
+
+## 10. 边界（当前不做）
 
 - 不把现有模块（health/visuals/tech-radar 等）拆为独立插件包；
-- 不实现迁移登记、事件总线、自动贡献点挂载、Web 插件管理/安装；
-- 不宣称沙箱或权限隔离；
-- 发现失败只禁用/记录，并在 `doctor` 提示。
+- 不提供 Web 插件安装/上传，不宣称沙箱或权限隔离；
+- `async register` 仅 best-effort 调度，推荐同步注册；复杂初始化应在首次使用或事件回调中完成；
+- 发现/加载失败只禁用并记录，在 `doctor` 提示。

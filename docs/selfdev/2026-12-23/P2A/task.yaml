@@ -1,0 +1,45 @@
+id: selfdev-20261223-p2a-plugin-runtime
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 P2A：完整插件运行时（真实加载/卸载/贡献点/事件/迁移登记/启停/失败隔离）。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $3.0。
+
+  前置：现有 `src/task_center/plugins.py`（PluginManifest/PluginRegistry 最小骨架：本地 plugins/*.toml|plugins/<id>/plugin.toml + entry_points group task_center.plugins，仅校验 manifest，不加载代码）、`src/task_center/jobs.py`（JobHandlerRegistry）、`review_sections.py`（ReviewSectionProvider registry）、`api/app.py`（create_app 构造 app/templates）、`cli/main.py`（Typer app）、`config.py`（PluginsConfig）、`web/templates/base.html`、`docs/adr/ADR-002`、`docs/plugins.md`、`plugins/` 示例目录、`tests/unit/test_plugins.py`；692 tests 全绿。先读这些。
+
+  要求：
+  1. 真实插件加载/生命周期：
+     - Manifest 支持 `entrypoint`/入口模块（如 plugin.toml `entrypoint = "package.module:Plugin"` 或直接 `module`；entry points object 也可），加载 Python 模块/对象；支持生命周期约定：对象/函数提供 `register(ctx)`（可 async? 与 app 启动兼容，尽量同步注册或提供 async setup）与可选 `unload()`/`shutdown()`，或插件类实例；文档约定清晰。
+     - 每个 enabled 插件创建 PluginContext（plugin id/manifest/config/registry/contribution APIs/event_bus/db/migrations 等必要最小对象），调用 register；记录 loaded 状态；加载失败/import error/register 异常隔离记录 errors、禁用该插件，不影响其他插件/核心启动。
+     - enable/disable/uninstall 真实生效：`task-center plugin enable/disable` 修改配置或本地状态（按现有 PluginsConfig 设计合理扩展，兼容旧配置），运行时/db 应用 reload（或 CLI/服务 app 创建时按启用列表加载）；disable/uninstall 时调用 unload 并从贡献点撤销；启用/禁用后 `plugin list/info` 状态准确；不宣称沙箱/不自动 Web 安装。
+     - 支持从本地 `plugins/<id>/plugin.toml` + 相邻 Python 模块加载（如 entrypoint `plugin.py`/`plugin:register` 或 module 名，可把插件目录加入 sys.path/importlib 加载，注意可测试临时 plugins dir），以及 entry points 发现；提供插件示例/模板（更新 plugins/example 为可加载示例）。
+  2. 贡献点注册表（真实接入现有运行时）：
+     - `PluginContext` 提供注册 API：`register_job_handler(id, handler)`（接入 jobs.py registry，可被 scheduler 调用）、`register_review_section_provider(provider)`（接入 review_sections.py registry，参与周总结）、`register_cli_command(name, help, callback)` 或插件提供 Typer command/子命令挂载到 `task-center` CLI（CLI 启动时按启用插件加载；测试通过 CliRunner/子进程验证插件命令可用/禁用后不存在）、`register_api_router(router, prefix?)` 或 `register_api_route` 挂到 FastAPI app（create_app 时加载启用插件；测试插件注册路由在 TestClient 可访问，禁用不可访问）、`register_ui_slot(slot, entry)`（至少 nav/links 或 template context slot 让 base.html/页面导航显示插件入口，测试 enable 显示/disable 不显示或 context slot 可断言）、`subscribe_event(event, callback)`/`emit_event(event, payload)`（内存事件总线，插件卸载取消订阅；至少 emit request/delivery/plugin events 等实际事件，测试订阅收到/卸载不再收到）。
+     - 贡献点注册都带 plugin_id 所有权，disable/uninstall 能撤销；重复注册冲突处理合理（记录错误/跳过）；提供 list/查询用于测试/doctor。
+     - 现有 JobHandler/ReviewSectionProvider 注册 API 保持兼容（默认内置 handler/provider 不依赖插件仍可用；插件可追加/覆盖规则合理）。
+  3. 事件总线 + plugin_migrations：
+     - 实现轻量 EventBus（`services/events.py` 或 `plugins.py` 内）：subscribe/emit/取消订阅、异常隔离记录、同步或 async 兼容；在关键既有/新流程发出合理事件（如 plugin.loaded/unloaded、request.created/delivered/status changed 可从 U4 service 调；至少提供并测试）。
+     - 新增 `plugin_migrations` 表（schema 迁移或在 db create_all + 版本处理兼容；plugin_id/version/applied_at/备注；内核维护），插件可声明 migration/version 或 registry 在加载 enabled 插件时记录/更新；重复启动幂等；测试旧 DB 迁移/幂等/失败隔离。
+  4. doctor/CLI/API/docs：
+     - `task-center plugin list/info/enable/disable` 更新反映真实 loaded/error；`doctor` 显示插件状态/错误与禁用提示；可选 `plugin reload`（不必）。
+     - 更新 `docs/plugins.md` 为完整开发指南（manifest 字段/entrypoint/生命周期/ctx 贡献点/events/migrations/config/示例/启用禁用/失败隔离/不沙箱/模板），`plugins/example` 提供真实可加载插件演示至少 JobHandler/ReviewSectionProvider/CLI/API/UI/Event 中多项（或与 P2B 合并）。ADR-002 更新实现状态。
+  5. 测试（新增/扩展 tests/unit/test_plugin_runtime.py 等 + API/CLI tests）：
+     - 临时 plugins 目录/entrypoint mock 加载真实插件模块；register 贡献 JobHandler、ReviewSectionProvider、CLI 命令、API 路由、UI slot、event subscription；验证各贡献实际生效（scheduler 调 job handler? 至少 registry 调用；周总结含 provider section；CLI 命令存在/执行；TestClient 路由 200；页面/模板 slot 含条目；emit event 触发回调）；disable/uninstall 后贡献全部撤销/路由 404/CLI 不存在/事件不触发；失败隔离（坏模块/坏 manifest/register 抛错不拖垮其他插件/app）；plugin_migrations 幂等；`plugin list/info/enable/disable`/doctor；无插件时 app/CLI/测试正常；现有 692 tests 全绿。
+  6. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 3.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace
