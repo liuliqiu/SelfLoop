@@ -385,7 +385,7 @@ async def _assert_current_legacy(config, owner_id: str) -> None:
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "8"
+            assert version.value == SCHEMA_VERSION == "9"
             for table in ("scripts", "tasks", "task_schedules", "runs"):
                 columns = {
                     row[1]
@@ -456,7 +456,7 @@ async def test_migrates_v5_database_to_current_schema_without_users(config) -> N
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "8"
+            assert version.value == SCHEMA_VERSION == "9"
             owner_row = (
                 await session.execute(
                     text("SELECT id, type, role FROM users WHERE name='admin' LIMIT 1")
@@ -524,3 +524,52 @@ async def test_owner_scoped_uniqueness_for_scripts(config) -> None:
                 await session.commit()
     finally:
         await database.close()
+
+
+async def test_migrates_v8_database_and_creates_collab_tables(config) -> None:
+    from task_center.services import access, auth
+
+    database = await Database.open(config)
+    try:
+        admin = await auth.create_user(database, name="admin", password="pw", admin=True)
+        actor = await access.owner_actor(database, admin["id"])
+        from task_center.services import planner_summaries
+
+        summary = await planner_summaries.create_standalone_summary(
+            database,
+            title="旧数据",
+            period_start="2026-12-01",
+            period_end="2026-12-07",
+            content="old content",
+            actor=actor,
+        )
+        # Simulate a v8 database: drop v9 tables and roll the version back.
+        for table in ("deliveries", "delivery_copies", "deliverables", "requests"):
+            await database.execute(text(f"DROP TABLE {table}"))
+        await database.execute(text("UPDATE schema_meta SET value='8' WHERE key='schema_version'"))
+    finally:
+        await database.close()
+
+    migrated = await Database.open(config)
+    try:
+        async with migrated.session() as session:
+            version = await session.get(SchemaMeta, "schema_version")
+            assert version is not None
+            assert version.value == SCHEMA_VERSION == "9"
+            for table in ("requests", "deliverables", "deliveries", "delivery_copies"):
+                name = await session.scalar(
+                    text("SELECT name FROM sqlite_master WHERE type='table' AND name=:name"),
+                    {"name": table},
+                )
+                assert name == table, table
+            # Old data is intact after the v8 -> v9 migration.
+            row = (
+                await session.execute(
+                    text("SELECT title, content FROM planner_summaries WHERE id=:id"),
+                    {"id": summary["id"]},
+                )
+            ).first()
+            assert row is not None
+            assert tuple(row) == ("旧数据", "old content")
+    finally:
+        await migrated.close()

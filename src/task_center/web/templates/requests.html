@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+{% block title %}请求 · Task Center{% endblock %}
+{% block heading %}我的请求{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="/agents">AI 空间</a>
+  <a class="btn ghost" href="/deliveries">收到的投递</a>
+{% endblock %}
+{% block content %}
+{% if error %}<div class="alert warn">{{ error }}</div>{% endif %}
+{% if current_user and current_user.type == 'human' %}
+<section class="panel">
+  <div class="panel-head">
+    <h2>向 AI 发起请求</h2>
+    <span class="muted small">只能发给自己创建的 AI 空间；请求会作为副本快照写入 AI 空间</span>
+  </div>
+  {% if agents %}
+  <form method="post" action="/requests" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>目标 AI 空间
+      <select name="target_agent_id" required>
+        {% for agent in agents %}
+        <option value="{{ agent.id }}" {{ 'selected' if form.target_agent_id == agent.id else '' }}>{{ agent.name }} ({{ agent.id }})</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>请求说明
+      <textarea name="instruction" rows="4" required maxlength="20000" placeholder="例如：总结我投给你的本周数据">{{ form.instruction }}</textarea>
+    </label>
+    <label>文本附件（可选，作为快照副本写入请求）
+      <textarea name="attachment_text" rows="3" placeholder="可选：粘贴一段文本作为附件快照"></textarea>
+    </label>
+    <label>引用上传文件（可选，AI 空间内 Markdown 文件名）
+      <input type="text" name="attachment_upload" placeholder="例如 weekly.md">
+    </label>
+    <button class="btn primary" type="submit">发送请求</button>
+  </form>
+  {% else %}
+  <p class="muted small">你还没有 AI 空间。先在 <a href="/agents">AI 空间</a> 创建一个。</p>
+  {% endif %}
+</section>
+{% endif %}
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>我发出的请求</h2>
+    <span class="muted small">{{ sent|length }} 个</span>
+  </div>
+  {% if sent %}
+  <table class="table">
+    <thead><tr><th>说明</th><th>目标</th><th>状态</th><th>附件</th><th>创建时间</th><th></th></tr></thead>
+    <tbody>
+    {% for item in sent %}
+      <tr>
+        <td>{{ item.instruction[:120] }}{% if item.instruction|length > 120 %}…{% endif %}</td>
+        <td>{{ item.to_name or item.to_user_id }}</td>
+        <td><span class="badge">{{ item.status }}</span></td>
+        <td>{{ item.attachments|length }}</td>
+        <td>{{ item.created_at|local }}</td>
+        <td class="row-actions"><a class="btn small ghost" href="/requests/{{ item.id }}">详情</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="muted small">还没有发出请求。</p>{% endif %}
+</section>
+
+{% if received %}
+<section class="panel">
+  <div class="panel-head">
+    <h2>我的 AI 空间收到的请求（只读）</h2>
+    <span class="muted small">{{ received|length }} 个</span>
+  </div>
+  <table class="table">
+    <thead><tr><th>说明</th><th>目标</th><th>状态</th><th>创建时间</th><th></th></tr></thead>
+    <tbody>
+    {% for item in received %}
+      <tr>
+        <td>{{ item.instruction[:120] }}{% if item.instruction|length > 120 %}…{% endif %}</td>
+        <td>{{ item.to_name or item.to_user_id }}</td>
+        <td><span class="badge">{{ item.status }}</span></td>
+        <td>{{ item.created_at|local }}</td>
+        <td class="row-actions"><a class="btn small ghost" href="/requests/{{ item.id }}">详情</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endif %}
+{% endblock %}

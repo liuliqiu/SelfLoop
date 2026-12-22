@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}投递记录 · Task Center{% endblock %}
+{% block heading %}投递记录{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="/deliveries">返回投递</a>
+{% endblock %}
+{% block content %}
+<section class="panel">
+  <div class="panel-head">
+    <h2>{{ delivery.kind }} · {{ delivery.id }}</h2>
+    {% if delivery.copy %}<a class="btn small primary" href="/deliveries/copy/{{ delivery.copy.id }}">查看副本</a>{% endif %}
+  </div>
+  <dl class="kv">
+    <dt>来源空间</dt><dd class="mono">{{ delivery.source_owner }}</dd>
+    <dt>目标空间</dt><dd class="mono">{{ delivery.target_owner }}</dd>
+    <dt>来源对象</dt><dd class="mono small">{{ delivery.source_ref|pretty }}</dd>
+    <dt>副本引用</dt><dd class="mono small">{{ delivery.copy_ref|pretty }}</dd>
+    <dt>投递人</dt><dd class="mono">{{ delivery.delivered_by }}</dd>
+    <dt>投递时间</dt><dd>{{ delivery.created_at|local }}</dd>
+    <dt>来源信息（origin）</dt><dd><pre class="mono small">{{ delivery.origin|pretty }}</pre></dd>
+  </dl>
+  <p class="muted small">副本独立、单向、无写回；收到即生效。需要回传就再投一次。</p>
+</section>
+{% endblock %}

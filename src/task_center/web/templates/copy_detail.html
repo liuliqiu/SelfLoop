@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}{{ copy.title }} · 副本 · Task Center{% endblock %}
+{% block heading %}投递副本{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="/deliveries">返回投递</a>
+{% endblock %}
+{% block content %}
+{% if error %}<div class="alert warn">{{ error }}</div>{% endif %}
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h2>{{ copy.title }}</h2>
+      <div class="muted small">副本 {{ copy.id }} · 归属空间 <span class="mono">{{ copy.owner_id }}</span>{% if copy.owner_id != current_user.id %}（只读：只读查看 AI 空间数据）{% endif %}</div>
+    </div>
+    <span class="badge">{{ copy.kind }}</span>
+  </div>
+  <dl class="kv">
+    <dt>来源空间</dt><dd>{{ copy.origin.source_owner_name or copy.source_owner }} <span class="mono small">{{ copy.source_owner }}</span></dd>
+    <dt>来源对象</dt><dd class="mono small">{{ copy.origin.source_ref.table }}:{{ copy.origin.source_ref.id or copy.origin.source_ref.name or '—' }}</dd>
+    <dt>投递人</dt><dd>{{ copy.origin.delivered_by_name or copy.origin.delivered_by }}</dd>
+    <dt>投递时间</dt><dd>{{ copy.created_at|local }}</dd>
+    <dt>收到时间</dt><dd>{{ copy.created_at|local }}（收到即生效，无需确认）</dd>
+  </dl>
+  {% if copy.data %}<h3>附带数据</h3><pre class="mono small">{{ copy.data|pretty }}</pre>{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>副本内容</h2><span class="muted small">修改副本不会影响原件；要回传就再投一次</span></div>
+  {% if can_edit %}
+  <form method="post" action="/deliveries/copy/{{ copy.id }}/edit" class="stack">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>标题 <input type="text" name="title" value="{{ copy.title }}" required maxlength="200"></label>
+    <label>内容（Markdown） <textarea name="body" rows="12">{{ copy.body }}</textarea></label>
+    <button class="btn primary" type="submit">保存副本</button>
+  </form>
+  {% else %}
+  <div class="markdown-body">{{ copy.body|markdown|safe }}</div>
+  {% endif %}
+</section>
+
+{% if can_edit and current_user.type == 'human' %}
+<section class="panel">
+  <div class="panel-head"><h2>把这份副本再投递给其他人</h2><span class="muted small">每次投递都会新建一条 Delivery 记录与独立副本</span></div>
+  {% if targets %}
+  <form method="post" action="/deliveries/copy/{{ copy.id }}/redeliver" class="filter-bar">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>目标账号
+      <select name="target_owner" required>
+        {% for target in targets %}
+        <option value="{{ target.id }}">{{ target.name }} ({{ target.id }})</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="btn ghost" type="submit">再投递</button>
+  </form>
+  {% else %}<p class="muted small">没有可投递的目标（可以先创建 AI 空间）。</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

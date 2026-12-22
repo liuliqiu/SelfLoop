@@ -274,3 +274,90 @@ class PlannerMeta(Base):
     actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
     value: Mapped[str] = mapped_column(Text, nullable=False)
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class AgentRequest(Base):
+    """A human's request delivered into an AI agent's space (schema v9)."""
+
+    __tablename__ = "requests"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    from_user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    to_user_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    instruction: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    attachments: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", index=True)
+    result_ref: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    message: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    finished_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+
+
+class Deliverable(Base):
+    """An artifact produced in a space (usually an AI agent's space, schema v9)."""
+
+    __tablename__ = "deliverables"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    request_id: Mapped[str | None] = mapped_column(
+        String(40), ForeignKey("requests.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    type: Mapped[str] = mapped_column(String(32), nullable=False, default="result")
+    title: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    data: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    ai_generated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    source: Mapped[str] = mapped_column(String(64), nullable=False, default="ai_request")
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class DeliveryCopy(Base):
+    """An independent copy of data placed into a target space (schema v9)."""
+
+    __tablename__ = "delivery_copies"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, default="note")
+    title: Mapped[str] = mapped_column(String(200), nullable=False, default="")
+    body: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    data: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    origin: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    source_owner: Mapped[str] = mapped_column(String(40), nullable=False)
+    source_ref: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class Delivery(Base):
+    """Audit record of one copy delivery between two spaces (schema v9)."""
+
+    __tablename__ = "deliveries"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    source_owner: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    target_owner: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    source_ref: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    copy_ref: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, default="note")
+    origin: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    delivered_by: Mapped[str] = mapped_column(String(40), nullable=False)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False, index=True)

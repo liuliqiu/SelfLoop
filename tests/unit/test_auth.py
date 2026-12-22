@@ -244,7 +244,7 @@ async def test_migrates_v5_database_to_current_schema_and_keeps_data(config) -> 
             version = await session.scalar(
                 text("SELECT value FROM schema_meta WHERE key='schema_version'")
             )
-            assert version == SCHEMA_VERSION == "8"
+            assert version == SCHEMA_VERSION == "9"
             for table in ("users", "sessions", "api_tokens"):
                 name = await session.scalar(
                     text("SELECT name FROM sqlite_master WHERE type='table' AND name=:name"),

@@ -80,3 +80,45 @@ class LinkCreate(BaseModel):
     url: str = Field(min_length=1, max_length=4096)
     title: str = ""
     source: str = ""
+
+
+class AgentCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+    token_name: str | None = Field(default=None, max_length=128)
+
+
+class AgentTokenCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+
+
+class RequestCreate(BaseModel):
+    target_agent_id: str
+    instruction: str = Field(min_length=1, max_length=20000)
+    attachments: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class RequestDeliver(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(min_length=1, max_length=100000)
+    type: str = "result"
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+class RequestFail(BaseModel):
+    message: str = ""
+
+
+class DeliveryCreate(BaseModel):
+    target_owner: str
+    kind: str = "note"
+    source_type: str = "note"
+    source_id: str | None = None
+    title: str = ""
+    body: str = ""
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+class CopyUpdate(BaseModel):
+    title: str | None = None
+    body: str | None = None
+    data: dict[str, Any] | None = None

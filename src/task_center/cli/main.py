@@ -26,10 +26,14 @@ from task_center.plugins import PluginRecord, PluginRegistry, load_plugins
 from task_center.services import (
     access,
     auth,
+    delivery,
     health_runs,
     planner_metrics,
     planner_summaries,
     schedules,
+)
+from task_center.services import (
+    requests as requests_service,
 )
 from task_center.services import (
     scripts as scripts_service,
@@ -58,6 +62,10 @@ user_app = typer.Typer(help="管理本地账号（人类/AI）。", no_args_is_h
 app.add_typer(user_app, name="user")
 token_app = typer.Typer(help="管理 API token（明文只显示一次）。", no_args_is_help=True)
 app.add_typer(token_app, name="token")
+agent_app = typer.Typer(help="管理 AI 空间（type=agent 账号）。", no_args_is_help=True)
+app.add_typer(agent_app, name="agent")
+request_app = typer.Typer(help="向 AI 空间发请求 / 查看请求与投递。", no_args_is_help=True)
+app.add_typer(request_app, name="request")
 
 
 @user_app.command("create")
@@ -293,6 +301,232 @@ def token_revoke(token_id: Annotated[str, typer.Argument(help="token id")]) -> N
         typer.echo(f"错误: 数据库: {exc}", err=True)
         raise typer.Exit(2) from exc
     typer.echo(f"已撤销 token: id={record['id']} revoked_at={record['revoked_at']}")
+
+
+@agent_app.command("create")
+def agent_create(
+    name: Annotated[str, typer.Argument(help="AI 账号名（唯一）")],
+    owner: Annotated[
+        str | None,
+        typer.Option("--owner", help="创建者人类用户名或 id（默认当前 admin）"),
+    ] = None,
+) -> None:
+    """Create an AI agent space owned by a human creator."""
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+    async def run() -> dict[str, Any]:
+        db = await Database.open(config)
+        try:
+            human = (
+                await auth.get_user_by_name(db, owner)
+                if owner
+                else await access.ensure_default_admin(db)
+            )
+            if human is None:
+                typer.echo(f"错误: 创建者不存在: {owner}", err=True)
+                raise typer.Exit(1)
+            actor = human if isinstance(human, auth.AuthUser) else auth.auth_user(human)
+            return await requests_service.create_agent(db, actor=actor, name=name)
+        finally:
+            await db.close()
+
+    try:
+        agent = asyncio.run(run())
+    except AppError as exc:
+        typer.echo(f"错误: {exc.message}", err=True)
+        raise typer.Exit(1) from exc
+    except (DatabaseError, OSError) as exc:
+        typer.echo(f"错误: 数据库: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(
+        f"已创建 AI 空间: id={agent['id']} name={agent['name']} created_by={agent['created_by']}"
+    )
+    typer.echo(f"下一步生成 token: task-center token create {agent['name']} --name default")
+
+
+@agent_app.command("list")
+def agent_list(
+    owner: Annotated[str | None, typer.Option("--owner", help="只列出该人类创建的 AI 空间")] = None,
+) -> None:
+    """List AI agent spaces."""
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+    async def run() -> list[dict[str, Any]]:
+        db = await Database.open(config)
+        try:
+            human = (
+                await auth.get_user_by_name(db, owner)
+                if owner
+                else await access.ensure_default_admin(db)
+            )
+            if human is None:
+                return []
+            actor = human if isinstance(human, auth.AuthUser) else auth.auth_user(human)
+            return await requests_service.list_agents(db, actor=actor)
+        finally:
+            await db.close()
+
+    try:
+        rows = asyncio.run(run())
+    except (DatabaseError, OSError) as exc:
+        typer.echo(f"错误: 数据库: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if not rows:
+        typer.echo("还没有 AI 空间。可用 task-center agent create <name> --owner <human> 创建。")
+        return
+    typer.echo(f"{'ID':<22} {'NAME':<24} {'CREATED_BY':<22} STATUS")
+    for row in rows:
+        typer.echo(
+            f"{row['id']:<22} {row['name']:<24} {row['created_by'] or '-':<22} {row['status']}"
+        )
+
+
+@request_app.command("list")
+def request_list(
+    owner: Annotated[
+        str | None, typer.Option("--owner", help="人类用户名（默认当前 admin）")
+    ] = None,
+) -> None:
+    """List requests sent by a human."""
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+    async def run() -> list[dict[str, Any]]:
+        db = await Database.open(config)
+        try:
+            human = (
+                await auth.get_user_by_name(db, owner)
+                if owner
+                else await access.ensure_default_admin(db)
+            )
+            if human is None:
+                return []
+            actor = human if isinstance(human, auth.AuthUser) else auth.auth_user(human)
+            return await requests_service.list_requests(db, actor=actor, box="sent")
+        finally:
+            await db.close()
+
+    try:
+        rows = asyncio.run(run())
+    except (DatabaseError, OSError) as exc:
+        typer.echo(f"错误: 数据库: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if not rows:
+        typer.echo("还没有请求。")
+        return
+    typer.echo(f"{'ID':<28} {'TO':<24} {'STATUS':<9} {'CREATED_AT':<19} INSTRUCTION")
+    for row in rows:
+        typer.echo(
+            f"{row['id']:<28} {row['to_name'] or row['to_user_id']:<24} "
+            f"{row['status']:<9} {row['created_at'][:19]:<19} {row['instruction'][:40]}"
+        )
+
+
+@request_app.command("send")
+def request_send(
+    target: Annotated[str, typer.Argument(help="AI 账号名或 id")],
+    instruction: Annotated[str, typer.Option("--instruction", help="请求说明")],
+    owner: Annotated[str | None, typer.Option("--owner", help="发起人（默认当前 admin）")] = None,
+) -> None:
+    """Send a request from a human to their own AI agent space."""
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+    async def run() -> dict[str, Any]:
+        db = await Database.open(config)
+        try:
+            human = (
+                await auth.get_user_by_name(db, owner)
+                if owner
+                else await access.ensure_default_admin(db)
+            )
+            if human is None:
+                typer.echo(f"错误: 发起人不存在: {owner}", err=True)
+                raise typer.Exit(1)
+            actor = human if isinstance(human, auth.AuthUser) else auth.auth_user(human)
+            agent = await auth.get_user_by_name(db, target)
+            agent_id = agent.id if agent is not None else target
+            return await requests_service.create_request(
+                db,
+                config,
+                actor=actor,
+                target_agent_id=agent_id,
+                instruction=instruction,
+            )
+        finally:
+            await db.close()
+
+    try:
+        item = asyncio.run(run())
+    except AppError as exc:
+        typer.echo(f"错误: {exc.message}", err=True)
+        raise typer.Exit(1) from exc
+    except (DatabaseError, OSError) as exc:
+        typer.echo(f"错误: 数据库: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(
+        f"已发送请求: id={item['id']} to={item['to_name'] or item['to_user_id']} "
+        f"status={item['status']}"
+    )
+
+
+@request_app.command("deliveries")
+def request_deliveries(
+    owner: Annotated[
+        str | None, typer.Option("--owner", help="人类用户名（默认当前 admin）")
+    ] = None,
+) -> None:
+    """List delivery records received by a human's spaces."""
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+    async def run() -> list[dict[str, Any]]:
+        db = await Database.open(config)
+        try:
+            human = (
+                await auth.get_user_by_name(db, owner)
+                if owner
+                else await access.ensure_default_admin(db)
+            )
+            if human is None:
+                return []
+            actor = human if isinstance(human, auth.AuthUser) else auth.auth_user(human)
+            return await delivery.list_deliveries(db, actor, box="received")
+        finally:
+            await db.close()
+
+    try:
+        rows = asyncio.run(run())
+    except (DatabaseError, OSError) as exc:
+        typer.echo(f"错误: 数据库: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if not rows:
+        typer.echo("还没有收到的投递。")
+        return
+    typer.echo(f"{'ID':<28} {'KIND':<15} {'SOURCE':<22} {'CREATED_AT':<19} COPY")
+    for row in rows:
+        copy_id = row.get("copy", {}).get("id", "-")
+        typer.echo(
+            f"{row['id']:<28} {row['kind']:<15} {row['source_owner']:<22} "
+            f"{row['created_at'][:19]:<19} {copy_id}"
+        )
 
 
 @app.callback()

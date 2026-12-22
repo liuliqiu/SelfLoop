@@ -18,12 +18,14 @@ from fastapi import FastAPI, File, Request, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from sqlalchemy import select
 from starlette.datastructures import FormData, Headers
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartParser
 
 from task_center import __version__
 from task_center.ai import build_parent_ai
+from task_center.api.collab_routes import router as collab_router
 from task_center.api.deps import get_current_user
 from task_center.api.routes import router as api_router
 from task_center.api.state import AppState, uptime
@@ -37,6 +39,7 @@ from task_center.services import (
     access,
     artifacts,
     auth,
+    delivery,
     links,
     planner,
     planner_metrics,
@@ -49,16 +52,27 @@ from task_center.services import (
     uploads,
     weekly_visuals,
 )
+from task_center.services import (
+    requests as request_service,
+)
 from task_center.services.common import script_dict
 from task_center.services.visuals_scenes import MAX_WEEKS, MIN_WEEKS, VisualPlan, VisualSpec
 from task_center.storage.db import Database
+from task_center.storage.models import User
 from task_center.timeutil import (
     human_bytes,
     human_duration,
     local_time,
     utcnow,
 )
-from task_center.weekutil import parse_date, parse_week_label, week_end, week_label, week_start
+from task_center.weekutil import (
+    parse_date,
+    parse_week_label,
+    shift_week,
+    week_end,
+    week_label,
+    week_start,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -594,6 +608,7 @@ def create_app(config: Config) -> FastAPI:
     )
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     app.include_router(api_router)
+    app.include_router(collab_router)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next: Any) -> Response:
@@ -1843,5 +1858,304 @@ def create_app(config: Config) -> FastAPI:
         return templates.TemplateResponse(
             request, "run_form.html", _context(request, "runs", script=script, run_data=data)
         )
+
+    # ------------------------------------------------------------------
+    # U4: AI spaces, requests, deliverables and deliveries
+
+    async def _delivery_targets(state: AppState, actor: auth.AuthUser) -> list[dict[str, Any]]:
+        """Accounts the human may deliver copies to (own AI spaces + humans)."""
+        targets: list[dict[str, Any]] = []
+        agents = await request_service.list_agents(state.database, actor=actor)
+        for item in agents:
+            targets.append({"id": item["id"], "name": item["name"] + "（AI 空间）"})
+        async with state.database.session() as session:
+            rows = await session.execute(
+                select(User).where(User.type == "human", User.id != actor.id)
+            )
+            for user in rows.scalars().all():
+                targets.append({"id": user.id, "name": user.name + "（人类）"})
+        return targets
+
+    @app.get("/agents")
+    async def agents_page(request: Request, week: str | None = None) -> Response:
+        state: AppState = request.app.state.tc
+        actor = get_current_user(request)
+        agents = await request_service.list_agents(state.database, actor=actor)
+        return templates.TemplateResponse(
+            request,
+            "agents.html",
+            _context(
+                request,
+                "agents",
+                agents=agents,
+                week=week or "",
+                error=request.query_params.get("error", ""),
+                created_token="",
+            ),
+        )
+
+    @app.post("/agents")
+    async def agents_create_submit(request: Request) -> Response:
+        state: AppState = request.app.state.tc
+        actor = get_current_user(request)
+        form = await request.form()
+        name = _form_text(form, "name")
+        token_name = _form_text(form, "token_name").strip()
+        try:
+            agent = await request_service.create_agent(state.database, actor=actor, name=name)
+        except AppError as exc:
+            agents = await request_service.list_agents(state.database, actor=actor)
+            return templates.TemplateResponse(
+                request,
+                "agents.html",
+                _context(
+                    request,
+                    "agents",
+                    agents=agents,
+                    week="",
+                    error=exc.message,
+                    created_token="",
+                ),
+                status_code=exc.status_code,
+            )
+        created_token = ""
+        if token_name:
+            _record, plaintext = await auth.create_api_token(
+                state.database, user=str(agent["id"]), name=token_name
+            )
+            created_token = plaintext
+        if created_token:
+            agents = await request_service.list_agents(state.database, actor=actor)
+            return templates.TemplateResponse(
+                request,
+                "agents.html",
+                _context(
+                    request,
+                    "agents",
+                    agents=agents,
+                    week="",
+                    error="",
+                    created_token=created_token,
+                ),
+            )
+        return RedirectResponse(f"/agents/{agent['id']}", status_code=303)
+
+    @app.get("/agents/{agent_id}")
+    async def agent_detail_page(
+        request: Request, agent_id: str, week: str | None = None
+    ) -> Response:
+        state: AppState = request.app.state.tc
+        actor = get_current_user(request)
+        data = await request_service.agent_overview(
+            state.database, state.config, actor=actor, agent_id=agent_id, week=week
+        )
+        label = str(data["activity"]["week"])
+        return templates.TemplateResponse(
+            request,
+            "agent_detail.html",
+            _context(
+                request,
+                "agents",
+                agent=data["agent"],
+                activity=data["activity"],
+                requests=data["requests"],
+                deliverables=data["deliverables"],
+                copies=data["copies"],
+                prev_week=shift_week(label, -1),
+                next_week=shift_week(label, 1),
+            ),
+        )
+
+    @app.get("/requests")
+    async def requests_page(request: Request) -> Response:
+        state: AppState = request.app.state.tc
+        actor = get_current_user(request)
+        agents = (
+            await request_service.list_agents(state.database, actor=actor)
+            if actor.type == "human"
+            else []
+        )
+        sent = await request_service.list_requests(state.database, actor=actor, box="sent")
+        received = (
+            [
+                item
+                for item in await request_service.list_requests(
+                    state.database, actor=actor, box="received"
+                )
+                if item["from_user_id"] != actor.id
+            ]
+            if actor.type == "human"
+            else []
+        )
+        return templates.TemplateResponse(
+            request,
+            "requests.html",
+            _context(
+                request,
+                "requests",
+                agents=agents,
+                sent=sent,
+                received=received,
+                form={"target_agent_id": "", "instruction": ""},
+                error=request.query_params.get("error", ""),
+            ),
+        )
+
+    @app.post("/requests")
+    async def requests_create_submit(request: Request) -> Response:
+        state: AppState = request.app.state.tc
+        actor = get_current_user(request)
+        form = await request.form()
+        target = _form_text(form, "target_agent_id")
+        instruction = _form_text(form, "instruction")
+        attachments: list[dict[str, Any]] = []
+        attachment_text = _form_text(form, "attachment_text")
+        if attachment_text.strip():
+            attachments.append({"kind": "text", "title": "文本附件", "content": attachment_text})
+        attachment_upload = _form_text(form, "attachment_upload").strip()
+        if attachment_upload:
+            attachments.append(
+                {"kind": "upload", "name": attachment_upload, "title": attachment_upload}
+            )
+        attachment_summary = _form_text(form, "attachment_summary").strip()
+        if attachment_summary:
+            attachments.append({"kind": "summary", "id": attachment_summary})
+        try:
+            item = await request_service.create_request(
+                state.database,
+                state.config,
+                actor=actor,
+                target_agent_id=target,
+                instruction=instruction,
+                attachments=attachments,
+            )
+        except AppError as exc:
+            agents = (
+                await request_service.list_agents(state.database, actor=actor)
+                if actor.type == "human"
+                else []
+            )
+            sent = await request_service.list_requests(state.database, actor=actor, box="sent")
+            return templates.TemplateResponse(
+                request,
+                "requests.html",
+                _context(
+                    request,
+                    "requests",
+                    agents=agents,
+                    sent=sent,
+                    received=[],
+                    form={"target_agent_id": target, "instruction": instruction},
+                    error=exc.message,
+                ),
+                status_code=exc.status_code,
+            )
+        return RedirectResponse(f"/requests/{item['id']}", status_code=303)
+
+    @app.get("/requests/{request_id}")
+    async def request_detail_page(request: Request, request_id: str) -> Response:
+        state: AppState = request.app.state.tc
+        item = await request_service.get_request(
+            state.database, request_id, actor=get_current_user(request)
+        )
+        return templates.TemplateResponse(
+            request,
+            "request_detail.html",
+            _context(request, "requests", item=item),
+        )
+
+    @app.get("/deliveries")
+    async def deliveries_page(request: Request) -> Response:
+        state: AppState = request.app.state.tc
+        actor = get_current_user(request)
+        copies = await delivery.list_copies(state.database, actor)
+        received = await delivery.list_deliveries(state.database, actor, box="received")
+        sent = await delivery.list_deliveries(state.database, actor, box="sent")
+        return templates.TemplateResponse(
+            request,
+            "deliveries.html",
+            _context(request, "deliveries", copies=copies, received=received, sent=sent),
+        )
+
+    @app.get("/deliveries/{delivery_id}")
+    async def delivery_detail_page(request: Request, delivery_id: str) -> Response:
+        state: AppState = request.app.state.tc
+        item = await delivery.get_delivery(
+            state.database, delivery_id, actor=get_current_user(request)
+        )
+        return templates.TemplateResponse(
+            request,
+            "delivery_detail.html",
+            _context(request, "deliveries", delivery=item),
+        )
+
+    @app.get("/deliveries/copy/{copy_id}")
+    async def copy_detail_page(request: Request, copy_id: str, error_message: str = "") -> Response:
+        state: AppState = request.app.state.tc
+        actor = get_current_user(request)
+        copy = await delivery.get_copy(state.database, copy_id, actor=actor)
+        can_edit = actor.type == "human" and copy.owner_id == actor.id
+        targets = await _delivery_targets(state, actor) if can_edit else []
+        return templates.TemplateResponse(
+            request,
+            "copy_detail.html",
+            _context(
+                request,
+                "deliveries",
+                copy=delivery.copy_dict(copy),
+                can_edit=can_edit,
+                targets=targets,
+                error=error_message,
+            ),
+        )
+
+    @app.post("/deliveries/copy/{copy_id}/edit")
+    async def copy_edit_submit(request: Request, copy_id: str) -> Response:
+        state: AppState = request.app.state.tc
+        actor = get_current_user(request)
+        form = await request.form()
+        try:
+            await delivery.update_copy(
+                state.database,
+                copy_id,
+                actor=actor,
+                title=_form_text(form, "title"),
+                body=_form_text(form, "body"),
+            )
+        except AppError as exc:
+            return RedirectResponse(
+                f"/deliveries/copy/{copy_id}?error_message={quote(exc.message)}", status_code=303
+            )
+        return RedirectResponse(f"/deliveries/copy/{copy_id}", status_code=303)
+
+    @app.post("/deliveries/copy/{copy_id}/redeliver")
+    async def copy_redeliver_submit(request: Request, copy_id: str) -> Response:
+        state: AppState = request.app.state.tc
+        actor = get_current_user(request)
+        form = await request.form()
+        target = _form_text(form, "target_owner").strip()
+        try:
+            copy = await delivery.get_copy(state.database, copy_id, actor=actor)
+            await delivery.deliver(
+                state.database,
+                actor=actor,
+                source_owner=copy.owner_id,
+                target_owner=target,
+                source_ref={
+                    "table": "delivery_copies",
+                    "id": copy.id,
+                    "owner_id": copy.owner_id,
+                    "origin": copy.origin,
+                },
+                kind=copy.kind,
+                title=copy.title,
+                body=copy.body,
+                data={**dict(copy.data), "source_copy_id": copy.id},
+            )
+        except AppError as exc:
+            return RedirectResponse(
+                f"/deliveries/copy/{copy_id}?error_message={quote(exc.message)}", status_code=303
+            )
+        return RedirectResponse("/deliveries", status_code=303)
 
     return app
