@@ -24,6 +24,7 @@ from task_center.config import ConfigError, init_project, load_config
 from task_center.errors import AppError
 from task_center.plugins import PluginRecord, PluginRegistry, load_plugins
 from task_center.services import (
+    access,
     auth,
     health_runs,
     planner_metrics,
@@ -634,7 +635,12 @@ def health_runs_cmd(
 
 
 @health_app.command("register-fetch-task")
-def health_register_fetch_task() -> None:
+def health_register_fetch_task(
+    user: Annotated[
+        str | None,
+        typer.Option("--user", help="归属账号（默认使用默认 admin 空间）"),
+    ] = None,
+) -> None:
     """Register the Sunday 22:00 Garmin previous-week fetch task."""
     try:
         config = load_config()
@@ -654,10 +660,21 @@ def health_register_fetch_task() -> None:
     async def run() -> dict[str, object]:
         db = await Database.open(config)
         try:
+            # Local CLI keeps working without a login: default to the default
+            # admin space, or an explicit --user space.
+            if user:
+                resolved = await auth._resolve_user_ref(db, user)
+                if resolved is None:
+                    raise AppError(f"用户不存在: {user}", code="user_not_found")
+                actor = auth.auth_user(resolved)
+            else:
+                actor = await access.ensure_default_admin(db)
             script = next(
                 (
                     item
-                    for item in await scripts_service.list_scripts(db, include_archived=True)
+                    for item in await scripts_service.list_scripts(
+                        db, include_archived=True, actor=actor
+                    )
                     if item["name"] == script_name
                 ),
                 None,
@@ -685,6 +702,7 @@ def health_register_fetch_task() -> None:
                     ),
                     warnings=[],
                     project_root=config.project_root,
+                    actor=actor,
                 )
                 script_id = created_script.id
             else:
@@ -693,7 +711,9 @@ def health_register_fetch_task() -> None:
             task = next(
                 (
                     item
-                    for item in await tasks_service.list_tasks(db, include_archived=True)
+                    for item in await tasks_service.list_tasks(
+                        db, include_archived=True, actor=actor
+                    )
                     if item["name"] == task_name
                 ),
                 None,
@@ -708,6 +728,7 @@ def health_register_fetch_task() -> None:
                     description="每周日 22:00 抓取上一个完整 ISO 周的 Garmin 健康数据。",
                     script_id=script_id,
                     params={},
+                    actor=actor,
                 )
                 task_id = str(created_task["id"])
             else:
@@ -717,6 +738,7 @@ def health_register_fetch_task() -> None:
                 db,
                 config,
                 task_id,
+                actor=actor,
                 cron="0 22 * * 0",
                 enabled=True,
                 allow_dangerous=False,

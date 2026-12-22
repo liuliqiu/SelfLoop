@@ -444,11 +444,11 @@ class ExecutorManager:
             current.summary_text = summary_text
             if run.task_id:
                 task = await session.get(Task, run.task_id)
-                if task is not None:
+                if task is not None and task.owner_id == run.owner_id:
                     task.last_run_at = finished
                     task.run_count += 1
             script = await session.get(Script, run.script_id)
-            if script is not None:
+            if script is not None and script.owner_id == run.owner_id:
                 script.last_run_at = finished
                 script.run_count += 1
             await session.commit()

@@ -8,6 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, Query, Request, Response
 from fastapi.responses import PlainTextResponse
 
+from task_center.api.deps import get_current_user
 from task_center.api.schemas import (
     LinkCreate,
     MkdirRequest,
@@ -69,13 +70,17 @@ async def list_scripts(
     include_archived: bool = False,
 ) -> dict[str, object]:
     app = state(request)
-    items = await scripts.list_scripts(app.database, include_archived=include_archived, query=q)
+    actor = get_current_user(request)
+    items = await scripts.list_scripts(
+        app.database, include_archived=include_archived, query=q, actor=actor
+    )
     return {"items": items, "total": len(items)}
 
 
 @router.post("/scripts", status_code=201)
 async def create_script(request: Request, payload: ScriptCreate) -> dict[str, object]:
     app = state(request)
+    actor = get_current_user(request)
     script = await scripts.create_script(
         app.database,
         name=payload.name,
@@ -88,6 +93,7 @@ async def create_script(request: Request, payload: ScriptCreate) -> dict[str, ob
         source_command=payload.source_command,
         warnings=payload.warnings,
         project_root=app.config.project_root,
+        actor=actor,
     )
     return script_dict(script)
 
@@ -95,7 +101,7 @@ async def create_script(request: Request, payload: ScriptCreate) -> dict[str, ob
 @router.get("/scripts/{script_id}")
 async def get_script(request: Request, script_id: str) -> dict[str, object]:
     app = state(request)
-    script = await scripts.get_script(app.database, script_id)
+    script = await scripts.get_script(app.database, script_id, actor=get_current_user(request))
     return script_dict(script)
 
 
@@ -107,6 +113,7 @@ async def update_script(
     script = await scripts.update_script(
         app.database,
         script_id,
+        actor=get_current_user(request),
         name=payload.name,
         description=payload.description,
         cwd=payload.cwd,
@@ -120,22 +127,25 @@ async def update_script(
 @router.post("/scripts/{script_id}/archive")
 async def archive_script(request: Request, script_id: str) -> dict[str, object]:
     app = state(request)
-    await scripts.archive_script(app.database, script_id)
+    await scripts.archive_script(app.database, script_id, actor=get_current_user(request))
     return {"ok": True}
 
 
 @router.post("/scripts/{script_id}/duplicate", status_code=201)
 async def duplicate_script(request: Request, script_id: str) -> dict[str, object]:
     app = state(request)
-    script = await scripts.duplicate_script(app.database, script_id)
+    script = await scripts.duplicate_script(
+        app.database, script_id, actor=get_current_user(request)
+    )
     return script_dict(script)
 
 
 @router.get("/scripts/{script_id}/param-history")
 async def param_history(request: Request, script_id: str) -> dict[str, object]:
     app = state(request)
-    script = await scripts.get_script(app.database, script_id)
-    return await runs.param_history(app.database, script)
+    actor = get_current_user(request)
+    script = await scripts.get_script(app.database, script_id, actor=actor)
+    return await runs.param_history(app.database, script, actor=actor)
 
 
 @router.post("/scripts/{script_id}/preview")
@@ -143,7 +153,7 @@ async def preview_script(
     request: Request, script_id: str, payload: PreviewRequest
 ) -> dict[str, object]:
     app = state(request)
-    script = await scripts.get_script(app.database, script_id)
+    script = await scripts.get_script(app.database, script_id, actor=get_current_user(request))
     return await runs.preview_run(app.config, script, payload.params)
 
 
@@ -152,7 +162,8 @@ async def create_script_run(
     request: Request, script_id: str, payload: RunCreate
 ) -> dict[str, object]:
     app = state(request)
-    script = await scripts.get_script(app.database, script_id)
+    actor = get_current_user(request)
+    script = await scripts.get_script(app.database, script_id, actor=actor, for_write=True)
     save_task = payload.save_as_task
     return await runs.create_run(
         app.database,
@@ -163,13 +174,16 @@ async def create_script_run(
         save_as_task_name=save_task.name if save_task else None,
         save_as_task_description=save_task.description if save_task else "",
         confirm_dangerous=payload.confirm_dangerous,
+        actor=actor,
     )
 
 
 @router.get("/tasks")
 async def list_tasks(request: Request, include_archived: bool = False) -> dict[str, object]:
     app = state(request)
-    items = await tasks.list_tasks(app.database, include_archived=include_archived)
+    items = await tasks.list_tasks(
+        app.database, include_archived=include_archived, actor=get_current_user(request)
+    )
     return {"items": items, "total": len(items)}
 
 
@@ -179,6 +193,7 @@ async def create_task(request: Request, payload: TaskCreate) -> dict[str, object
     return await tasks.create_task(
         app.database,
         app.config,
+        actor=get_current_user(request),
         name=payload.name,
         description=payload.description,
         script_id=payload.script_id,
@@ -189,7 +204,7 @@ async def create_task(request: Request, payload: TaskCreate) -> dict[str, object
 @router.get("/tasks/{task_id}")
 async def get_task(request: Request, task_id: str) -> dict[str, object]:
     app = state(request)
-    task, script = await tasks.get_task(app.database, task_id)
+    task, script = await tasks.get_task(app.database, task_id, actor=get_current_user(request))
     return task_dict(task, script)
 
 
@@ -200,6 +215,7 @@ async def update_task(request: Request, task_id: str, payload: TaskUpdate) -> di
         app.database,
         app.config,
         task_id,
+        actor=get_current_user(request),
         name=payload.name,
         description=payload.description,
         params=payload.params,
@@ -209,8 +225,13 @@ async def update_task(request: Request, task_id: str, payload: TaskUpdate) -> di
 @router.get("/tasks/{task_id}/schedule")
 async def get_task_schedule(request: Request, task_id: str) -> dict[str, object]:
     app = state(request)
-    await tasks.get_task(app.database, task_id)
-    return {"schedule": await schedules.get_schedule(app.database, task_id, app.config.timezone)}
+    actor = get_current_user(request)
+    await tasks.get_task(app.database, task_id, actor=actor)
+    return {
+        "schedule": await schedules.get_schedule(
+            app.database, task_id, app.config.timezone, actor=actor
+        )
+    }
 
 
 @router.put("/tasks/{task_id}/schedule")
@@ -222,6 +243,7 @@ async def put_task_schedule(
         app.database,
         app.config,
         task_id,
+        actor=get_current_user(request),
         cron=payload.cron,
         enabled=payload.enabled,
         allow_dangerous=payload.allow_dangerous,
@@ -232,28 +254,30 @@ async def put_task_schedule(
 @router.delete("/tasks/{task_id}/schedule")
 async def delete_task_schedule(request: Request, task_id: str) -> dict[str, object]:
     app = state(request)
-    await tasks.get_task(app.database, task_id)
-    await schedules.delete_schedule(app.database, task_id)
+    actor = get_current_user(request)
+    await tasks.get_task(app.database, task_id, actor=actor, for_write=True)
+    await schedules.delete_schedule(app.database, task_id, actor=actor)
     return {"ok": True}
 
 
 @router.post("/tasks/{task_id}/archive")
 async def archive_task(request: Request, task_id: str) -> dict[str, object]:
     app = state(request)
-    await tasks.archive_task(app.database, task_id)
+    await tasks.archive_task(app.database, task_id, actor=get_current_user(request))
     return {"ok": True}
 
 
 @router.post("/tasks/{task_id}/duplicate", status_code=201)
 async def duplicate_task(request: Request, task_id: str) -> dict[str, object]:
     app = state(request)
-    return await tasks.duplicate_task(app.database, task_id)
+    return await tasks.duplicate_task(app.database, task_id, actor=get_current_user(request))
 
 
 @router.post("/tasks/{task_id}/runs", status_code=202)
 async def create_task_run(request: Request, task_id: str, payload: RunCreate) -> dict[str, object]:
     app = state(request)
-    task, script = await tasks.get_task(app.database, task_id)
+    actor = get_current_user(request)
+    task, script = await tasks.get_task(app.database, task_id, actor=actor, for_write=True)
     return await runs.create_run(
         app.database,
         app.config,
@@ -262,6 +286,7 @@ async def create_task_run(request: Request, task_id: str, payload: RunCreate) ->
         params=payload.params,
         task=task,
         confirm_dangerous=payload.confirm_dangerous,
+        actor=actor,
     )
 
 
@@ -277,6 +302,7 @@ async def list_runs(
     app = state(request)
     return await runs.list_runs(
         app.database,
+        actor=get_current_user(request),
         script_id=script_id,
         task_id=task_id,
         status=status,
@@ -288,14 +314,16 @@ async def list_runs(
 @router.get("/runs/{run_id}")
 async def get_run(request: Request, run_id: str) -> dict[str, object]:
     app = state(request)
-    run = await runs.get_run(app.database, run_id)
+    run = await runs.get_run(app.database, run_id, actor=get_current_user(request))
     return run_dict(run, include_definition=True)
 
 
 @router.post("/runs/{run_id}/cancel")
 async def cancel_run(request: Request, run_id: str) -> dict[str, object]:
     app = state(request)
-    return await runs.cancel_run(app.database, app.executor, run_id)
+    return await runs.cancel_run(
+        app.database, app.executor, run_id, actor=get_current_user(request)
+    )
 
 
 @router.post("/runs/{run_id}/rerun", status_code=202)
@@ -307,13 +335,14 @@ async def rerun(request: Request, run_id: str, payload: RerunRequest) -> dict[st
         app.executor,
         run_id,
         confirm_dangerous=payload.confirm_dangerous,
+        actor=get_current_user(request),
     )
 
 
 @router.delete("/runs/{run_id}")
 async def delete_run(request: Request, run_id: str) -> dict[str, object]:
     app = state(request)
-    await runs.delete_run(app.database, app.config, run_id)
+    await runs.delete_run(app.database, app.config, run_id, actor=get_current_user(request))
     return {"ok": True}
 
 
@@ -326,7 +355,7 @@ async def get_logs(
     download: bool = False,
 ) -> Response:
     app = state(request)
-    run = await runs.get_run(app.database, run_id)
+    run = await runs.get_run(app.database, run_id, actor=get_current_user(request))
     path_text = run.stdout_path if stream == "stdout" else run.stderr_path
     if not path_text:
         raise NotFoundError("日志不存在", code="log_not_found")

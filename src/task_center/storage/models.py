@@ -67,9 +67,14 @@ class ApiToken(Base):
 
 class Script(Base):
     __tablename__ = "scripts"
+    __table_args__ = (UniqueConstraint("owner_id", "name", name="uq_scripts_owner_name"),)
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
-    name: Mapped[str] = mapped_column(String(128, collation="NOCASE"), unique=True, nullable=False)
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    name: Mapped[str] = mapped_column(String(128, collation="NOCASE"), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     executable: Mapped[str] = mapped_column(String(512), nullable=False)
     argv_template: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
@@ -89,9 +94,14 @@ class Script(Base):
 
 class Task(Base):
     __tablename__ = "tasks"
+    __table_args__ = (UniqueConstraint("owner_id", "name", name="uq_tasks_owner_name"),)
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
-    name: Mapped[str] = mapped_column(String(128, collation="NOCASE"), unique=True, nullable=False)
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    name: Mapped[str] = mapped_column(String(128, collation="NOCASE"), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     script_id: Mapped[str] = mapped_column(
         String(40), ForeignKey("scripts.id", ondelete="RESTRICT"), nullable=False, index=True
@@ -110,6 +120,10 @@ class TaskSchedule(Base):
     task_id: Mapped[str] = mapped_column(
         String(40), ForeignKey("tasks.id", ondelete="CASCADE"), primary_key=True
     )
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
     cron: Mapped[str] = mapped_column(String(128), nullable=False)
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     next_run_at: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
@@ -142,6 +156,10 @@ class Run(Base):
     __tablename__ = "runs"
 
     id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
     script_id: Mapped[str] = mapped_column(
         String(40), ForeignKey("scripts.id", ondelete="RESTRICT"), nullable=False, index=True
     )

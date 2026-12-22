@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -21,7 +22,194 @@ from task_center.config import Config
 from task_center.storage.models import Base, SchemaMeta
 from task_center.timeutil import now_iso
 
-SCHEMA_VERSION = "6"
+SCHEMA_VERSION = "7"
+
+_OWNED_TABLES = ("scripts", "tasks", "task_schedules", "runs")
+
+_SCRIPTS_DDL = """
+CREATE TABLE {name} (
+    id VARCHAR(40) NOT NULL,
+    owner_id VARCHAR(40) NOT NULL,
+    actor_id VARCHAR(40) NOT NULL,
+    name VARCHAR(128) COLLATE NOCASE NOT NULL,
+    description TEXT NOT NULL,
+    executable VARCHAR(512) NOT NULL,
+    argv_template JSON NOT NULL,
+    params JSON NOT NULL,
+    cwd TEXT NOT NULL,
+    timeout_seconds INTEGER NOT NULL,
+    source_command TEXT NOT NULL,
+    warnings JSON NOT NULL,
+    version INTEGER NOT NULL,
+    content_hash VARCHAR(64) NOT NULL,
+    archived_at VARCHAR(40),
+    created_at VARCHAR(40) NOT NULL,
+    updated_at VARCHAR(40) NOT NULL,
+    last_run_at VARCHAR(40),
+    run_count INTEGER NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_scripts_owner_name UNIQUE (owner_id, name),
+    FOREIGN KEY(owner_id) REFERENCES users (id) ON DELETE RESTRICT
+)
+"""
+
+_TASKS_DDL = """
+CREATE TABLE {name} (
+    id VARCHAR(40) NOT NULL,
+    owner_id VARCHAR(40) NOT NULL,
+    actor_id VARCHAR(40) NOT NULL,
+    name VARCHAR(128) COLLATE NOCASE NOT NULL,
+    description TEXT NOT NULL,
+    script_id VARCHAR(40) NOT NULL,
+    params JSON NOT NULL,
+    archived_at VARCHAR(40),
+    created_at VARCHAR(40) NOT NULL,
+    updated_at VARCHAR(40) NOT NULL,
+    last_run_at VARCHAR(40),
+    run_count INTEGER NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_tasks_owner_name UNIQUE (owner_id, name),
+    FOREIGN KEY(owner_id) REFERENCES users (id) ON DELETE RESTRICT,
+    FOREIGN KEY(script_id) REFERENCES scripts (id) ON DELETE RESTRICT
+)
+"""
+
+_TASK_SCHEDULES_DDL = """
+CREATE TABLE {name} (
+    task_id VARCHAR(40) NOT NULL,
+    owner_id VARCHAR(40) NOT NULL,
+    actor_id VARCHAR(40) NOT NULL,
+    cron VARCHAR(128) NOT NULL,
+    enabled BOOLEAN NOT NULL,
+    next_run_at VARCHAR(40),
+    last_fire_at VARCHAR(40),
+    last_error TEXT NOT NULL,
+    allow_dangerous BOOLEAN NOT NULL,
+    success_policy VARCHAR(32) DEFAULT 'keep' NOT NULL,
+    last_success_at VARCHAR(40),
+    created_at VARCHAR(40) NOT NULL,
+    updated_at VARCHAR(40) NOT NULL,
+    PRIMARY KEY (task_id),
+    FOREIGN KEY(task_id) REFERENCES tasks (id) ON DELETE CASCADE,
+    FOREIGN KEY(owner_id) REFERENCES users (id) ON DELETE RESTRICT
+)
+"""
+
+_RUNS_DDL = """
+CREATE TABLE {name} (
+    id VARCHAR(40) NOT NULL,
+    owner_id VARCHAR(40) NOT NULL,
+    actor_id VARCHAR(40) NOT NULL,
+    script_id VARCHAR(40) NOT NULL,
+    task_id VARCHAR(40),
+    script_version INTEGER NOT NULL,
+    script_name VARCHAR(128) NOT NULL,
+    task_name VARCHAR(128),
+    params JSON NOT NULL,
+    definition JSON NOT NULL,
+    argv JSON NOT NULL,
+    command_preview TEXT NOT NULL,
+    cwd TEXT NOT NULL,
+    status VARCHAR(20) NOT NULL,
+    created_at VARCHAR(40) NOT NULL,
+    started_at VARCHAR(40),
+    finished_at VARCHAR(40),
+    duration_ms INTEGER,
+    pid INTEGER,
+    exit_code INTEGER,
+    term_signal INTEGER,
+    error_type VARCHAR(32),
+    error_message TEXT,
+    stdout_path TEXT,
+    stderr_path TEXT,
+    stdout_bytes INTEGER NOT NULL,
+    stderr_bytes INTEGER NOT NULL,
+    stdout_lines INTEGER NOT NULL,
+    stderr_lines INTEGER NOT NULL,
+    stdout_truncated INTEGER NOT NULL,
+    stderr_truncated INTEGER NOT NULL,
+    summary JSON,
+    summary_text TEXT,
+    cancel_requested_at VARCHAR(40),
+    requested_from VARCHAR(16) NOT NULL,
+    PRIMARY KEY (id),
+    FOREIGN KEY(owner_id) REFERENCES users (id) ON DELETE RESTRICT,
+    FOREIGN KEY(script_id) REFERENCES scripts (id) ON DELETE RESTRICT,
+    FOREIGN KEY(task_id) REFERENCES tasks (id) ON DELETE SET NULL
+)
+"""
+
+_NEW_DDL = {
+    "scripts": _SCRIPTS_DDL,
+    "tasks": _TASKS_DDL,
+    "task_schedules": _TASK_SCHEDULES_DDL,
+    "runs": _RUNS_DDL,
+}
+
+_INDEX_SQL = (
+    "CREATE INDEX IF NOT EXISTS ix_scripts_owner_id ON scripts (owner_id)",
+    "CREATE INDEX IF NOT EXISTS ix_tasks_owner_id ON tasks (owner_id)",
+    "CREATE INDEX IF NOT EXISTS ix_tasks_script_id ON tasks (script_id)",
+    "CREATE INDEX IF NOT EXISTS ix_task_schedules_owner_id ON task_schedules (owner_id)",
+    "CREATE INDEX IF NOT EXISTS ix_task_schedules_next_run_at ON task_schedules (next_run_at)",
+    "CREATE INDEX IF NOT EXISTS ix_runs_owner_id ON runs (owner_id)",
+    "CREATE INDEX IF NOT EXISTS ix_runs_script_id ON runs (script_id)",
+    "CREATE INDEX IF NOT EXISTS ix_runs_task_id ON runs (task_id)",
+    "CREATE INDEX IF NOT EXISTS ix_runs_status ON runs (status)",
+    "CREATE INDEX IF NOT EXISTS ix_runs_created_at ON runs (created_at)",
+)
+
+_FALLBACK_COLUMNS: dict[str, list[tuple[str, str]]] = {
+    "scripts": [
+        ("description", "''"),
+        ("executable", "''"),
+        ("argv_template", "'[]'"),
+        ("params", "'[]'"),
+        ("cwd", "''"),
+        ("timeout_seconds", "3600"),
+        ("source_command", "''"),
+        ("warnings", "'[]'"),
+        ("version", "1"),
+        ("content_hash", "''"),
+        ("created_at", "''"),
+        ("updated_at", "''"),
+        ("run_count", "0"),
+    ],
+    "tasks": [
+        ("description", "''"),
+        ("params", "'{}'"),
+        ("created_at", "''"),
+        ("updated_at", "''"),
+        ("run_count", "0"),
+    ],
+    "task_schedules": [
+        ("cron", "'* * * * *'"),
+        ("enabled", "1"),
+        ("last_error", "''"),
+        ("allow_dangerous", "0"),
+        ("success_policy", "'keep'"),
+        ("created_at", "''"),
+        ("updated_at", "''"),
+    ],
+    "runs": [
+        ("script_version", "1"),
+        ("script_name", "''"),
+        ("params", "'{}'"),
+        ("definition", "'{}'"),
+        ("argv", "'[]'"),
+        ("command_preview", "''"),
+        ("cwd", "''"),
+        ("status", "'failed'"),
+        ("created_at", "''"),
+        ("stdout_bytes", "0"),
+        ("stderr_bytes", "0"),
+        ("stdout_lines", "0"),
+        ("stderr_lines", "0"),
+        ("stdout_truncated", "0"),
+        ("stderr_truncated", "0"),
+        ("requested_from", "'web'"),
+    ],
+}
 
 
 class DatabaseError(RuntimeError):
@@ -38,6 +226,139 @@ def _ensure_schedule_success_columns(conn: Any) -> None:
         )
     if "last_success_at" not in columns:
         conn.exec_driver_sql("ALTER TABLE task_schedules ADD COLUMN last_success_at VARCHAR(40)")
+
+
+def _sql_literal(value: str) -> str:
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _table_exists(conn: Any, table: str) -> bool:
+    row = conn.exec_driver_sql(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).first()
+    return row is not None
+
+
+def _table_columns(conn: Any, table: str) -> set[str]:
+    if not _table_exists(conn, table):
+        return set()
+    return {str(row[1]) for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")}
+
+
+def _table_sql(conn: Any, table: str) -> str:
+    row = conn.exec_driver_sql(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)
+    ).first()
+    return str(row[0] or "") if row is not None else ""
+
+
+def _default_owner_id(conn: Any) -> str:
+    """Return the default human admin id, creating/using one if needed."""
+    row = conn.exec_driver_sql(
+        "SELECT id FROM users WHERE type='human' AND role='admin' "
+        "ORDER BY created_at ASC, id ASC LIMIT 1"
+    ).first()
+    if row is not None:
+        return str(row[0])
+    existing = conn.exec_driver_sql(
+        "SELECT id, role FROM users WHERE type='human' AND lower(name)='admin' LIMIT 1"
+    ).first()
+    if existing is not None:
+        conn.exec_driver_sql(
+            "UPDATE users SET role='admin', updated_at=? WHERE id=?",
+            (now_iso(), str(existing[0])),
+        )
+        return str(existing[0])
+    owner_id = f"u_{secrets.token_hex(8)}"
+    stamp = now_iso()
+    conn.exec_driver_sql(
+        "INSERT INTO users (id, name, type, role, status, created_by, password_hash, "
+        "created_at, updated_at) VALUES (?, 'admin', 'human', 'admin', 'active', NULL, NULL, ?, ?)",
+        (owner_id, stamp, stamp),
+    )
+    return owner_id
+
+
+def _table_is_v7(conn: Any, table: str) -> bool:
+    columns = _table_columns(conn, table)
+    if not {"owner_id", "actor_id"} <= columns:
+        return False
+    sql = _table_sql(conn, table)
+    if "REFERENCES users" not in sql:
+        return False
+    if table == "scripts":
+        return "uq_scripts_owner_name" in sql
+    if table == "tasks":
+        return "uq_tasks_owner_name" in sql
+    return True
+
+
+def _migrate_v7_ownership(conn: Any) -> None:
+    """Add owner_id/actor_id, backfill old data to default admin, adjust uniques."""
+    if all(_table_is_v7(conn, table) for table in _OWNED_TABLES):
+        return
+    default_owner = _default_owner_id(conn)
+    literals = {table: _sql_literal(default_owner) for table in _OWNED_TABLES}
+    old_columns = {table: _table_columns(conn, table) for table in _OWNED_TABLES}
+
+    # Rename old tables first so SQLite keeps old cross-references pointing at
+    # the ``_old_*`` names; the new tables can then reference the final names.
+    for table in _OWNED_TABLES:
+        if _table_exists(conn, table):
+            conn.exec_driver_sql(f"ALTER TABLE {table} RENAME TO _old_{table}")
+
+    for table in _OWNED_TABLES:
+        conn.exec_driver_sql(_NEW_DDL[table].format(name=table))
+
+    def copy_columns(table: str) -> tuple[list[str], list[str]]:
+        target_columns = [
+            str(row[1]) for row in conn.exec_driver_sql(f"PRAGMA table_info({table})")
+        ]
+        available = old_columns[table]
+        owners = (
+            f"COALESCE(NULLIF(owner_id, ''), {literals[table]})"
+            if "owner_id" in available
+            else literals[table]
+        )
+        actors = (
+            f"COALESCE(NULLIF(actor_id, ''), {literals[table]})"
+            if "actor_id" in available
+            else owners
+        )
+        names: list[str] = []
+        selects: list[str] = []
+        for column in target_columns:
+            if column == "owner_id":
+                names.append("owner_id")
+                selects.append(owners)
+            elif column == "actor_id":
+                names.append("actor_id")
+                selects.append(actors)
+            elif column in available:
+                names.append(f'"{column}"')
+                selects.append(f'"{column}"')
+            else:
+                fallback = dict(_FALLBACK_COLUMNS.get(table, [])).get(column)
+                if fallback is None:
+                    continue
+                names.append(f'"{column}"')
+                selects.append(fallback)
+        return names, selects
+
+    for table in ("scripts", "tasks", "task_schedules", "runs"):
+        if not old_columns[table]:
+            continue
+        names, selects = copy_columns(table)
+        conn.exec_driver_sql(
+            f"INSERT INTO {table} ({', '.join(names)}) "
+            f"SELECT {', '.join(selects)} FROM _old_{table}"
+        )
+
+    for table in ("runs", "task_schedules", "tasks", "scripts"):
+        if _table_exists(conn, f"_old_{table}"):
+            conn.exec_driver_sql(f"DROP TABLE _old_{table}")
+    for statement in _INDEX_SQL:
+        conn.exec_driver_sql(statement)
 
 
 class Database:
@@ -86,6 +407,7 @@ class Database:
                 )
             elif version in {"1", "2", "3"}:
                 await conn.run_sync(_ensure_schedule_success_columns)
+                await conn.run_sync(_migrate_v7_ownership)
                 await conn.execute(
                     update(SchemaMeta)
                     .where(SchemaMeta.key == "schema_version")
@@ -96,8 +418,9 @@ class Database:
                     .where(SchemaMeta.key == "app_version")
                     .values(value=__version__)
                 )
-            elif version in {"4", "5"}:
-                # v5 adds planner tables, v6 adds auth tables; create_all already made them.
+            elif version in {"4", "5", "6"}:
+                # v5 planner tables, v6 auth tables, v7 ownership columns.
+                await conn.run_sync(_migrate_v7_ownership)
                 await conn.execute(
                     update(SchemaMeta)
                     .where(SchemaMeta.key == "schema_version")

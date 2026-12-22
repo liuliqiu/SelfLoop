@@ -24,6 +24,7 @@ from starlette.formparsers import MultiPartParser
 
 from task_center import __version__
 from task_center.ai import build_parent_ai
+from task_center.api.deps import get_current_user
 from task_center.api.routes import router as api_router
 from task_center.api.state import AppState, uptime
 from task_center.config import Config
@@ -1434,7 +1435,7 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/")
     async def dashboard(request: Request) -> Response:
         state: AppState = request.app.state.tc
-        data = await runs.dashboard_data(state.database)
+        data = await runs.dashboard_data(state.database, actor=get_current_user(request))
         return templates.TemplateResponse(
             request, "dashboard.html", _context(request, "dashboard", data=data)
         )
@@ -1444,8 +1445,9 @@ def create_app(config: Config) -> FastAPI:
         request: Request, q: str | None = None, include_archived: bool = False
     ) -> Response:
         state: AppState = request.app.state.tc
+        actor = get_current_user(request)
         items = await scripts.list_scripts(
-            state.database, include_archived=include_archived, query=q
+            state.database, include_archived=include_archived, query=q, actor=actor
         )
         return templates.TemplateResponse(
             request,
@@ -1476,11 +1478,14 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/scripts/{script_id}")
     async def script_detail(request: Request, script_id: str) -> Response:
         state: AppState = request.app.state.tc
-        script = await scripts.get_script(state.database, script_id)
-        history = await runs.param_history(state.database, script)
-        script_runs = await runs.list_runs(state.database, script_id=script_id, limit=10)
+        actor = get_current_user(request)
+        script = await scripts.get_script(state.database, script_id, actor=actor)
+        history = await runs.param_history(state.database, script, actor=actor)
+        script_runs = await runs.list_runs(
+            state.database, script_id=script_id, limit=10, actor=actor
+        )
         script_tasks = await tasks.list_tasks(
-            state.database, include_archived=True, script_id=script_id
+            state.database, include_archived=True, script_id=script_id, actor=actor
         )
         return templates.TemplateResponse(
             request,
@@ -1498,7 +1503,9 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/scripts/{script_id}/edit")
     async def script_edit_page(request: Request, script_id: str) -> Response:
         state: AppState = request.app.state.tc
-        script = await scripts.get_script(state.database, script_id)
+        script = await scripts.get_script(
+            state.database, script_id, actor=get_current_user(request), for_write=True
+        )
         return templates.TemplateResponse(
             request, "script_edit.html", _context(request, "scripts", script=script)
         )
@@ -1506,7 +1513,8 @@ def create_app(config: Config) -> FastAPI:
     @app.post("/scripts/{script_id}/edit")
     async def script_edit_submit(request: Request, script_id: str) -> Response:
         state: AppState = request.app.state.tc
-        script = await scripts.get_script(state.database, script_id)
+        actor = get_current_user(request)
+        script = await scripts.get_script(state.database, script_id, actor=actor, for_write=True)
         form = await request.form()
         try:
             timeout_seconds = int(_form_text(form, "timeout_seconds", str(script.timeout_seconds)))
@@ -1522,26 +1530,30 @@ def create_app(config: Config) -> FastAPI:
             timeout_seconds=timeout_seconds,
             params=params,
             project_root=state.config.project_root,
+            actor=actor,
         )
         return RedirectResponse(f"/scripts/{script_id}", status_code=303)
 
     @app.post("/scripts/{script_id}/archive")
     async def script_archive_submit(request: Request, script_id: str) -> Response:
         state: AppState = request.app.state.tc
-        await scripts.archive_script(state.database, script_id)
+        await scripts.archive_script(state.database, script_id, actor=get_current_user(request))
         return RedirectResponse("/scripts", status_code=303)
 
     @app.post("/scripts/{script_id}/duplicate")
     async def script_duplicate_submit(request: Request, script_id: str) -> Response:
         state: AppState = request.app.state.tc
-        copy = await scripts.duplicate_script(state.database, script_id)
+        copy = await scripts.duplicate_script(
+            state.database, script_id, actor=get_current_user(request)
+        )
         return RedirectResponse(f"/scripts/{copy.id}", status_code=303)
 
     @app.get("/scripts/{script_id}/run")
     async def script_run_page(request: Request, script_id: str) -> Response:
         state: AppState = request.app.state.tc
-        script = await scripts.get_script(state.database, script_id)
-        history = await runs.param_history(state.database, script)
+        actor = get_current_user(request)
+        script = await scripts.get_script(state.database, script_id, actor=actor, for_write=True)
+        history = await runs.param_history(state.database, script, actor=actor)
         data = _run_form_data(mode="run", script=script, history=history)
         return templates.TemplateResponse(
             request, "run_form.html", _context(request, "scripts", script=script, run_data=data)
@@ -1550,8 +1562,13 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/tasks")
     async def tasks_page(request: Request, include_archived: bool = False) -> Response:
         state: AppState = request.app.state.tc
-        items = await tasks.list_tasks(state.database, include_archived=include_archived)
-        schedule_map = await schedules.list_schedules(state.database, state.config.timezone)
+        actor = get_current_user(request)
+        items = await tasks.list_tasks(
+            state.database, include_archived=include_archived, actor=actor
+        )
+        schedule_map = await schedules.list_schedules(
+            state.database, state.config.timezone, actor=actor
+        )
         return templates.TemplateResponse(
             request,
             "tasks.html",
@@ -1567,13 +1584,14 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/tasks/new")
     async def task_new_page(request: Request, script_id: str | None = None) -> Response:
         state: AppState = request.app.state.tc
+        actor = get_current_user(request)
         if script_id is None:
-            items = await scripts.list_scripts(state.database)
+            items = await scripts.list_scripts(state.database, actor=actor)
             return templates.TemplateResponse(
                 request, "task_choose.html", _context(request, "tasks", scripts=items)
             )
-        script = await scripts.get_script(state.database, script_id)
-        history = await runs.param_history(state.database, script)
+        script = await scripts.get_script(state.database, script_id, actor=actor, for_write=True)
+        history = await runs.param_history(state.database, script, actor=actor)
         data = _run_form_data(mode="save_task", script=script, history=history)
         return templates.TemplateResponse(
             request, "run_form.html", _context(request, "tasks", script=script, run_data=data)
@@ -1582,12 +1600,15 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/tasks/{task_id}")
     async def task_detail(request: Request, task_id: str) -> Response:
         state: AppState = request.app.state.tc
-        task, script = await tasks.get_task(state.database, task_id)
-        task_runs = await runs.list_runs(state.database, task_id=task_id, limit=10)
+        actor = get_current_user(request)
+        task, script = await tasks.get_task(state.database, task_id, actor=actor)
+        task_runs = await runs.list_runs(state.database, task_id=task_id, limit=10, actor=actor)
         from task_center.services.common import validate_task_params
 
         valid, errors = validate_task_params(task, script)
-        schedule = await schedules.get_schedule(state.database, task_id, state.config.timezone)
+        schedule = await schedules.get_schedule(
+            state.database, task_id, state.config.timezone, actor=actor
+        )
         return templates.TemplateResponse(
             request,
             "task_detail.html",
@@ -1607,8 +1628,9 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/tasks/{task_id}/edit")
     async def task_edit_page(request: Request, task_id: str) -> Response:
         state: AppState = request.app.state.tc
-        task, script = await tasks.get_task(state.database, task_id)
-        history = await runs.param_history(state.database, script)
+        actor = get_current_user(request)
+        task, script = await tasks.get_task(state.database, task_id, actor=actor, for_write=True)
+        history = await runs.param_history(state.database, script, actor=actor)
         data = _run_form_data(
             mode="edit_task",
             script=script,
@@ -1625,13 +1647,13 @@ def create_app(config: Config) -> FastAPI:
     @app.post("/tasks/{task_id}/archive")
     async def task_archive_submit(request: Request, task_id: str) -> Response:
         state: AppState = request.app.state.tc
-        await tasks.archive_task(state.database, task_id)
+        await tasks.archive_task(state.database, task_id, actor=get_current_user(request))
         return RedirectResponse("/tasks", status_code=303)
 
     @app.post("/tasks/{task_id}/duplicate")
     async def task_duplicate_submit(request: Request, task_id: str) -> Response:
         state: AppState = request.app.state.tc
-        copy = await tasks.duplicate_task(state.database, task_id)
+        copy = await tasks.duplicate_task(state.database, task_id, actor=get_current_user(request))
         return RedirectResponse(f"/tasks/{copy['id']}", status_code=303)
 
     @app.post("/tasks/{task_id}/schedule")
@@ -1642,6 +1664,7 @@ def create_app(config: Config) -> FastAPI:
             state.database,
             state.config,
             task_id,
+            actor=get_current_user(request),
             cron=_form_text(form, "cron", ""),
             enabled=form.get("enabled") == "on",
             allow_dangerous=form.get("allow_dangerous") == "on",
@@ -1652,15 +1675,17 @@ def create_app(config: Config) -> FastAPI:
     @app.post("/tasks/{task_id}/schedule/delete")
     async def task_schedule_delete(request: Request, task_id: str) -> Response:
         state: AppState = request.app.state.tc
-        await tasks.get_task(state.database, task_id)
-        await schedules.delete_schedule(state.database, task_id)
+        actor = get_current_user(request)
+        await tasks.get_task(state.database, task_id, actor=actor, for_write=True)
+        await schedules.delete_schedule(state.database, task_id, actor=actor)
         return RedirectResponse(f"/tasks/{task_id}", status_code=303)
 
     @app.get("/tasks/{task_id}/run")
     async def task_run_page(request: Request, task_id: str) -> Response:
         state: AppState = request.app.state.tc
-        task, script = await tasks.get_task(state.database, task_id)
-        history = await runs.param_history(state.database, script)
+        actor = get_current_user(request)
+        task, script = await tasks.get_task(state.database, task_id, actor=actor, for_write=True)
+        history = await runs.param_history(state.database, script, actor=actor)
         data = _run_form_data(
             mode="run_task",
             script=script,
@@ -1685,6 +1710,7 @@ def create_app(config: Config) -> FastAPI:
         state: AppState = request.app.state.tc
         page = await runs.list_runs(
             state.database,
+            actor=get_current_user(request),
             script_id=script_id,
             task_id=task_id,
             status=status,
@@ -1710,8 +1736,9 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/runs/{run_id}")
     async def run_detail(request: Request, run_id: str) -> Response:
         state: AppState = request.app.state.tc
-        run = await runs.get_run(state.database, run_id)
-        script = await scripts.get_script_optional(state.database, run.script_id)
+        actor = get_current_user(request)
+        run = await runs.get_run(state.database, run_id, actor=actor)
+        script = await scripts.get_script_optional(state.database, run.script_id, actor=actor)
         return templates.TemplateResponse(
             request,
             "run_detail.html",
@@ -1721,9 +1748,12 @@ def create_app(config: Config) -> FastAPI:
     @app.get("/runs/{run_id}/rerun")
     async def rerun_page(request: Request, run_id: str) -> Response:
         state: AppState = request.app.state.tc
-        run = await runs.get_run(state.database, run_id)
-        script = await scripts.get_script(state.database, run.script_id)
-        history = await runs.param_history(state.database, script)
+        actor = get_current_user(request)
+        run = await runs.get_run(state.database, run_id, actor=actor, for_write=True)
+        script = await scripts.get_script(
+            state.database, run.script_id, actor=actor, for_write=True
+        )
+        history = await runs.param_history(state.database, script, actor=actor)
         data = _run_form_data(
             mode="run",
             script=script,

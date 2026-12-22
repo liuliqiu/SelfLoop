@@ -1,4 +1,4 @@
-"""Task CRUD (a task is a script plus saved parameter values)."""
+"""Task CRUD (a task is a script plus saved parameter values), owner-scoped."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ from sqlalchemy.exc import IntegrityError
 from task_center.config import Config
 from task_center.errors import ConflictError, NotFoundError, ValidationError
 from task_center.parsing import validate_param_values
+from task_center.services import access
+from task_center.services.auth import AuthUser
 from task_center.services.common import ensure_nonempty, task_dict
 from task_center.storage.db import Database
 from task_center.storage.models import Script, Task, TaskSchedule
@@ -26,11 +28,15 @@ async def create_task(
     description: str,
     script_id: str,
     params: dict[str, Any],
+    actor: AuthUser | None = None,
+    owner_id: str | None = None,
 ) -> dict[str, Any]:
+    acting = await access.resolve_actor(db, actor)
+    target_owner = owner_id or acting.id
     clean_name = ensure_nonempty(name, "任务名称")
     async with db.write_lock, db.session() as session:
         script = await session.get(Script, script_id)
-        if script is None:
+        if script is None or script.owner_id != target_owner:
             raise NotFoundError("脚本不存在", details={"script_id": script_id})
         if script.archived_at:
             raise ConflictError("脚本已归档，不能创建任务", code="script_archived")
@@ -46,6 +52,8 @@ async def create_task(
         now = now_iso()
         task = Task(
             id=f"t_{secrets.token_hex(16)}",
+            owner_id=target_owner,
+            actor_id=acting.id,
             name=clean_name,
             description=description.strip(),
             script_id=script_id,
@@ -67,11 +75,17 @@ async def list_tasks(
     *,
     include_archived: bool = False,
     script_id: str | None = None,
+    actor: AuthUser | None = None,
+    owner_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
+    if owner_ids is None:
+        acting = await access.resolve_actor(db, actor)
+        owner_ids = await access.readable_owner_ids(db, acting)
     async with db.session() as session:
         statement = (
             select(Task, Script)
             .join(Script, Task.script_id == Script.id)
+            .where(Task.owner_id.in_(owner_ids), Script.owner_id == Task.owner_id)
             .order_by(Task.updated_at.desc())
         )
         if not include_archived:
@@ -82,18 +96,32 @@ async def list_tasks(
         return [task_dict(task, script) for task, script in result.all()]
 
 
-async def get_task(db: Database, task_id: str) -> tuple[Task, Script]:
+async def get_task(
+    db: Database, task_id: str, *, actor: AuthUser | None = None, for_write: bool = False
+) -> tuple[Task, Script]:
+    acting = await access.resolve_actor(db, actor)
     async with db.session() as session:
         task = await session.get(Task, task_id)
         if task is None:
             raise NotFoundError("任务不存在", details={"task_id": task_id})
         script = await session.get(Script, task.script_id)
-        if script is None:
+        if script is None or script.owner_id != task.owner_id:
             raise NotFoundError("任务关联的脚本不存在")
+    if for_write:
+        await access.assert_can_write(db, acting, task.owner_id)
+    else:
+        await access.assert_can_view(db, acting, task.owner_id)
     return task, script
 
 
-async def get_task_optional(db: Database, task_id: str) -> tuple[Task, Script] | None:
+async def get_task_optional(
+    db: Database, task_id: str, *, actor: AuthUser | None = None
+) -> tuple[Task, Script] | None:
+    if actor is not None:
+        try:
+            return await get_task(db, task_id, actor=actor)
+        except NotFoundError:
+            return None
     async with db.session() as session:
         task = await session.get(Task, task_id)
         if task is None:
@@ -112,13 +140,16 @@ async def update_task(
     name: str | None = None,
     description: str | None = None,
     params: dict[str, Any] | None = None,
+    actor: AuthUser | None = None,
 ) -> dict[str, Any]:
+    acting = await access.resolve_actor(db, actor)
     async with db.write_lock, db.session() as session:
         task = await session.get(Task, task_id)
         if task is None:
             raise NotFoundError("任务不存在")
+        await access.assert_can_write(db, acting, task.owner_id)
         script = await session.get(Script, task.script_id)
-        if script is None:
+        if script is None or script.owner_id != task.owner_id:
             raise NotFoundError("任务关联的脚本不存在")
         if name is not None:
             task.name = ensure_nonempty(name, "任务名称")
@@ -134,6 +165,7 @@ async def update_task(
                 )
             except ValueError as exc:
                 raise ValidationError(str(exc)) from exc
+        task.actor_id = acting.id
         task.updated_at = now_iso()
         try:
             await session.commit()
@@ -143,39 +175,50 @@ async def update_task(
         return task_dict(task, script)
 
 
-async def archive_task(db: Database, task_id: str) -> None:
+async def archive_task(db: Database, task_id: str, *, actor: AuthUser | None = None) -> None:
+    acting = await access.resolve_actor(db, actor)
     async with db.write_lock, db.session() as session:
         task = await session.get(Task, task_id)
         if task is None:
             raise NotFoundError("任务不存在")
-        task.archived_at = now_iso()
-        task.updated_at = now_iso()
+        await access.assert_can_write(db, acting, task.owner_id)
+        now = now_iso()
+        task.archived_at = now
+        task.actor_id = acting.id
+        task.updated_at = now
         await session.execute(
             update(TaskSchedule)
-            .where(TaskSchedule.task_id == task_id)
+            .where(TaskSchedule.task_id == task_id, TaskSchedule.owner_id == task.owner_id)
             .values(
                 enabled=False,
                 next_run_at=None,
                 last_error="任务已归档",
-                updated_at=task.updated_at,
+                updated_at=now,
             )
         )
         await session.commit()
 
 
-async def duplicate_task(db: Database, task_id: str) -> dict[str, Any]:
-    task, script = await get_task(db, task_id)
+async def duplicate_task(
+    db: Database, task_id: str, *, actor: AuthUser | None = None
+) -> dict[str, Any]:
+    acting = await access.resolve_actor(db, actor)
+    task, script = await get_task(db, task_id, actor=acting, for_write=True)
     base_name = f"{task.name} 副本"
     name = base_name
     async with db.session() as session:
         for index in range(2, 12):
-            exists = await session.scalar(select(Task.id).where(Task.name == name))
+            exists = await session.scalar(
+                select(Task.id).where(Task.owner_id == task.owner_id, Task.name == name)
+            )
             if not exists:
                 break
             name = f"{base_name} {index}"
     now = now_iso()
     copy = Task(
         id=f"t_{secrets.token_hex(16)}",
+        owner_id=task.owner_id,
+        actor_id=acting.id,
         name=name,
         description=task.description,
         script_id=task.script_id,

@@ -86,6 +86,11 @@ class AutomationArgvJobHandler:
                 outcome="active_run",
                 message="上一次运行仍在排队/运行中，本次定时触发已跳过",
             )
+        from task_center.services import access
+
+        # Scheduled runs belong to the task's owner space, regardless of who
+        # happens to be logged in; the actor is the owner space itself.
+        owner = await access.owner_actor(ctx.db, str(ctx.task.owner_id))
         run = await runs.create_run(
             ctx.db,
             ctx.config,
@@ -95,6 +100,7 @@ class AutomationArgvJobHandler:
             task=ctx.task,
             requested_from="schedule",
             confirm_dangerous=ctx.allow_dangerous,
+            actor=owner,
         )
         return JobResult(
             status=JOB_STATUS_SUCCESS,

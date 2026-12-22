@@ -12,6 +12,8 @@ from task_center.storage.models import Run, Script, Task
 def script_dict(script: Script, *, include_definition: bool = True) -> dict[str, Any]:
     data: dict[str, Any] = {
         "id": script.id,
+        "owner_id": script.owner_id,
+        "actor_id": script.actor_id,
         "name": script.name,
         "description": script.description,
         "executable": script.executable,
@@ -39,6 +41,8 @@ def task_dict(
 ) -> dict[str, Any]:
     data: dict[str, Any] = {
         "id": task.id,
+        "owner_id": task.owner_id,
+        "actor_id": task.actor_id,
         "name": task.name,
         "description": task.description,
         "script_id": task.script_id,
@@ -60,6 +64,8 @@ def task_dict(
 def run_dict(run: Run, *, include_definition: bool = False) -> dict[str, Any]:
     data: dict[str, Any] = {
         "id": run.id,
+        "owner_id": run.owner_id,
+        "actor_id": run.actor_id,
         "script_id": run.script_id,
         "task_id": run.task_id,
         "script_name": run.script_name,
