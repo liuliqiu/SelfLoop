@@ -8,10 +8,12 @@
 {% endblock %}
 {% block content %}
 {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+{% if error_query %}<div class="alert error" data-ai-error>{{ error_query }}</div>{% endif %}
+{% if notice %}<div class="alert warn" data-ai-notice>{{ notice }}</div>{% endif %}
 
 <section class="panel">
   <div class="panel-head"><h2>新建捕获</h2>
-    <span class="muted small">manual / link / text / file / upload · AI 分类（待 P4）</span></div>
+    <span class="muted small">manual / link / text / file / upload · AI 分类建议（不自动修改/归档）</span></div>
   {% if can_write %}
   <form method="post" action="/capture{{ owner_query }}" enctype="multipart/form-data" class="form-grid">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -68,6 +70,14 @@
     <button class="btn small" type="submit">筛选</button>
     <a class="btn small ghost" href="/capture{{ owner_query }}">重置</a>
   </form>
+  {% if can_write %}
+  <form method="post" action="/capture/ai/classify{{ owner_query }}" class="row">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <button class="btn small" type="submit">AI 整理收件箱（分类/去重/摘要建议）</button>
+    <span class="ai-badge">AI 生成</span>
+    <span class="muted small">仅生成建议，不自动归档/删除/合并</span>
+  </form>
+  {% endif %}
   {% if captures %}
   <table class="table">
     <thead><tr><th>来源</th><th>状态</th><th>内容</th><th>归属周期</th><th>操作</th></tr></thead>
@@ -129,7 +139,36 @@
             <button class="btn small ghost" type="submit">归档</button>
           </form>
           {% endif %}
-          <div class="muted small" style="margin-top:6px">AI 分类（待 P4）</div>
+          {% set suggestions = (cap.meta or {}).get('ai_suggestions') or [] %}
+          {% if suggestions %}
+          <div class="muted small" style="margin-top:6px" data-ai-capture-suggestions>
+            {% for suggestion in suggestions %}
+            <div class="stack" style="margin-top:4px">
+              <span class="ai-badge">AI 生成</span>
+              <span class="badge {{ 'status-success' if suggestion.status == 'accepted' else ('status-muted' if suggestion.status == 'ignored' else 'status-warn') }}">{{ {'pending': '待采纳', 'accepted': '已采纳', 'ignored': '已忽略'}.get(suggestion.status, suggestion.status) }}</span>
+              <div>分类 {{ suggestion.kind or '—' }} · 标签 {{ suggestion.tags|join('、') if suggestion.tags else '—' }}</div>
+              {% if suggestion.summary %}<div>摘要：{{ suggestion.summary[:120] }}</div>{% endif %}
+              {% if suggestion.possible_duplicates %}<div>可能重复：{{ suggestion.possible_duplicates|join('、') }}（不自动合并）</div>{% endif %}
+              {% if can_write and suggestion.status == 'pending' %}
+              <div class="row">
+                <form method="post" action="/capture/{{ cap.id }}/ai/suggestion{{ owner_query }}">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                  <input type="hidden" name="action" value="accept">
+                  <input type="hidden" name="index" value="{{ loop.index0 }}">
+                  <button class="btn small primary" type="submit">采纳建议</button>
+                </form>
+                <form method="post" action="/capture/{{ cap.id }}/ai/suggestion{{ owner_query }}">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                  <input type="hidden" name="action" value="ignore">
+                  <input type="hidden" name="index" value="{{ loop.index0 }}">
+                  <button class="btn small ghost" type="submit">忽略</button>
+                </form>
+              </div>
+              {% endif %}
+            </div>
+            {% endfor %}
+          </div>
+          {% endif %}
         </td>
       </tr>
     {% endfor %}

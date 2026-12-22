@@ -552,3 +552,47 @@ class BoundaryDecision(Base):
     history: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class AiSuggestion(Base):
+    """Owner-scoped AI suggestion batch (plan candidates / maintenance issues).
+
+    Suggestions are never applied automatically: plan suggestions require an
+    explicit human adopt action which creates ``PlanItem`` rows; maintenance
+    issues are advisory only.
+    """
+
+    __tablename__ = "ai_suggestions"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False, index=True)
+    period_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    capture_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending", index=True)
+    items: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    ai_meta: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class AiFeedback(Base):
+    """Owner-scoped usefulness feedback for AI outputs (useful / not_useful)."""
+
+    __tablename__ = "ai_feedback"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    invocation_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    target_type: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    target_ref: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    verdict: Mapped[str] = mapped_column(String(16), nullable=False, index=True)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)

@@ -52,6 +52,12 @@ def review_dict(review: Review, *, period: Period | None = None) -> dict[str, An
         "next_steps": review.next_steps,
         "status": review.status,
         "ai_meta": dict(review.ai_meta or {}),
+        "ai_draft": (
+            dict(review.ai_meta["ai_draft"])
+            if isinstance((review.ai_meta or {}).get("ai_draft"), dict)
+            else None
+        ),
+        "ai_generated": bool((review.ai_meta or {}).get("ai_generated", False)),
         "generated_at": review.generated_at,
         "confirmed_at": review.confirmed_at,
         "edited_at": review.edited_at,
@@ -293,6 +299,145 @@ async def apply_ai_draft(
         review.generated_at = now
         review.actor_id = acting.id
         review.updated_at = now
+        await session.commit()
+        period = await session.get(Period, review.period_id)
+        return review_dict(review, period=period)
+
+
+async def save_ai_draft(
+    db: Database,
+    review_id: str,
+    *,
+    draft: dict[str, Any],
+    meta: dict[str, Any] | None = None,
+    actor: AuthUser | None = None,
+    owner_id: str | None = None,
+) -> dict[str, Any]:
+    """Store a standalone AI draft on ``review.ai_meta['ai_draft']``.
+
+    Human fields (intent/input_summary/output_text/change_did/change_self/
+    next_steps) are never touched.  ``draft`` is stored verbatim (status,
+    fields, ai_generated metadata, source_ids, coverage, etc.).  ``meta`` is
+    merged into ``review.ai_meta`` alongside the draft (e.g. rollup plan data).
+    """
+    acting, target = await _owner_write(db, actor, owner_id)
+    async with db.write_lock, db.session() as session:
+        review = await session.get(Review, review_id)
+        if review is None or review.owner_id != target:
+            raise NotFoundError("复盘不存在", code="review_not_found")
+        now = now_iso()
+        ai_meta = dict(review.ai_meta or {})
+        if meta:
+            ai_meta.update(meta)
+        stored = dict(draft)
+        stored.setdefault("created_at", now)
+        ai_meta["ai_draft"] = stored
+        fields = stored.get("fields")
+        if isinstance(fields, dict):
+            ai_fields = {str(k): str(v) for k, v in fields.items() if v}
+            ai_meta["ai_fields"] = ai_fields
+            ai_meta["ai_generated"] = bool(ai_fields)
+        elif "ai_generated" in stored:
+            ai_meta["ai_generated"] = bool(stored.get("ai_generated"))
+        meta_info = stored.get("ai_meta") if isinstance(stored.get("ai_meta"), dict) else None
+        if meta_info is not None:
+            ai_meta["ai_generated_meta"] = meta_info
+        ai_meta["ai_source"] = str(stored.get("source") or ai_meta.get("ai_source") or "")
+        if stored.get("model"):
+            ai_meta["ai_model"] = str(stored["model"])
+        ai_meta["ai_generated_at"] = str(stored.get("ai_generated_at") or now)
+        extra_meta = stored.get("meta")
+        if isinstance(extra_meta, dict):
+            ai_meta.update(extra_meta)
+        review.ai_meta = ai_meta
+        review.generated_at = now
+        review.actor_id = acting.id
+        review.updated_at = now
+        await session.commit()
+        period = await session.get(Period, review.period_id)
+        return review_dict(review, period=period)
+
+
+async def decide_ai_draft(
+    db: Database,
+    review_id: str,
+    *,
+    action: str,
+    fields: list[str] | None = None,
+    actor: AuthUser | None = None,
+    owner_id: str | None = None,
+) -> dict[str, Any]:
+    """Human decision on the stored AI draft: ``adopt`` or ``ignore``.
+
+    Adopting copies selected draft fields into the human fields (explicit human
+    action).  Ignoring only marks the draft ignored.  Both keep the draft in
+    ``ai_meta['ai_draft']`` for audit.
+    """
+    if action not in ("adopt", "ignore"):
+        raise ValidationError(f"无效 AI 草稿操作: {action!r}", code="invalid_ai_draft")
+    acting, target = await _owner_write(db, actor, owner_id)
+    async with db.write_lock, db.session() as session:
+        review = await session.get(Review, review_id)
+        if review is None or review.owner_id != target:
+            raise NotFoundError("复盘不存在", code="review_not_found")
+        ai_meta = dict(review.ai_meta or {})
+        draft = ai_meta.get("ai_draft")
+        if not isinstance(draft, dict):
+            raise NotFoundError("没有可处理的 AI 草稿", code="ai_draft_missing")
+        now = now_iso()
+        draft = dict(draft)
+        if action == "ignore":
+            draft["status"] = "ignored"
+            draft["decided_at"] = now
+            draft["decided_by"] = acting.id
+        else:
+            raw_fields = draft.get("fields")
+            draft_fields: dict[str, Any] = raw_fields if isinstance(raw_fields, dict) else {}
+            allowed = set(HUMAN_FIELDS)
+            requested = fields if fields is not None else list(draft_fields)
+            adopted: list[str] = []
+            for key in requested:
+                if key not in allowed or key not in draft_fields:
+                    continue
+                text = str(draft_fields.get(key) or "")
+                if not text:
+                    continue
+                setattr(review, key, text)
+                adopted.append(key)
+            draft["status"] = "accepted"
+            draft["adopted_fields"] = adopted
+            draft["decided_at"] = now
+            draft["decided_by"] = acting.id
+            review.edited_at = now
+        ai_meta["ai_draft"] = draft
+        ai_meta["ai_fields"] = dict(draft.get("fields") or {})
+        review.ai_meta = ai_meta
+        review.actor_id = acting.id
+        review.updated_at = now
+        await session.commit()
+        period = await session.get(Period, review.period_id)
+        return review_dict(review, period=period)
+
+
+async def update_ai_meta(
+    db: Database,
+    review_id: str,
+    *,
+    updates: dict[str, Any],
+    actor: AuthUser | None = None,
+    owner_id: str | None = None,
+) -> dict[str, Any]:
+    """Merge ``updates`` into ``review.ai_meta`` without touching human fields."""
+    acting, target = await _owner_write(db, actor, owner_id)
+    async with db.write_lock, db.session() as session:
+        review = await session.get(Review, review_id)
+        if review is None or review.owner_id != target:
+            raise NotFoundError("复盘不存在", code="review_not_found")
+        ai_meta = dict(review.ai_meta or {})
+        ai_meta.update(updates)
+        review.ai_meta = ai_meta
+        review.actor_id = acting.id
+        review.updated_at = now_iso()
         await session.commit()
         period = await session.get(Period, review.period_id)
         return review_dict(review, period=period)

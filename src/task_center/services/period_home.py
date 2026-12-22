@@ -148,6 +148,7 @@ async def build_home_context(
     actor: AuthUser,
     today: date,
     owner_id: str | None = None,
+    gateway: Any = None,
 ) -> dict[str, Any]:
     """Build the current-week card data shown on ``/`` and ``/periods``."""
     acting = await access.resolve_actor(db, actor)
@@ -198,9 +199,49 @@ async def build_home_context(
     except Exception:  # pragma: no cover - optional activity summary
         recent_requests = []
 
+    plan_suggestions: list[dict[str, Any]] = []
+    maintenance_issues: list[dict[str, Any]] = []
+    try:
+        from task_center.services import ai_workflows
+
+        plan_suggestions = await ai_workflows.list_suggestions(
+            db,
+            kind="plan",
+            period_id=period.id if period is not None else None,
+            status="pending",
+            actor=acting,
+            owner_id=target,
+            limit=5,
+        )
+        latest_maintenance = await ai_workflows.list_suggestions(
+            db,
+            kind="maintenance",
+            actor=acting,
+            owner_id=target,
+            limit=1,
+        )
+        if latest_maintenance:
+            maintenance_issues = [
+                issue
+                for issue in latest_maintenance[0].get("items") or []
+                if isinstance(issue, dict)
+            ][:5]
+    except Exception:  # pragma: no cover - AI suggestions are optional on home
+        plan_suggestions = []
+        maintenance_issues = []
+    ai_state: dict[str, Any] = {"enabled": False, "state": "disabled"}
+    if gateway is not None:
+        try:
+            ai_state = dict(gateway.status())
+        except Exception:  # pragma: no cover - defensive
+            ai_state = {"enabled": False, "state": "disabled"}
+
     return {
         "week": week_key,
         "start_date": start.isoformat(),
+        "plan_suggestions": plan_suggestions,
+        "maintenance_issues": maintenance_issues,
+        "ai_state": ai_state,
         "end_date": end.isoformat(),
         "period": period,
         "review": review,

@@ -206,18 +206,31 @@ def build_review_cli() -> typer.Typer:
             int, typer.Option("--recent", help="未指定周时预备最近 N 周（含本周）")
         ] = 1,
     ) -> None:
-        """Create/prepare review drafts (rule evidence summary, no AI)."""
+        """Create/prepare review drafts (AI draft when available, else rules)."""
         keys = _week_list(week, weeks, recent)
 
-        async def run(db: Any, _config: Any) -> list[dict[str, Any]]:
-            return await review_cadence.prepare_weeks(db, keys)
+        async def run(db: Any, config: Any) -> list[dict[str, Any]]:
+            from task_center.ai_gateway import AIGateway
+            from task_center.services import access, ai_workflows
+
+            actor = await access.ensure_default_admin(db)
+            gateway = AIGateway(config.ai, db=db)
+            results: list[dict[str, Any]] = []
+            for key in keys:
+                item = await ai_workflows.prepare_weekly_review(
+                    db, key, gateway, actor=actor, owner_id=actor.id
+                )
+                results.append(item)
+            return results
 
         results = _run_db(run)
         for item in results:
             review = item["review"]
+            status = item.get("status") or "ok"
+            extra = "fallback=rules" if item.get("fallback") else f"ai={status}"
             typer.echo(
                 f"{item['week']}: {item['action']} status={review['status']} "
-                f"rhythm={item['rhythm']['stage']}"
+                f"rhythm={item['rhythm']['stage']} {extra}"
             )
 
     @review_app.command("status")

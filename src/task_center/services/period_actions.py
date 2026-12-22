@@ -110,10 +110,18 @@ def period_review_context(
         for name in fields
     }
     ai_fields: dict[str, str] = {}
+    ai_draft: dict[str, Any] | None = None
+    coach_messages: list[dict[str, Any]] = []
     if review:
-        raw_ai = dict(review.get("ai_meta") or {}).get("ai_fields")
+        meta = dict(review.get("ai_meta") or {})
+        raw_ai = meta.get("ai_fields")
         if isinstance(raw_ai, dict):
             ai_fields = {str(key): str(value) for key, value in raw_ai.items()}
+        if isinstance(meta.get("ai_draft"), dict):
+            ai_draft = dict(meta["ai_draft"])
+        raw_messages = meta.get("coach_messages")
+        if isinstance(raw_messages, list):
+            coach_messages = [dict(item) for item in raw_messages if isinstance(item, dict)]
     open_items = [item for item in plan_items if item.get("status") != "done"]
     return {
         "period": period,
@@ -129,7 +137,21 @@ def period_review_context(
         "can_write": can_write,
         "owner_id": owner_id,
         "ai_fields": ai_fields,
+        "ai_draft": ai_draft,
+        "ai_draft_status_label": _draft_status_label(ai_draft),
+        "coach_messages": coach_messages,
     }
+
+
+def _draft_status_label(ai_draft: dict[str, Any] | None) -> str:
+    if not ai_draft:
+        return ""
+    status = str(ai_draft.get("status") or "pending")
+    return {
+        "pending": "AI 草稿（未采纳）",
+        "accepted": "AI 草稿（已采纳）",
+        "ignored": "AI 草稿（已忽略）",
+    }.get(status, "AI 草稿")
 
 
 async def list_period_captures(
