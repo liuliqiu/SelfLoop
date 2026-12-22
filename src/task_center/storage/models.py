@@ -19,6 +19,21 @@ class SchemaMeta(Base):
     value: Mapped[str] = mapped_column(Text, nullable=False)
 
 
+class PluginMigration(Base):
+    """Kernel-maintained record of plugin migration/version application.
+
+    The table is created by ``Base.metadata.create_all`` for new and existing
+    databases (no schema version bump is required because it is additive).
+    """
+
+    __tablename__ = "plugin_migrations"
+
+    plugin_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    version: Mapped[str] = mapped_column(String(64), primary_key=True)
+    applied_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+
+
 class User(Base):
     __tablename__ = "users"
 

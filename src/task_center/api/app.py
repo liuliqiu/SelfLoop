@@ -34,6 +34,7 @@ from task_center.errors import AppError, NotFoundError, ValidationError
 from task_center.executor.manager import ExecutorManager
 from task_center.markdown import render_markdown
 from task_center.parsing import dangerous_warnings
+from task_center.plugin_runtime import PluginRuntime
 from task_center.scheduler.manager import SchedulerManager
 from task_center.services import (
     access,
@@ -114,6 +115,17 @@ LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 def _is_public_path(path: str) -> bool:
     return path in PUBLIC_EXACT_PATHS or path.startswith(PUBLIC_PREFIXES)
+
+
+def _plugin_nav_entries(state: AppState) -> list[dict[str, Any]]:
+    runtime = getattr(state, "plugin_runtime", None)
+    if runtime is None:
+        return []
+    try:
+        entries: list[dict[str, Any]] = runtime.ui_slot_entries("nav")
+    except Exception:  # pragma: no cover - defensive
+        return []
+    return entries
 
 
 def _safe_next_target(raw: str | None) -> str:
@@ -242,6 +254,7 @@ def _context(request: Request, page: str, **extra: Any) -> dict[str, Any]:
         "today": planner.local_today(state.config).isoformat(),
         "current_user": getattr(request.state, "current_user", None),
         "csrf_token": getattr(request.state, "csrf_token", ""),
+        "plugin_nav_entries": _plugin_nav_entries(state),
     }
     context.update(extra)
     return context
@@ -577,8 +590,12 @@ def create_app(config: Config) -> FastAPI:
         executor = ExecutorManager(database, config)
         scheduler = SchedulerManager(database, config, executor)
         executor.on_run_finished = scheduler.handle_run_finished
+        plugin_runtime: PluginRuntime | None = getattr(app.state, "plugin_runtime", None)
         await executor.start()
         try:
+            if plugin_runtime is not None:
+                plugin_runtime.database = database
+                await plugin_runtime.apply_migrations(database)
             if config.scheduler_enabled:
                 await scheduler.start()
             else:
@@ -588,12 +605,18 @@ def create_app(config: Config) -> FastAPI:
                 database=database,
                 executor=executor,
                 started_at=monotonic(),
+                plugin_runtime=plugin_runtime,
             )
             logger.info(
                 "Task Center v%s 启动于 http://%s:%s", __version__, config.host, config.port
             )
             yield
         finally:
+            if plugin_runtime is not None:
+                try:
+                    plugin_runtime.unload_all()
+                except Exception:  # pragma: no cover - defensive
+                    logger.warning("卸载插件失败", exc_info=True)
             if config.scheduler_enabled:
                 await scheduler.stop()
             await executor.stop()
@@ -609,6 +632,14 @@ def create_app(config: Config) -> FastAPI:
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
     app.include_router(api_router)
     app.include_router(collab_router)
+    # Load enabled plugins when the app is constructed so their API routes and
+    # other contributions are available to TestClient/ASGI clients immediately.
+    plugin_runtime = PluginRuntime(config, app=app)
+    app.state.plugin_runtime = plugin_runtime
+    try:
+        plugin_runtime.load_all()
+    except Exception:  # pragma: no cover - plugin loading is already isolated
+        logger.warning("插件加载异常（已隔离）", exc_info=True)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next: Any) -> Response:

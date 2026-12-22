@@ -36,6 +36,9 @@
       <a class="{{ 'active' if page == 'artifacts' else '' }}" href="/artifacts" data-short="结果" title="结果文件">结果文件</a>
       <a class="{{ 'active' if page == 'links' else '' }}" href="/links" data-short="链接" title="链接">链接</a>
       <a class="{{ 'active' if page == 'runs' else '' }}" href="/runs" data-short="运行" title="运行记录">运行记录</a>
+      {% for entry in plugin_nav_entries %}
+      <a href="{{ entry.href or '#' }}" data-short="{{ entry.title }}" title="{{ entry.title }}">{{ entry.title }}</a>
+      {% endfor %}
       {% endblock %}
     </nav>
     <div class="sidebar-foot">

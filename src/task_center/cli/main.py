@@ -22,7 +22,8 @@ from task_center import __version__
 from task_center.api.app import create_app
 from task_center.config import ConfigError, init_project, load_config
 from task_center.errors import AppError
-from task_center.plugins import PluginRecord, PluginRegistry, load_plugins
+from task_center.plugin_runtime import PluginRuntime
+from task_center.plugins import PluginRecord, set_plugin_enabled
 from task_center.services import (
     access,
     auth,
@@ -45,11 +46,89 @@ from task_center.storage.db import Database, DatabaseError
 from task_center.timeutil import local_time
 from task_center.weekutil import parse_week_label, week_label
 
+_PLUGIN_CLI_CACHE: dict[str, Any] = {"key": None, "commands": {}}
+
+
+def _plugin_cli_cache_key(config: Any) -> tuple[Any, ...]:
+    state = config.data_dir / "plugins-state.json"
+    config_path = config.config_path
+    return (
+        str(config.project_root),
+        str(config_path) if config_path is not None else "",
+        state.stat().st_mtime_ns if state.exists() else 0,
+        config_path.stat().st_mtime_ns if config_path is not None and config_path.exists() else 0,
+    )
+
+
+def _plugin_cli_commands() -> dict[str, Any]:
+    """Lazily load enabled plugins and build their CLI commands (isolated)."""
+
+    from typer.main import get_command_from_info
+    from typer.models import CommandInfo
+
+    try:
+        config = load_config()
+    except Exception:
+        return {}
+    key = _plugin_cli_cache_key(config)
+    if _PLUGIN_CLI_CACHE["key"] == key:
+        return dict(_PLUGIN_CLI_CACHE["commands"])
+    commands: dict[str, Any] = {}
+    try:
+        runtime = PluginRuntime(config, register_globals=False)
+        runtime.load_all()
+    except Exception:  # plugin failures must never break the CLI
+        logger.warning("加载插件 CLI 命令失败（已隔离）", exc_info=True)
+        runtime = None
+    if runtime is not None:
+        for name, entry in runtime.cli_commands().items():
+            callback = entry.get("callback")
+            if not callable(callback):
+                continue
+            try:
+                commands[name] = get_command_from_info(
+                    CommandInfo(name=name, callback=callback, help=entry.get("help") or None),
+                    pretty_exceptions_short=True,
+                    rich_markup_mode=None,
+                )
+            except Exception:
+                logger.warning("插件 CLI 命令 %s 构建失败（已隔离）", name, exc_info=True)
+    _PLUGIN_CLI_CACHE["key"] = key
+    _PLUGIN_CLI_CACHE["commands"] = commands
+    return dict(commands)
+
+
+def _invalidate_plugin_cli_cache() -> None:
+    _PLUGIN_CLI_CACHE["key"] = None
+    _PLUGIN_CLI_CACHE["commands"] = {}
+
+
+def _plugin_aware_group() -> Any:
+    from typer.core import TyperGroup
+
+    class PluginAwareGroup(TyperGroup):
+        def get_command(self, ctx: Any, cmd_name: str) -> Any:
+            command = super().get_command(ctx, cmd_name)
+            if command is not None:
+                return command
+            return _plugin_cli_commands().get(cmd_name)
+
+        def list_commands(self, ctx: Any) -> list[str]:
+            names = list(super().list_commands(ctx))
+            for name in _plugin_cli_commands():
+                if name not in names:
+                    names.append(name)
+            return sorted(names)
+
+    return PluginAwareGroup
+
+
 app = typer.Typer(
     name="task-center",
     help="Local-first script and task center.",
     no_args_is_help=True,
     add_completion=False,
+    cls=_plugin_aware_group(),
 )
 logger = logging.getLogger(__name__)
 metrics_app = typer.Typer(help="管理周指标覆盖值。", no_args_is_help=True)
@@ -1127,17 +1206,19 @@ def verify_week(
         raise typer.Exit(code)
 
 
-def _plugin_registry_or_exit() -> PluginRegistry:
+def _plugin_runtime_or_exit() -> tuple[PluginRuntime, Any]:
     try:
         config = load_config()
     except ConfigError as exc:
         typer.echo(f"错误: {exc}", err=True)
         raise typer.Exit(2) from exc
-    return load_plugins(config)
+    runtime = PluginRuntime(config, register_globals=False)
+    runtime.load_all()
+    return runtime, config
 
 
-def _plugin_rows(registry: PluginRegistry) -> list[dict[str, Any]]:
-    return [record.to_dict() for record in registry.list()]
+def _plugin_rows(runtime: PluginRuntime) -> list[dict[str, Any]]:
+    return [record.to_dict() for record in runtime.list()]
 
 
 @plugin_app.command("list")
@@ -1145,10 +1226,20 @@ def plugin_list(
     json_output: Annotated[bool, typer.Option("--json", help="以 JSON 输出")] = False,
 ) -> None:
     """List discovered plugins with version, api_version, status, source and error."""
-    registry = _plugin_registry_or_exit()
-    rows = _plugin_rows(registry)
+    runtime, _config = _plugin_runtime_or_exit()
+    rows = _plugin_rows(runtime)
     if json_output:
-        typer.echo(json.dumps({"plugins": rows, "errors": registry.errors()}, ensure_ascii=False))
+        typer.echo(
+            json.dumps(
+                {
+                    "plugins": rows,
+                    "errors": runtime.errors(),
+                    "loaded": runtime.loaded_ids(),
+                    "contributions": runtime.contributions(),
+                },
+                ensure_ascii=False,
+            )
+        )
         return
     if not rows:
         typer.echo("未发现插件（plugins/ 目录或 task_center.plugins entry points 为空）")
@@ -1180,6 +1271,7 @@ def _print_plugin_info(record: PluginRecord) -> None:
         if contributions:
             typer.echo(f"contributions: {json.dumps(contributions, ensure_ascii=False)}")
     typer.echo(f"status: {record.status}")
+    typer.echo(f"loaded: {'yes' if record.loaded else 'no'}")
     typer.echo(f"source: {record.source}")
     if record.path:
         typer.echo(f"path: {record.path}")
@@ -1193,55 +1285,66 @@ def plugin_info(
     json_output: Annotated[bool, typer.Option("--json", help="以 JSON 输出")] = False,
 ) -> None:
     """Show details for one discovered plugin."""
-    registry = _plugin_registry_or_exit()
-    record = registry.get(plugin_id)
+    runtime, _config = _plugin_runtime_or_exit()
+    record = runtime.get(plugin_id)
     if record is None:
         typer.echo(f"错误: 未找到插件 {plugin_id}", err=True)
         raise typer.Exit(1)
     if json_output:
-        typer.echo(json.dumps(record.to_dict(), ensure_ascii=False))
+        data = record.to_dict()
+        data["loaded"] = runtime.is_loaded(plugin_id)
+        data["contributions_runtime"] = runtime.contributions()
+        data["errors"] = runtime.errors()
+        typer.echo(json.dumps(data, ensure_ascii=False))
         return
     _print_plugin_info(record)
+    if runtime.is_loaded(plugin_id):
+        cli_names = ", ".join(runtime.contributions().get("cli_commands", [])) or "no cli"
+        typer.echo(f"runtime: loaded ({cli_names})")
 
 
 @plugin_app.command("enable")
 def plugin_enable(
     plugin_id: Annotated[str, typer.Argument(help="插件 id")],
 ) -> None:
-    """Enable a plugin for this process (persist via [plugins.<id>] enabled=true)."""
-    registry = _plugin_registry_or_exit()
-    try:
-        record = registry.set_enabled(plugin_id, True)
-    except KeyError:
+    """Persistently enable a plugin (state in <data_dir>/plugins-state.json)."""
+    runtime, config = _plugin_runtime_or_exit()
+    record = runtime.get(plugin_id)
+    if record is None:
         typer.echo(f"错误: 未找到插件 {plugin_id}", err=True)
-        raise typer.Exit(1) from None
-    except ValueError as exc:
-        typer.echo(f"错误: {exc}", err=True)
-        raise typer.Exit(1) from exc
-    typer.echo(f"{record.id}: {record.status}")
-    typer.echo(
-        f"提示: 如需持久生效，请在 task-center.toml 写入 [plugins.{plugin_id}] enabled = true"
-    )
+        raise typer.Exit(1)
+    if record.status == "error" and not record.loaded:
+        # A plugin with a broken manifest/dependency/import cannot be enabled.
+        typer.echo(f"错误: 插件 {plugin_id} 状态为 error: {record.error}", err=True)
+        raise typer.Exit(1)
+    path = set_plugin_enabled(config, plugin_id, True)
+    _invalidate_plugin_cli_cache()
+    typer.echo(f"{plugin_id}: enabled")
+    typer.echo(f"提示: 已持久化到 {path}；重新启动服务/CLI 后生效")
+    runtime2 = PluginRuntime(load_config(), register_globals=False)
+    runtime2.load_all()
+    updated = runtime2.get(plugin_id)
+    if updated is not None:
+        typer.echo(f"当前加载状态: {'loaded' if runtime2.is_loaded(plugin_id) else updated.status}")
 
 
 @plugin_app.command("disable")
 def plugin_disable(
     plugin_id: Annotated[str, typer.Argument(help="插件 id")],
 ) -> None:
-    """Disable a plugin for this process (persist via [plugins.<id>] enabled=false)."""
-    registry = _plugin_registry_or_exit()
-    try:
-        record = registry.set_enabled(plugin_id, False)
-    except KeyError:
+    """Persistently disable a plugin (state in <data_dir>/plugins-state.json)."""
+    runtime, config = _plugin_runtime_or_exit()
+    record = runtime.get(plugin_id)
+    if record is None:
         typer.echo(f"错误: 未找到插件 {plugin_id}", err=True)
-        raise typer.Exit(1) from None
-    except ValueError as exc:
-        typer.echo(f"错误: {exc}", err=True)
-        raise typer.Exit(1) from exc
-    typer.echo(f"{record.id}: {record.status}")
-    typer.echo(
-        f"提示: 如需持久生效，请在 task-center.toml 写入 [plugins.{plugin_id}] enabled = false"
-    )
+        raise typer.Exit(1)
+    if record.status == "error" and not record.loaded:
+        typer.echo(f"错误: 插件 {plugin_id} 状态为 error: {record.error}", err=True)
+        raise typer.Exit(1)
+    path = set_plugin_enabled(config, plugin_id, False)
+    _invalidate_plugin_cli_cache()
+    typer.echo(f"{plugin_id}: disabled")
+    typer.echo(f"提示: 已持久化到 {path}；重新启动服务/CLI 后生效")
 
 
 @app.command()
@@ -1287,27 +1390,37 @@ def doctor() -> None:
             check(False, "监听端口", f"{config.host}:{config.port} ({exc})")
 
     try:
-        registry = load_plugins(config)
+        runtime = PluginRuntime(config, register_globals=False)
+        runtime.load_all()
     except Exception as exc:  # plugin discovery must never crash doctor
         check(False, "插件", f"插件发现失败: {exc}")
     else:
-        records = registry.list()
-        errors = registry.errors()
+        records = runtime.list()
+        errors = runtime.errors()
         if not records and not errors:
             check(True, "插件", "未发现插件")
         else:
             failed = [record for record in records if record.status == "error"]
             disabled = [record for record in records if record.status == "disabled"]
+            loaded_count = sum(1 for record in records if record.loaded)
             check(
                 not errors,
                 "插件",
-                f"{len(records)} 个（启用 {sum(1 for r in records if r.status == 'enabled')}，"
+                f"{len(records)} 个（已加载 {loaded_count}，"
+                f"启用 {sum(1 for r in records if r.status == 'enabled')}，"
                 f"禁用 {len(disabled)}，错误 {len(failed)}）",
             )
+            for record in records:
+                if record.loaded:
+                    version = record.manifest.version if record.manifest else ""
+                    typer.echo(f"[OK] 插件 {record.id} v{version}: 已加载")
             for plugin_id, message in sorted(errors.items()):
                 typer.echo(f"[WARN] 插件 {plugin_id}: {message}（已隔离，不影响服务启动）")
             for record in disabled:
-                typer.echo(f"[WARN] 插件 {record.id}: 已禁用（可通过 [plugins.{record.id}] 启用）")
+                typer.echo(
+                    f"[WARN] 插件 {record.id}: 已禁用"
+                    f"（可用 task-center plugin enable {record.id} 启用）"
+                )
 
     if failures:
         raise typer.Exit(1)

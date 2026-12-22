@@ -1,22 +1,26 @@
-# 示例插件清单（默认禁用；仅用于说明字段与本地发现方式）。
-# 复制本目录到 <项目根>/plugins/<id>/plugin.toml 即可被 `task-center plugin list` 发现。
+# 示例插件清单（默认禁用；用于演示字段、本地发现与真实加载）。
+# 复制本目录到 <项目根>/plugins/<id>/plugin.toml 即可被 `task-center plugin list` 发现，
+# 用 `task-center plugin enable example` 启用后 `plugin list/info` 会显示 loaded。
 # 注意：进程内插件是受信任代码；capabilities 仅用于展示/审计，不是沙箱。
 [plugin]
 id = "example"
 name = "示例插件"
 version = "0.1.0"
 api_version = "1"
-description = "最小插件清单示例；默认禁用"
-entrypoint = "example_plugin:Plugin"
+description = "可加载示例插件：JobHandler/ReviewSectionProvider/CLI/API/UI/Event"
+entrypoint = "plugin.py:Plugin"
 enabled = false
 requires = []
 
 [plugin.capabilities]
 storage = false
-ui = false
+ui = true
 ai = false
 
 [plugin.contributions]
-job_handlers = []
-review_sections = []
-ui_slots = ["nav.example"]
+job_handlers = ["example.run"]
+review_sections = ["example.weekly"]
+cli_commands = ["example-hello"]
+api_routes = ["/api/v1/plugins/example/ping"]
+ui_slots = ["nav"]
+events = ["request.created", "plugin.loaded"]

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from time import monotonic
+from typing import Any
 
 from task_center.config import Config
 from task_center.executor.manager import ExecutorManager
@@ -16,6 +17,7 @@ class AppState:
     database: Database
     executor: ExecutorManager
     started_at: float
+    plugin_runtime: Any = None
 
 
 def uptime(state: AppState) -> float:

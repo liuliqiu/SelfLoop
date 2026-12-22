@@ -26,6 +26,7 @@ from task_center.config import Config
 from task_center.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from task_center.services import access, delivery, uploads
 from task_center.services.auth import AuthUser
+from task_center.services.events import emit_event
 from task_center.storage.db import Database
 from task_center.storage.models import (
     AgentRequest,
@@ -336,7 +337,12 @@ async def create_request(
     async with db.write_lock, db.session() as session:
         session.add(item)
         await session.commit()
-    return request_dict(item, from_name=actor.name, to_name=target.name, actor=actor)
+    data = request_dict(item, from_name=actor.name, to_name=target.name, actor=actor)
+    emit_event(
+        "request.created",
+        {"request_id": item.id, "from_user_id": actor.id, "to_user_id": target.id},
+    )
+    return data
 
 
 async def list_requests(
@@ -424,7 +430,12 @@ async def accept_request(db: Database, request_id: str, *, actor: AuthUser) -> d
     async with db.write_lock, db.session() as session:
         await session.merge(item)
         await session.commit()
-    return await get_request(db, request_id, actor=actor)
+    data = await get_request(db, request_id, actor=actor)
+    emit_event(
+        "request.status_changed",
+        {"request_id": item.id, "status": "running", "from_status": "pending"},
+    )
+    return data
 
 
 async def fail_request(
@@ -443,7 +454,12 @@ async def fail_request(
     async with db.write_lock, db.session() as session:
         await session.merge(item)
         await session.commit()
-    return await get_request(db, request_id, actor=actor)
+    data = await get_request(db, request_id, actor=actor)
+    emit_event(
+        "request.status_changed",
+        {"request_id": item.id, "status": "failed", "message": item.message},
+    )
+    return data
 
 
 async def deliver_request(
@@ -527,12 +543,22 @@ async def deliver_request(
     async with db.write_lock, db.session() as session:
         await session.merge(item)
         await session.commit()
-    return {
+    payload = {
         "request": await get_request(db, item.id, actor=actor),
         "deliverable": deliverable_dict(deliverable),
         "delivery": result["delivery"],
         "copy": result["copy"],
     }
+    emit_event(
+        "request.delivered",
+        {
+            "request_id": item.id,
+            "deliverable_id": deliverable.id,
+            "delivery_id": delivery_id,
+            "copy_id": copy_id,
+        },
+    )
+    return payload
 
 
 # ---------------------------------------------------------------------------

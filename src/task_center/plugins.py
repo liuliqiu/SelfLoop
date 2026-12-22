@@ -20,6 +20,7 @@ the service from starting.
 from __future__ import annotations
 
 import importlib.metadata
+import json
 import logging
 import re
 import tomllib
@@ -51,8 +52,15 @@ _REQUIRE_RE = re.compile(
 )
 _API_VERSION_RE = re.compile(r"^(\d+)(?:\.(\d+))?(?:\.(\d+))?$")
 _MODULE_RE = re.compile(
-    r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*(?::[A-Za-z_][A-Za-z0-9_]*)?$"
+    r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*(?::[A-Za-z_][A-Za-z0-9_.]*)?$"
 )
+_PY_ENTRYPOINT_RE = re.compile(
+    r"^(?:\./)?[A-Za-z0-9_][A-Za-z0-9_./-]*\.py(?::[A-Za-z_][A-Za-z0-9_.]*)?$"
+)
+
+
+def _valid_entrypoint(value: str) -> bool:
+    return bool(_MODULE_RE.fullmatch(value) or _PY_ENTRYPOINT_RE.fullmatch(value))
 
 
 class PluginManifestError(ValueError):
@@ -70,6 +78,8 @@ class PluginRecord:
     error: str | None = None
     path: str | None = None
     enabled: bool = False
+    loaded: bool = False
+    entry_point_name: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         manifest = self.manifest
@@ -82,6 +92,11 @@ class PluginRecord:
             "status": self.status,
             "source": self.source,
             "enabled": self.enabled,
+            "loaded": self.loaded,
+            "entrypoint": (
+                (manifest.entrypoint or manifest.module) if manifest is not None else None
+            ),
+            "entry_point_name": self.entry_point_name,
             "error": self.error,
             "path": self.path,
             "requires": list(manifest.requires) if manifest is not None else [],
@@ -235,10 +250,10 @@ class PluginManifest:
         else:
             raise PluginManifestError("description 必须是字符串")
         for key, value in (("entrypoint", self.entrypoint), ("module", self.module)):
-            if value is not None and (
-                not isinstance(value, str) or _MODULE_RE.fullmatch(value) is None
-            ):
-                raise PluginManifestError(f"无效的 {key}: {value!r}（须为 module:attr 形式）")
+            if value is not None and (not isinstance(value, str) or not _valid_entrypoint(value)):
+                raise PluginManifestError(
+                    f"无效的 {key}: {value!r}（须为 module:attr 或 plugin.py[:attr] 形式）"
+                )
         if isinstance(self.requires, str):
             raise PluginManifestError("requires 必须是字符串数组")
         requires = tuple(self.requires)
@@ -347,6 +362,7 @@ class _Candidate:
     manifest: PluginManifest
     source: str
     path: str | None = None
+    entry_point_name: str | None = None
 
 
 class PluginRegistry:
@@ -427,7 +443,13 @@ class PluginRegistry:
                     error=message,
                 )
                 continue
-            self._add_candidate(candidates, manifest, source=SOURCE_ENTRY_POINT, path=None)
+            self._add_candidate(
+                candidates,
+                manifest,
+                source=SOURCE_ENTRY_POINT,
+                path=None,
+                entry_point_name=getattr(entry_point, "name", None),
+            )
 
         self._finalize(candidates)
         return self.list()
@@ -475,6 +497,7 @@ class PluginRegistry:
         *,
         source: str,
         path: str | None,
+        entry_point_name: str | None = None,
     ) -> None:
         if manifest.id in candidates:
             existing = candidates[manifest.id]
@@ -493,10 +516,17 @@ class PluginRegistry:
                 path=path,
             )
             return
-        candidates[manifest.id] = _Candidate(manifest=manifest, source=source, path=path)
+        candidates[manifest.id] = _Candidate(
+            manifest=manifest,
+            source=source,
+            path=path,
+            entry_point_name=entry_point_name,
+        )
 
     def _is_enabled(self, manifest: PluginManifest) -> bool:
         config = self._config
+        if manifest.id in config.state_overrides:
+            return config.state_overrides[manifest.id]
         if manifest.id in config.overrides:
             return config.overrides[manifest.id]
         if manifest.id in config.disabled:
@@ -611,6 +641,7 @@ class PluginRegistry:
                     error=None,
                     path=candidate.path,
                     enabled=True,
+                    entry_point_name=candidate.entry_point_name,
                 )
             )
 
@@ -625,6 +656,7 @@ class PluginRegistry:
                     error=None,
                     path=candidate.path,
                     enabled=False,
+                    entry_point_name=candidate.entry_point_name,
                 )
             )
 
@@ -641,6 +673,7 @@ class PluginRegistry:
                     error=message,
                     path=candidate.path,
                     enabled=False,
+                    entry_point_name=candidate.entry_point_name,
                 )
             )
 
@@ -680,6 +713,52 @@ class PluginRegistry:
             self._order.append(manifest.id)
         return record
 
+    def mark_loaded(self, plugin_id: str, *, loaded: bool = True) -> PluginRecord | None:
+        """Mark a healthy enabled plugin as loaded (or merely metadata-only)."""
+
+        record = self._records.get(plugin_id)
+        if record is None:
+            return None
+        if record.status == STATUS_ERROR:
+            raise ValueError(f"插件 {plugin_id} 加载失败，不能标记为已加载: {record.error}")
+        updated = PluginRecord(
+            id=record.id,
+            manifest=record.manifest,
+            source=record.source,
+            status=record.status,
+            error=record.error,
+            path=record.path,
+            enabled=record.enabled,
+            loaded=loaded,
+        )
+        self._records[plugin_id] = updated
+        return updated
+
+    def mark_failed(self, plugin_id: str, error: str) -> PluginRecord | None:
+        """Record a runtime/load failure for a plugin and disable it."""
+
+        record = self._records.get(plugin_id)
+        if record is None:
+            return None
+        self._errors[plugin_id] = error
+        updated = PluginRecord(
+            id=record.id,
+            manifest=record.manifest,
+            source=record.source,
+            status=STATUS_ERROR,
+            error=error,
+            path=record.path,
+            enabled=False,
+            loaded=False,
+        )
+        self._records[plugin_id] = updated
+        return updated
+
+    def records(self) -> list[PluginRecord]:
+        """Alias for :meth:`list` (readability for runtime callers)."""
+
+        return self.list()
+
     def set_enabled(self, plugin_id: str, enabled: bool) -> PluginRecord:
         """Toggle a discovered plugin's in-memory status.
 
@@ -700,6 +779,7 @@ class PluginRegistry:
             error=record.error,
             path=record.path,
             enabled=enabled,
+            loaded=False,
         )
         self._records[plugin_id] = updated
         return updated
@@ -718,18 +798,48 @@ class PluginRegistry:
         return dict(self._errors)
 
 
+def manifest_from_object(target: Any, *, context: str = "") -> PluginManifest | None:
+    """Extract a manifest from a plugin object (class/instance) if it exposes one."""
+
+    for attr in ("get_manifest", "manifest"):
+        candidate = getattr(target, attr, None)
+        if candidate is None:
+            continue
+        if callable(candidate) and not isinstance(candidate, type):
+            try:
+                candidate = candidate()
+            except TypeError:
+                continue
+        if isinstance(candidate, PluginManifest):
+            return candidate
+        if isinstance(candidate, Mapping):
+            return PluginManifest.from_mapping(candidate, context=context)
+    return None
+
+
 def _manifest_from_entry_point(entry_point: importlib.metadata.EntryPoint) -> PluginManifest:
     target: Any = entry_point.load()
-    if isinstance(target, PluginManifest):
-        return target
-    if callable(target):
-        target = target()
+    context = f"entry point {entry_point.name}"
     if isinstance(target, PluginManifest):
         return target
     if isinstance(target, Mapping):
-        return PluginManifest.from_mapping(target, context=f"entry point {entry_point.name}")
+        return PluginManifest.from_mapping(target, context=context)
+    # Plugin class/instance exposing a manifest attribute or get_manifest().
+    from_object = manifest_from_object(target, context=context)
+    if from_object is not None:
+        return from_object
+    if callable(target):
+        result = target()
+        if isinstance(result, PluginManifest):
+            return result
+        if isinstance(result, Mapping):
+            return PluginManifest.from_mapping(result, context=context)
+        from_result = manifest_from_object(result, context=context)
+        if from_result is not None:
+            return from_result
+        target = result
     raise PluginManifestError(
-        f"entry point 必须返回 PluginManifest、映射或可调用对象，实际为 {type(target).__name__}"
+        f"entry point 必须提供 PluginManifest、映射或可调用对象，实际为 {type(target).__name__}"
     )
 
 
@@ -739,3 +849,39 @@ def load_plugins(config: Config) -> PluginRegistry:
     registry = PluginRegistry.from_config(config)
     registry.discover()
     return registry
+
+
+PLUGIN_STATE_FILENAME = "plugins-state.json"
+
+
+def plugin_state_path(config: Config) -> Path:
+    return config.data_dir / PLUGIN_STATE_FILENAME
+
+
+def set_plugin_enabled(config: Config, plugin_id: str, enabled: bool) -> Path:
+    """Persist ``plugin_id`` enable/disable in ``<data_dir>/plugins-state.json``.
+
+    A JSON sidecar is used instead of rewriting ``task-center.toml`` so user
+    comments and formatting are preserved.  The state has the highest
+    precedence when loading configuration and is compatible with old configs.
+    """
+
+    path = plugin_state_path(config)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    current: dict[str, bool] = {}
+    if path.is_file():
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            entries = raw.get("plugins", raw) if isinstance(raw, dict) else {}
+            if isinstance(entries, dict):
+                current = {
+                    k: v for k, v in entries.items() if isinstance(k, str) and isinstance(v, bool)
+                }
+        except (OSError, ValueError):
+            current = {}
+    current[plugin_id] = bool(enabled)
+    payload = {"plugins": dict(sorted(current.items()))}
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+    return path
