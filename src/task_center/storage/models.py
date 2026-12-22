@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import JSON, Boolean, ForeignKey, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, Float, ForeignKey, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -489,6 +489,37 @@ class PlanItem(Base):
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class AiInvocation(Base):
+    """Audit record of one AI Gateway call (no full prompt/response stored).
+
+    Privacy: only prompt id/version, profile/provider/model, usage/cost,
+    latency, status and source references are persisted; raw inputs are never
+    stored.  Rows are owner-scoped and deletable per owner.
+    """
+
+    __tablename__ = "ai_invocations"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    prompt_id: Mapped[str] = mapped_column(String(96), nullable=False, index=True)
+    prompt_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    profile: Mapped[str] = mapped_column(String(64), nullable=False, default="default")
+    provider: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    model: Mapped[str] = mapped_column(String(128), nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="ok", index=True)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    error_kind: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    input_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    cost_usd: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    latency_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    source_refs: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
 
 
 class BoundaryDecision(Base):

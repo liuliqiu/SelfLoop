@@ -46,6 +46,11 @@ class OpenAICompatibleParentAI:
         self.config = config
         self.model = config.model
         self._transport = transport or _urllib_transport
+        self._profile_api_key_env = config.api_key_env
+        if not self._profile_api_key_env:
+            # Legacy configs may rely on the default env var; fall back to it
+            # rather than rejecting at construction time.
+            self._profile_api_key_env = "TASK_CENTER_AI_API_KEY"
 
     def _endpoint(self) -> str:
         base = self.config.base_url.rstrip("/")
@@ -106,6 +111,8 @@ class OpenAICompatibleParentAI:
 
 
 def build_parent_ai(config: AiConfig) -> ParentSummaryAI | None:
-    if not config.enabled:
+    # ``usable`` requires enabled + a configured model; default-on with an
+    # unconfigured profile degrades to rules summaries instead of failing.
+    if not config.usable:
         return None
     return OpenAICompatibleParentAI(config)

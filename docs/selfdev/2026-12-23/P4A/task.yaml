@@ -1,0 +1,46 @@
+id: selfdev-20261223-p4a-ai-gateway
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 P4A：AI Gateway 核心（Kernel）。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $2.5。**测试只使用 mock provider/本地假响应，不发起真实付费 API 请求**。
+
+  前置：743 tests 全绿；`config.py` 有旧 `[ai]` 配置（AiConfig: enabled/provider/base_url/model/api_key_env/timeout/max_input_chars/max_output_tokens/temperature/prompt_version）；`ai.py` 旧 ParentSummaryAI；`storage/models.py`/`db.py`；`services/events.py` 事件总线；P2A 插件运行时支持 AITool/Prompt contributions 等；`services/period*.py`/`reviews.py`/`captures.py`（P3A/B）；U1 用户/AI token/owner。先读 `config.py`、`ai.py`、`services/events.py`、`plugin_runtime.py`、`storage/db.py`、`services/reviews.py`、`docs/planning/规划输入说明.md` 的 §6（只读必要段落）与 ADR-002。
+
+  要求（按规划 §6 + D4 AI 默认开启，保留 `ai.enabled=false` 应急开关）：
+  1. AI 配置/Provider/Profile：
+     - 保留旧 `[ai]` 字段兼容；新增可选 profiles 配置（如 provider profile cheap/strong/classify/review，每 profile: provider/model/base_url_env/api_key_env/timeout/max_output_tokens/temperature/budget 等；可用默认 profile 回退到旧 [ai] 字段）；不存储密钥，只从 env/个人配置读取（缺失 key 给清晰错误；tests mock provider 无需 key）。
+     - Provider 抽象（`AIProvider` Protocol：`complete(request) -> AIResponse` 等）；内置 OpenAI-compatible HTTP provider（stdlib urllib/httpx? 项目无 httpx 运行依赖（dev只有）→ 用 urllib.request + asyncio.to_thread，可注入 transport/mock for tests）；支持本地/自定义 base_url；超时/重试（可重用简单重试/可配置）错误分类；费用估算（按 token 或配置价格，记录 usage/costUsd 到审计；若无法精确费用可配置/估算）。Mock/Fake provider 供测试（通过注入/配置 provider `mock` 或 provider factory 参数）。
+     - 默认开启：`ai.enabled` 默认 True（兼容旧配置未写时？旧默认 false；按 D4 默认开启但文档/配置引导；测试环境无 key/provider 时 AI 调用应返回清晰 unavailable/降级而非崩溃；`ai.enabled=false` 时全部 AI 方法返回 disabled 状态/不调用 provider）。首次 provider 配置引导：README/CLI（如 `task-center ai status` 或 doctor 显示 profile/provider/key 是否可用）即可，不要求复杂向导。
+  2. `PromptRegistry`、`ToolRegistry`、`ContextBuilder`：
+     - PromptRegistry：prompt id/version/模板（变量占位，如 `{intent}`/`{{var}}` 简单可靠）、system/user 模板、metadata/版本；注册内置 prompts（至少 review.draft、review.coach、rollup.draft、capture.classify、plan.suggest、maintenance.scan）；支持查询/按 id+version 获取/新版本覆盖/列出；测试版本/变量渲染。
+     - ToolRegistry：工具定义 name/description/JSON schema/handler/权限 `read|write`/是否需要确认（write 默认需确认）；注册/查询/执行（参数校验用简单 schema/或 pydantic；写工具执行前必须经过 confirmation callback/approval 且测试允许/拒绝路径；工具只能调用服务层公开函数，不能直接 SQL；审计记录）；示例内置只读工具（如 list_periods/get_review/get_captures/search? 最小一两个）供测试；插件可通过 P2A 贡献 AITool（按现有 plugin runtime 机制或扩展）。
+     - ContextBuilder：从传入事实/用户原文/来源列表构建发送给模型的上下文；带来源引用（source id/type/snippet）、只发必要材料/按 max_input_chars 裁剪（明确丢弃/截断策略）；区分 facts/user_text/ai_generated/untrusted（外部抓取内容标记 untrusted，提示注入防护说明/清洗）；不发送密钥/整库；测试来源引用/裁剪/信任标签/不泄漏。
+  3. AIGateway 核心服务 + 审计/预算/结构化输出/降级：
+     - 新模块 `src/task_center/ai_gateway.py`（或 services/ai_gateway.py）：`AIGateway` 类/函数接收 config/owner/actor/provider_factory/transport；`invoke(prompt_id, variables/context, profile?, tools?, response_schema?/structured?, owner_id, actor_id, ...)`；构造 Prompt/Context/调用 provider；结构化输出：支持 JSON schema 校验（可用 pydantic/json schema 简单校验；失败重试一次/降级规则，返回 error/fallback）；预算：按 owner（或全局）预算上限配置（调用前估/累计费用超限拒绝，记录 usage/cost；默认配置合理/可配）；限流/超时可配置简单；失败重试/错误返回结构化结果（ok/error/disabled/unavailable）。
+     - AI 标记：返回/存储 AI 生成内容元数据 `ai_generated: {prompt_id, prompt_version, model, provider, created_at, source_ids[], usage?, costUsd?}`；调用审计表 `ai_invocations`（schema 新表/迁移或 create_all：id/owner_id/actor_id/prompt_id/version/profile/provider/model/status/error/input_tokens/output_tokens/cost_usd/latency_ms/source_refs/created_at；可按 owner 查询/删除记录）；隐私：不存完整敏感输入？可存 prompt id + source ids + 摘要/可选；审计可查/可按 owner 删除。
+     - `ai.enabled=false` 时 Gateway 不调用 provider，返回 disabled 结果；缺失 provider/key/网络失败给结构化 error/fallback；所有调用不抛未处理异常。
+     - CLI/API：`task-center ai status`（显示 enabled/profiles/provider/key 可用/最近调用可选）或 doctor 提示；`GET /api/v1/ai/status` 可选（auth/owner）；API/服务供 P4B 使用。
+  4. 测试（新增 tests/unit/test_ai_gateway.py / test_prompt_registry.py / test_tool_registry.py / test_context_builder.py / test_ai_provider.py 等；全部 mock provider，不发真实网络）：
+     - mock provider 成功/超时/重试/错误分类/结构化输出校验成功/失败重试/降级；预算超限拒绝；限流/超时配置生效（可用 slept/mock clock）；
+     - PromptRegistry 渲染/版本/内置 prompts；ToolRegistry schema/权限/写确认允许与拒绝/审计；只读工具调用；
+     - ContextBuilder 来源引用/裁剪/事实 vs 用户原文 vs AI/untrusted 标签/不发送密钥；
+     - Gateway 返回 ai_generated 元数据/usage/cost；审计 ai_invocations 写入/查询/owner 隔离/删除；`ai.enabled=false` 禁用；缺 key/provider 不可用错误；旧 ai.py 兼容/现有测试全绿（743+）。
+  5. 文档 README（AI 配置/默认开启/关闭应急/profile/prompt/tool/审计/隐私/预算/CLI status）+ 更新 ADR-002/新增 ADR-007 或 docs/ai-gateway.md；最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 2.5
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Query, Request, Response
 
+from task_center import ai_gateway
 from task_center.api.deps import get_current_user
 from task_center.api.schemas import LinkCreate, MkdirRequest, ParseRequest
 from task_center.api.state import AppState
@@ -118,3 +119,53 @@ async def list_links(
     for item in page["items"]:
         item["proxy_url"] = base + str(item["proxy_path"])
     return page
+
+
+@router.get("/ai/status")
+async def ai_status(request: Request) -> dict[str, object]:
+    """AI Gateway status for the authenticated actor (read-only)."""
+
+    app = state(request)
+    get_current_user(request)
+    return await ai_gateway.ai_status(app.database, config=app.config)
+
+
+@router.get("/ai/invocations")
+async def ai_invocations(
+    request: Request,
+    limit: int = Query(100, ge=1, le=500),
+    status: str | None = None,
+) -> dict[str, object]:
+    """List AI invocation audit rows for the current owner."""
+
+    app = state(request)
+    actor = get_current_user(request)
+    rows = await ai_gateway.list_ai_invocations(
+        app.database, actor=actor, limit=limit, status=status
+    )
+    return {"items": rows}
+
+
+@router.delete("/ai/invocations")
+async def ai_invocations_delete(
+    request: Request,
+    invocation_id: str | None = None,
+) -> dict[str, object]:
+    """Delete AI invocation audit rows for the current owner (all or one)."""
+
+    app = state(request)
+    actor = get_current_user(request)
+    deleted = await ai_gateway.delete_ai_invocations(
+        app.database, actor=actor, invocation_id=invocation_id
+    )
+    return {"deleted": deleted}
+
+
+@router.get("/ai/profiles")
+async def ai_profiles(request: Request) -> dict[str, object]:
+    """List configured AI profiles (no secrets; key availability only)."""
+
+    app = state(request)
+    get_current_user(request)
+    gateway = ai_gateway.AIGateway(app.config)
+    return gateway.status()

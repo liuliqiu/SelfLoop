@@ -148,6 +148,174 @@ agent_app = typer.Typer(help="管理 AI 空间（type=agent 账号）。", no_ar
 app.add_typer(agent_app, name="agent")
 request_app = typer.Typer(help="向 AI 空间发请求 / 查看请求与投递。", no_args_is_help=True)
 app.add_typer(request_app, name="request")
+ai_app = typer.Typer(
+    help="AI Gateway：查看状态/profiles/审计（不发起真实调用）。", no_args_is_help=True
+)
+app.add_typer(ai_app, name="ai")
+
+
+@ai_app.command("status")
+def ai_status_cmd(
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """Show enabled state, profiles, provider/model and key availability."""
+
+    from task_center import ai_gateway
+
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+    async def run() -> dict[str, Any]:
+        db = await Database.open(config) if config.database_path.exists() else None
+        try:
+            return await ai_gateway.ai_status(db, config=config)
+        finally:
+            if db is not None:
+                await db.close()
+
+    data = asyncio.run(run())
+    if json_output:
+        typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
+        return
+    state_label = {
+        "disabled": "已关闭（ai.enabled=false）",
+        "unconfigured": "未配置模型（设置 [ai].model 或 [ai.profiles.*]）",
+        "missing_key": "缺少 API key（设置环境变量）",
+        "ready": "就绪",
+    }.get(str(data.get("state")), str(data.get("state")))
+    typer.echo(f"AI: {state_label}")
+    typer.echo(f"默认 profile: {data.get('default_profile')}  预算: ${data.get('budget_usd')}")
+    typer.echo(f"限流: 每分钟 {data.get('rate_limit_per_minute')} 次")
+    for profile in data.get("profiles") or []:
+        key_text = "key 可用" if profile.get("key_available") else "缺 key"
+        model = profile.get("model") or "(未设置)"
+        typer.echo(
+            f"  - {profile.get('name')}: provider={profile.get('provider')} "
+            f"model={model} {key_text} api_key_env={profile.get('api_key_env') or '-'}"
+        )
+    recent = data.get("recent_invocations") or []
+    if recent:
+        typer.echo("最近调用:")
+        for item in recent:
+            typer.echo(
+                f"  - {item.get('created_at')} {item.get('prompt_id')} "
+                f"{item.get('status')} cost=${float(item.get('cost_usd') or 0):.6f}"
+            )
+    if data.get("state") != "ready":
+        typer.echo("提示: 参见 README 的 AI 配置章节（密钥只从环境变量读取）。")
+
+
+@ai_app.command("invocations")
+def ai_invocations_cmd(
+    limit: Annotated[int, typer.Option("--limit", help="条数上限")] = 20,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """Show recent AI invocation audit rows for the default admin space."""
+
+    from task_center import ai_gateway
+    from task_center.services import access
+
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+    async def run() -> list[dict[str, Any]]:
+        if not config.database_path.exists():
+            return []
+        db = await Database.open(config)
+        try:
+            actor = await access.ensure_default_admin(db)
+            return await ai_gateway.list_ai_invocations(db, actor=actor, limit=limit)
+        finally:
+            await db.close()
+
+    rows = asyncio.run(run())
+    if json_output:
+        typer.echo(json.dumps(rows, ensure_ascii=False, indent=2))
+        return
+    if not rows:
+        typer.echo("暂无 AI 调用审计记录。")
+        return
+    for row in rows:
+        typer.echo(
+            f"{row['created_at']} {row['prompt_id']} v{row['prompt_version']} "
+            f"{row['status']} provider={row['provider']} model={row['model']} "
+            f"tokens={row['input_tokens']}/{row['output_tokens']} "
+            f"cost=${row['cost_usd']:.6f} {row['latency_ms']}ms"
+        )
+
+
+@ai_app.command("purge")
+def ai_purge_cmd(
+    yes: Annotated[bool, typer.Option("--yes", help="确认删除")] = False,
+) -> None:
+    """Delete all AI invocation audit rows for the default admin space."""
+
+    from task_center import ai_gateway
+    from task_center.services import access
+
+    if not yes:
+        typer.echo("加 --yes 确认删除 AI 调用审计记录。")
+        raise typer.Exit(2)
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+    async def run() -> int:
+        if not config.database_path.exists():
+            return 0
+        db = await Database.open(config)
+        try:
+            actor = await access.ensure_default_admin(db)
+            return await ai_gateway.delete_ai_invocations(db, actor=actor)
+        finally:
+            await db.close()
+
+    deleted = asyncio.run(run())
+    typer.echo(f"已删除 {deleted} 条 AI 调用审计记录。")
+
+
+@ai_app.command("prompts")
+def ai_prompts_cmd(
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """List prompts in the PromptRegistry (built-in + plugins)."""
+
+    from task_center.prompt_registry import get_prompt_registry
+
+    items = get_prompt_registry().list()
+    if json_output:
+        typer.echo(json.dumps(items, ensure_ascii=False, indent=2))
+        return
+    for item in items:
+        typer.echo(
+            f"{item['id']} v{item['version']} ({item.get('description') or '-'}) "
+            f"vars={','.join(item.get('variables') or [])}"
+        )
+
+
+@ai_app.command("tools")
+def ai_tools_cmd(
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """List tools in the ToolRegistry with permissions."""
+
+    from task_center.tool_registry import get_tool_registry
+
+    tools = [tool.to_schema_dict() for tool in get_tool_registry().list()]
+    if json_output:
+        typer.echo(json.dumps(tools, ensure_ascii=False, indent=2))
+        return
+    for tool in tools:
+        confirm = "需确认" if tool["requires_confirmation"] else "免确认"
+        typer.echo(f"{tool['name']} [{tool['permission']}/{confirm}] {tool['description']}")
 
 
 @user_app.command("create")
@@ -1316,6 +1484,25 @@ def doctor() -> None:
                     f"[WARN] 插件 {record.id}: 已禁用"
                     f"（可用 task-center plugin enable {record.id} 启用）"
                 )
+
+    ai = config.ai
+    if not ai.enabled:
+        typer.echo("[OK] AI: 已关闭（ai.enabled=false 应急开关生效）")
+    else:
+        default_profile = ai.get_profile()
+        if default_profile is None:
+            check(False, "AI", f"未知默认 profile: {ai.default_profile}")
+        elif default_profile.provider == "mock":
+            check(True, "AI", "provider=mock（本地测试提供者，不访问网络）")
+        elif not default_profile.model:
+            typer.echo("[WARN] AI: 未配置模型（ai.model 或 [ai.profiles.<name>].model）")
+        elif not default_profile.key_available():
+            typer.echo(f"[WARN] AI: 缺少 API key（设置环境变量 {default_profile.api_key_env}）")
+        else:
+            typer.echo(
+                f"[OK] AI: provider={default_profile.provider} model={default_profile.model} "
+                f"profile={default_profile.name}"
+            )
 
     if failures:
         raise typer.Exit(1)

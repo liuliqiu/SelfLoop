@@ -1,0 +1,21 @@
+{
+  "task": "P4A",
+  "traceId": "run-20261222194835-0f7ce2",
+  "outcome": "aborted",
+  "turns": 80,
+  "tokens": {
+    "input": 8479690,
+    "output": 119448
+  },
+  "costUsd": 2.534848,
+  "latencyMs": 847539,
+  "preEstimate": {
+    "source": "rules",
+    "difficulty": 4,
+    "expectedTurns": 66,
+    "expectedCostUsd": 2.1817935,
+    "expectedLatencyMs": 935063
+  },
+  "verification": "uv sync --all-groups && uv run pytest -q (812 passed); ruff check/format; mypy src scripts",
+  "accepted": true
+}
