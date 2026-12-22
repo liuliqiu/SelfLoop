@@ -85,7 +85,7 @@ def register(self, ctx):
 
 约定：
 
-- 重复注册：JobHandler、CLI 命令、ReviewSectionProvider、同 slot 同标题/链接的 UI 条目冲突时记录错误并跳过（不抛异常拖垮插件）；`automation.argv` 由内置 `automation` 插件注册（未发现该插件时内核保留兼容默认 handler，禁用/卸载 automation 时撤销），健康 `ReviewSectionProvider` 由内置 `health-review` 插件注册。`register_cli_command` 同时接受普通可调用函数与 `typer.Typer` 子命令组（如 review 的 `metrics`）。
+- 重复注册：JobHandler、CLI 命令、ReviewSectionProvider、同 slot 同标题/链接的 UI 条目冲突时记录错误并跳过（不抛异常拖垮插件）；`automation.argv` 由内置 `automation` 插件注册（未发现该插件时内核保留兼容默认 handler，禁用/卸载 automation 时撤销），健康 `ReviewSectionProvider` 由 `garmin` 插件注册（`health-review` 仅在未发现 `garmin` 的旧布局/测试中注册）。`register_cli_command` 同时接受普通可调用函数与 `typer.Typer` 子命令组（如 review 的 `metrics`/`review`、tech-radar 的 `tech-radar` CLI、garmin 的 `health` CLI）。
 - CLI 命令回调为普通可调用对象（Typer 会按函数签名解析选项）；`register_api_route` 的 `endpoint` 可直接是 async 函数。
 - `register_api_router`/`register_api_route` 在无 FastAPI app 的上下文（如 `plugin list`/`doctor`）中是空操作（不报错）。
 - UI slot `"nav"` 的条目会出现在 `base.html` 侧边导航；其它 slot（如 `"dashboard"`）可通过 `runtime.ui_slot_entries(slot)` 查询。
@@ -151,33 +151,37 @@ task-center doctor                   # 展示已加载/错误/禁用插件与提
 | 插件 id | 目录 | 默认 | 贡献点 | 说明 |
 | --- | --- | --- | --- | --- |
 | `automation` | `plugins/automation/` | 启用 | API `/api/v1/scripts|tasks|runs`、页面 `/` `/scripts*` `/tasks*` `/runs*`、JobHandler `automation.argv`、UI nav | 脚本/任务/运行/调度领域入口 |
-| `review` | `plugins/review/` | 启用 | 页面 `/planner*` `/summaries*`、CLI `metrics`（`metrics set`）与 `verify-week`、UI nav（周计划/周总结） | 周期复盘领域入口；领域服务仍在 `task_center.services.planner*` |
-| `capture` | `plugins/capture/` | 启用 | 占位页面 `/capture`、API `/api/v1/plugins/capture/info`、JobHandler `capture.poll`、UI nav（捕获） | 捕获/收件箱插件壳；P3A/P3B 实现捕获来源/收件箱模型，P4B 接入 AI 分类 |
-| `assistant` | `plugins/assistant/` | 启用 | 占位页面 `/assistant`、API `/api/v1/plugins/assistant/info`、UI nav（助手） | AI 助手插件壳（不调用真实 AI）；P4A/P4B 实现 AI Gateway/助手 |
-| `health-review` | `plugins/health-review/` | 启用 | `ReviewSectionProvider` (`garmin.health`) | 周总结「本周数据」中的 Garmin 健康与跑步动态行 |
+| `review` | `plugins/review/` | 启用 | 页面 `/periods*`（周期首页/复盘/收件箱/日历/补课）与旧 `/planner*` `/summaries*`、CLI `review` / `metrics`（`metrics set`）`/ `verify-week`、UI nav（本周期/周期日历/补课/周计划/周总结） | 周期复盘领域入口；领域服务仍在 `task_center.services.planner*`/`periods`/`reviews` 等 |
+| `capture` | `plugins/capture/` | 启用 | 真实收件箱页面 `/capture`、API `/api/v1/plugins/capture/info`、JobHandler `capture.poll`、UI nav（收件箱） | 捕获/收件箱领域插件：捕获 CRUD/归档/关联周期/转证据，AI 分类建议由 P4B 工作流提供（不自动改写）；捕获/证据领域服务仍在内核 `services.captures` 等 |
+| `assistant` | `plugins/assistant/` | 启用 | 页面 `/assistant`（说明页）、`/ai/audit`（AI 状态/审计/反馈页）、API `/api/v1/plugins/assistant/info`、UI nav（助手） | AI 助手插件：AI Gateway 与工作流由内核 `task_center.ai_gateway` + `services/ai_workflows.py` 提供，插件不直接调用真实 AI |
+| `garmin` | `plugins/garmin/` | 启用 | CLI `health`（`append`/`clean-markers`/`runs`/`register-fetch-task`）、`ReviewSectionProvider` (`garmin.health`) | 个人/集成插件：Garmin 健康/跑步 CLI 与周总结健康区块；禁用后 CLI 消失、周总结无健康行 |
+| `health-review` | `plugins/health-review/` | 启用 | `ReviewSectionProvider` (`garmin.health`) | 独立旧布局/兼容区块；当发现 `garmin` 插件（启用或禁用）时让位不注册，仅在仅有该插件的旧布局/测试中注册 |
+| `visuals` | `plugins/visuals/` | 启用 | 页面/路由 `/visuals`、`POST /visuals/refresh`、`/visuals/image/{path}`、UI nav（可视化） | 个人插件：周数据可视化（可选 imagekit 外部工具） |
+| `tech-radar` | `plugins/tech-radar/` | 启用 | 页面 `/results` `/links` `/l/{id}`、API `POST|GET /api/v1/links`、CLI `tech-radar`、UI nav（最新结果/链接） | 个人/集成插件：技术雷达结果与链接代理；抓取脚本仍在 `scripts/` 独立运行 |
 | `example` | `plugins/example/` | 禁用 | JobHandler / ReviewSectionProvider / CLI / API / UI nav / Event | 可加载示例 |
 | `template` | `plugins/template/` | 禁用 | JobHandler / ReviewSectionProvider / CLI | 可复制的最小插件模板 |
 
-`automation` / `review` / `capture` / `assistant` / `health-review` 是真实内置插件（均默认启用，由项目根 `plugins/` 发现并加载）：
+`automation` / `review` / `capture` / `assistant`（core 仓库默认启用的一方通用插件）与 `garmin` / `health-review` / `visuals` / `tech-radar`（个人/集成插件，可禁用/卸载）均由项目根 `plugins/` 发现并加载：
 
 - **`automation`**：`/scripts*` `/tasks*` `/runs*` 页面、`/api/v1/scripts|tasks|runs`、`automation.argv` JobHandler 与导航（脚本/任务/运行记录）。禁用后这些页面/API 404，但核心登录/health/links/requests/deliveries 等仍正常；automation 的 Task/周计划链接与导航在 review 禁用时仍工作。
-- **`review`**：`/planner*` 与 `/summaries*` 页面、周计划/周总结导航入口、CLI `metrics set` 与 `verify-week`。核心 `api/app.py` 不再定义或导入这些路由，`cli/main.py` 不再硬编码这些命令；启用时 URL/行为/owner 隔离与旧测试完全不变。禁用后核心启动、登录、health、plugins、requests、deliveries、automation 正常，`/planner*` `/summaries*` 返回 404，导航不显示周计划/周总结，`metrics`/`verify-week` CLI 命令消失；重新启用即恢复。领域服务 `task_center.services.planner*` 保留在 core 供兼容导入与 `planner_summaries` 使用（`ReviewSectionProvider` 聚合仍由 kernel SPI `task_center.review_sections` 提供，`health-review` 区块仍参与周总结）。
-- **`capture`**：捕获/收件箱领域插件壳。P2D 仅提供占位页面 `/capture`、导航、`capture.poll` 占位 JobHandler（返回 skipped）与 `CaptureSource` 占位接口/只读 info API；P3A/P3B 将在此插件上实现实际捕获来源、收件箱模型与录入流程，P4B 将接入 AI 分类。禁用/卸载后核心正常，占位页 404/导航隐藏。
-- **`assistant`**：AI 助手插件壳。P2D 仅提供占位页面 `/assistant`、导航与只读 info 路由（不调用真实 AI）；P4A/P4B 将在此实现 AI Gateway、助手对话与工具调用。禁用/卸载后核心正常。
-- **`health-review`**：周总结的健康/跑步动态 `ReviewSectionProvider`；禁用后周总结仍生成但无健康/跑步行。
+- **`review`**：`/periods*` 新周期页面（`/periods` 周期首页、`/periods/{kind}/{key}` 复盘、`/periods/calendar` 周期日历、`/periods/catchup` 补课、收件箱入口）与旧 `/planner*` `/summaries*` 页面、导航入口（本周期/周期日历/补课/周计划/周总结）、CLI `review`（`prepare`/`status`/`confirm`/`skip`）与 `metrics set`、`verify-week`。核心 `api/app.py` 不再定义或导入这些路由，`cli/main.py` 不再硬编码这些命令；启用时 URL/行为/owner 隔离与旧测试完全不变。禁用后核心启动、登录、health、plugins、requests、deliveries、automation 正常，`/periods*` `/planner*` `/summaries*` 返回 404，导航不显示对应入口，`review`/`metrics`/`verify-week` CLI 命令消失；重新启用即恢复。领域服务 `task_center.services.planner*` 保留在 core 供兼容导入与 `planner_summaries` 使用（`ReviewSectionProvider` 聚合仍由 kernel SPI `task_center.review_sections` 提供，健康区块仍参与周总结）。
+- **`capture`**：真实收件箱 `/capture`（筛选、创建/编辑、归档、关联周期、转证据），捕获/归档/转证据入口与 `capture.poll` JobHandler、`/api/v1/plugins/capture/info` API、导航（收件箱）。旧 `/periods/captures` 与收件箱表单共用同一捕获领域服务；AI 分类建议由 P4B 工作流（`services/ai_workflows.py` 经 AI Gateway）提供，只写建议不自动改写。禁用/卸载后核心正常，`/capture` 404/导航隐藏、`capture.poll` 撤销。
+- **`assistant`**：`/assistant` 说明页、`/ai/audit` AI 状态/审计/反馈页（含 `POST /ai/feedback`）与 `/api/v1/plugins/assistant/info` API、导航（助手）。AI Gateway 与 AI 工作流由内核 `task_center.ai_gateway` + `services/ai_workflows.py` 提供，插件页面只读展示/记录反馈，不直接调用真实 AI。禁用/卸载后核心正常，相关页面 404/导航隐藏。
+- **`garmin`**：`health` CLI（`append`/`clean-markers`/`runs`/`register-fetch-task`）与周总结健康 `ReviewSectionProvider`（`garmin.health`）。个人/集成插件，禁用/卸载后 `health` CLI 消失、周总结仍生成但无健康/跑步行，核心正常启动。
+- **`health-review`**：独立旧布局/兼容区块，注册 `garmin.health` `ReviewSectionProvider`；当发现 `garmin` 插件（无论启用或禁用）时让位不注册，使 `garmin` 成为唯一健康区块来源；仅在仅有该插件的旧布局/测试中注册。禁用后周总结仍生成但无健康/跑步行。
 
 **启停方式**（编辑配置或 CLI，重启后生效）：
 
 ```bash
-task-center plugin list                 # 应显示 automation/review/capture/assistant/health-review
+task-center plugin list                 # 应显示 automation/review/capture/assistant/garmin/health-review/visuals/tech-radar
 task-center plugin disable review       # 持久化到 var/plugins-state.json
 task-center plugin enable review        # 恢复
 # 或 task-center.toml:
 # [plugins]
-# disabled = ["review", "capture", "assistant", "health-review"]
+# disabled = ["review", "capture", "assistant", "garmin", "health-review", "visuals", "tech-radar"]
 ```
 
-**核心无 review/capture/assistant 也可启动**：去掉这些插件目录或禁用后，核心仍能启动并完成登录/health/plugins/requests/deliveries/automation；相应页面 404、导航与 CLI 命令消失。
+**核心无 review/capture/assistant/个人插件也可启动**：去掉这些插件目录或禁用后，核心仍能启动并完成登录/health/plugins/requests/deliveries/automation；相应页面 404、导航与 CLI 命令消失。
 
 ### 示例与模板
 
@@ -241,7 +245,7 @@ class Plugin:
 
 ## 10. 边界（当前不做）
 
-- 已抽出一方插件：`automation`（脚本/任务/运行/调度）、`review`（周计划/周总结页面/导航/CLI）、`capture` 与 `assistant` 插件壳、`health-review`（健康区块）；`visuals` 属个人插件，后续 P5A 再拆；tech-radar 等集成模块尚未迁为独立插件包；
+- 当前三方分类：内核（SPI/运行时/调度/DB/AI Gateway/审计等）；core 仓库默认启用的一方通用插件（`automation` / `review` / `capture` / `assistant`）；个人/集成插件（`garmin` / `health-review` / `visuals` / `tech-radar`，可禁用/卸载，不影响核心启动）。不存在尚未迁出的个人运行时模块（`scripts/` 下的外部抓取工具仍可独立运行，不由服务核心导入）；
 - 不提供 Web 插件安装/上传，不宣称沙箱或权限隔离；
 - `async register` 仅 best-effort 调度，推荐同步注册；复杂初始化应在首次使用或事件回调中完成；
 - 发现/加载失败只禁用并记录，在 `doctor` 提示。
