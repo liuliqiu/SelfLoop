@@ -1,4 +1,10 @@
-"""Task scheduling: validation, persistence, claims, and state transitions."""
+"""Task scheduling: validation, persistence, claims, and state transitions.
+
+Schedules inherit their owner from the task (``task_schedules.owner_id`` is
+kept in sync with ``tasks.owner_id``).  User-facing operations are owner
+scoped; scheduler-side ``list_due``/``claim_due``/``advance_missed``/``record_*``
+operate across all spaces by design.
+"""
 
 from __future__ import annotations
 
@@ -9,7 +15,7 @@ from typing import Any
 from sqlalchemy import select, update
 
 from task_center.config import Config
-from task_center.errors import ConflictError, ValidationError
+from task_center.errors import ConflictError, NotFoundError, ValidationError
 from task_center.parsing import dangerous_warnings
 from task_center.scheduler.cron import (
     CronError,
@@ -17,6 +23,8 @@ from task_center.scheduler.cron import (
     next_run_after,
     normalize_cron,
 )
+from task_center.services import access
+from task_center.services.auth import AuthUser
 from task_center.services.common import validate_task_params
 from task_center.services.tasks import get_task
 from task_center.storage.db import Database
@@ -38,6 +46,7 @@ class DueSchedule:
 def schedule_dict(schedule: TaskSchedule, timezone: str) -> dict[str, Any]:
     return {
         "task_id": schedule.task_id,
+        "owner_id": schedule.owner_id,
         "cron": schedule.cron,
         "timezone": timezone,
         "enabled": bool(schedule.enabled),
@@ -52,17 +61,39 @@ def schedule_dict(schedule: TaskSchedule, timezone: str) -> dict[str, Any]:
     }
 
 
-async def get_schedule(db: Database, task_id: str, timezone: str) -> dict[str, Any] | None:
+async def get_schedule(
+    db: Database,
+    task_id: str,
+    timezone: str,
+    *,
+    actor: AuthUser | None = None,
+) -> dict[str, Any] | None:
+    acting = await access.resolve_actor(db, actor)
     async with db.session() as session:
         schedule = await session.get(TaskSchedule, task_id)
-        if schedule is None:
-            return None
-        return schedule_dict(schedule, timezone)
+        task = await session.get(Task, task_id)
+    if schedule is None or task is None:
+        if task is not None:
+            await access.assert_can_view(db, acting, task.owner_id)
+        return None
+    await access.assert_can_view(db, acting, task.owner_id)
+    return schedule_dict(schedule, timezone)
 
 
-async def list_schedules(db: Database, timezone: str) -> dict[str, dict[str, Any]]:
+async def list_schedules(
+    db: Database,
+    timezone: str,
+    *,
+    actor: AuthUser | None = None,
+    owner_ids: list[str] | None = None,
+) -> dict[str, dict[str, Any]]:
+    if owner_ids is None:
+        acting = await access.resolve_actor(db, actor)
+        owner_ids = await access.readable_owner_ids(db, acting)
     async with db.session() as session:
-        result = await session.execute(select(TaskSchedule))
+        result = await session.execute(
+            select(TaskSchedule).where(TaskSchedule.owner_id.in_(owner_ids))
+        )
         return {item.task_id: schedule_dict(item, timezone) for item in result.scalars()}
 
 
@@ -76,14 +107,16 @@ async def upsert_schedule(
     allow_dangerous: bool,
     success_policy: str | None = None,
     now: datetime | None = None,
+    actor: AuthUser | None = None,
 ) -> dict[str, Any]:
+    acting = await access.resolve_actor(db, actor)
     at = now or utcnow()
     if success_policy is not None and success_policy not in SUCCESS_POLICIES:
         raise ValidationError(
             f"未知的成功策略: {success_policy}",
             code="invalid_success_policy",
         )
-    task, script = await get_task(db, task_id)
+    task, script = await get_task(db, task_id, actor=acting, for_write=True)
     if task.archived_at:
         raise ConflictError("任务已归档，不能设置定时", code="task_archived")
     if script.archived_at:
@@ -117,9 +150,13 @@ async def upsert_schedule(
         if schedule is None:
             schedule = TaskSchedule(
                 task_id=task_id,
+                owner_id=task.owner_id,
+                actor_id=acting.id,
                 created_at=stamp,
             )
             session.add(schedule)
+        schedule.owner_id = task.owner_id
+        schedule.actor_id = acting.id
         schedule.cron = cron_text
         schedule.enabled = enabled
         schedule.next_run_at = next_run_at
@@ -134,7 +171,17 @@ async def upsert_schedule(
         return schedule_dict(schedule, config.timezone)
 
 
-async def delete_schedule(db: Database, task_id: str) -> None:
+async def delete_schedule(db: Database, task_id: str, *, actor: AuthUser | None = None) -> None:
+    acting = await access.resolve_actor(db, actor)
+    async with db.write_lock, db.session() as session:
+        schedule = await session.get(TaskSchedule, task_id)
+        task = await session.get(Task, task_id)
+    owner_id = (
+        schedule.owner_id if schedule is not None else (task.owner_id if task is not None else None)
+    )
+    if owner_id is None:
+        raise NotFoundError("任务不存在")
+    await access.assert_can_write(db, acting, owner_id)
     async with db.write_lock, db.session() as session:
         schedule = await session.get(TaskSchedule, task_id)
         if schedule is not None:
@@ -153,6 +200,8 @@ async def list_due(db: Database, now: datetime, limit: int) -> list[DueSchedule]
                 TaskSchedule.enabled.is_(True),
                 TaskSchedule.next_run_at.is_not(None),
                 TaskSchedule.next_run_at <= now_text,
+                TaskSchedule.owner_id == Task.owner_id,
+                Task.owner_id == Script.owner_id,
                 Task.archived_at.is_(None),
                 Script.archived_at.is_(None),
             )

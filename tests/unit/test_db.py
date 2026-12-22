@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json as _json
+import sqlite3
+
 import pytest
 from sqlalchemy import text
 
@@ -26,10 +29,15 @@ async def test_migrates_v1_database_and_keeps_scripts(config) -> None:
     stamp = now_iso()
     database = await Database.open(config)
     try:
+        from task_center.services import access
+
+        owner = await access.ensure_default_admin(database)
         async with database.session() as session:
             session.add(
                 Script(
                     id="s_migration",
+                    owner_id=owner.id,
+                    actor_id=owner.id,
                     name="migration",
                     description="",
                     executable="echo",
@@ -168,3 +176,351 @@ async def test_migrates_v4_database_and_adds_planner_tables(config) -> None:
                 assert name == table
     finally:
         await migrated.close()
+
+
+_V6_STATEMENTS = [
+    "DROP TABLE IF EXISTS runs",
+    "DROP TABLE IF EXISTS task_schedules",
+    "DROP TABLE IF EXISTS tasks",
+    "DROP TABLE IF EXISTS scripts",
+    """CREATE TABLE scripts (
+        id VARCHAR(40) NOT NULL PRIMARY KEY,
+        name VARCHAR(128) COLLATE NOCASE NOT NULL UNIQUE,
+        description TEXT NOT NULL,
+        executable VARCHAR(512) NOT NULL,
+        argv_template JSON NOT NULL,
+        params JSON NOT NULL,
+        cwd TEXT NOT NULL,
+        timeout_seconds INTEGER NOT NULL,
+        source_command TEXT NOT NULL,
+        warnings JSON NOT NULL,
+        version INTEGER NOT NULL,
+        content_hash VARCHAR(64) NOT NULL,
+        archived_at VARCHAR(40),
+        created_at VARCHAR(40) NOT NULL,
+        updated_at VARCHAR(40) NOT NULL,
+        last_run_at VARCHAR(40),
+        run_count INTEGER NOT NULL
+    )""",
+    """CREATE TABLE tasks (
+        id VARCHAR(40) NOT NULL PRIMARY KEY,
+        name VARCHAR(128) COLLATE NOCASE NOT NULL UNIQUE,
+        description TEXT NOT NULL,
+        script_id VARCHAR(40) NOT NULL REFERENCES scripts(id) ON DELETE RESTRICT,
+        params JSON NOT NULL,
+        archived_at VARCHAR(40),
+        created_at VARCHAR(40) NOT NULL,
+        updated_at VARCHAR(40) NOT NULL,
+        last_run_at VARCHAR(40),
+        run_count INTEGER NOT NULL
+    )""",
+    """CREATE TABLE task_schedules (
+        task_id VARCHAR(40) NOT NULL PRIMARY KEY
+            REFERENCES tasks(id) ON DELETE CASCADE,
+        cron VARCHAR(128) NOT NULL,
+        enabled BOOLEAN NOT NULL,
+        next_run_at VARCHAR(40),
+        last_fire_at VARCHAR(40),
+        last_error TEXT NOT NULL,
+        allow_dangerous BOOLEAN NOT NULL,
+        success_policy VARCHAR(32) DEFAULT 'keep' NOT NULL,
+        last_success_at VARCHAR(40),
+        created_at VARCHAR(40) NOT NULL,
+        updated_at VARCHAR(40) NOT NULL
+    )""",
+    """CREATE TABLE runs (
+        id VARCHAR(40) NOT NULL PRIMARY KEY,
+        script_id VARCHAR(40) NOT NULL REFERENCES scripts(id) ON DELETE RESTRICT,
+        task_id VARCHAR(40) REFERENCES tasks(id) ON DELETE SET NULL,
+        script_version INTEGER NOT NULL,
+        script_name VARCHAR(128) NOT NULL,
+        task_name VARCHAR(128),
+        params JSON NOT NULL,
+        definition JSON NOT NULL,
+        argv JSON NOT NULL,
+        command_preview TEXT NOT NULL,
+        cwd TEXT NOT NULL,
+        status VARCHAR(20) NOT NULL,
+        created_at VARCHAR(40) NOT NULL,
+        started_at VARCHAR(40),
+        finished_at VARCHAR(40),
+        duration_ms INTEGER,
+        pid INTEGER,
+        exit_code INTEGER,
+        term_signal INTEGER,
+        error_type VARCHAR(32),
+        error_message TEXT,
+        stdout_path TEXT,
+        stderr_path TEXT,
+        stdout_bytes INTEGER NOT NULL,
+        stderr_bytes INTEGER NOT NULL,
+        stdout_lines INTEGER NOT NULL,
+        stderr_lines INTEGER NOT NULL,
+        stdout_truncated INTEGER NOT NULL,
+        stderr_truncated INTEGER NOT NULL,
+        summary JSON,
+        summary_text TEXT,
+        cancel_requested_at VARCHAR(40),
+        requested_from VARCHAR(16) NOT NULL
+    )""",
+]
+
+
+def _raw_connect(config) -> sqlite3.Connection:
+    return sqlite3.connect(str(config.database_path))
+
+
+def _downgrade_tables_raw(config, target_version: str, *, drop_auth: bool = False) -> None:
+    conn = _raw_connect(config)
+    try:
+        conn.execute("PRAGMA foreign_keys=OFF")
+        for statement in _V6_STATEMENTS:
+            conn.execute(statement)
+        if drop_auth:
+            conn.execute("DROP TABLE IF EXISTS sessions")
+            conn.execute("DROP TABLE IF EXISTS api_tokens")
+            conn.execute("DROP TABLE IF EXISTS users")
+        conn.execute("UPDATE schema_meta SET value=? WHERE key='schema_version'", (target_version,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _insert_legacy_rows_raw(config) -> None:
+    conn = _raw_connect(config)
+    try:
+        conn.execute("PRAGMA foreign_keys=OFF")
+        stamp = now_iso()
+        conn.execute(
+            "INSERT INTO scripts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "s_legacy",
+                "legacy script",
+                "",
+                "echo",
+                _json.dumps([{"kind": "literal", "value": "hi"}]),
+                "[]",
+                str(config.project_root),
+                60,
+                "",
+                "[]",
+                1,
+                "",
+                None,
+                stamp,
+                stamp,
+                None,
+                0,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("t_legacy", "legacy task", "", "s_legacy", "{}", None, stamp, stamp, None, 0),
+        )
+        conn.execute(
+            "INSERT INTO task_schedules VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (
+                "t_legacy",
+                "0 7 * * *",
+                1,
+                None,
+                None,
+                "",
+                0,
+                "keep",
+                None,
+                stamp,
+                stamp,
+            ),
+        )
+        placeholders = ",".join("?" for _ in range(33))
+        conn.execute(
+            f"INSERT INTO runs VALUES ({placeholders})",
+            (
+                "r_legacy",
+                "s_legacy",
+                "t_legacy",
+                1,
+                "legacy script",
+                "legacy task",
+                "{}",
+                "{}",
+                "[]",
+                "",
+                str(config.project_root),
+                "success",
+                stamp,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                None,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0,
+                None,
+                None,
+                None,
+                "web",
+            ),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+async def _assert_v7_legacy(config, owner_id: str) -> None:
+    from task_center.services import access, auth
+
+    migrated = await Database.open(config)
+    try:
+        async with migrated.session() as session:
+            version = await session.get(SchemaMeta, "schema_version")
+            assert version is not None
+            assert version.value == "7"
+            for table in ("scripts", "tasks", "task_schedules", "runs"):
+                columns = {
+                    row[1]
+                    for row in (await session.execute(text(f"PRAGMA table_info({table})"))).all()
+                }
+                assert {"owner_id", "actor_id"} <= columns
+                row = (
+                    await session.execute(text(f"SELECT owner_id, actor_id FROM {table} LIMIT 1"))
+                ).first()
+                assert row is not None
+                assert tuple(row) == (owner_id, owner_id)
+            scripts_sql = str(
+                await session.scalar(
+                    text("SELECT sql FROM sqlite_master WHERE type='table' AND name='scripts'")
+                )
+            )
+            tasks_sql = str(
+                await session.scalar(
+                    text("SELECT sql FROM sqlite_master WHERE type='table' AND name='tasks'")
+                )
+            )
+            assert "uq_scripts_owner_name" in scripts_sql
+            assert "uq_tasks_owner_name" in tasks_sql
+            assert "REFERENCES users" in scripts_sql
+        admin = await auth.get_user_by_name(migrated, "admin")
+        assert admin is not None
+        assert admin.role == "admin"
+        assert (await access.ensure_default_admin(migrated)).id == owner_id
+        async with migrated.write_lock, migrated.session() as session:
+            await session.execute(text("DELETE FROM tasks WHERE id='t_legacy'"))
+            await session.commit()
+            schedule_left = await session.scalar(
+                text("SELECT COUNT(*) FROM task_schedules WHERE task_id='t_legacy'")
+            )
+            assert schedule_left == 0
+            run_task = await session.scalar(text("SELECT task_id FROM runs WHERE id='r_legacy'"))
+            assert run_task is None
+    finally:
+        await migrated.close()
+
+
+async def test_migrates_v6_database_to_v7_with_legacy_data(config) -> None:
+    from task_center.services import auth
+
+    database = await Database.open(config)
+    try:
+        admin = await auth.create_user(database, name="admin", password="pw", admin=True)
+    finally:
+        await database.close()
+    _downgrade_tables_raw(config, "6")
+    _insert_legacy_rows_raw(config)
+    await _assert_v7_legacy(config, admin["id"])
+
+
+async def test_migrates_v5_database_to_v7_without_users(config) -> None:
+    from task_center.services import auth
+
+    database = await Database.open(config)
+    try:
+        auth_admin = await auth.create_user(database, name="oldadmin", password="pw", admin=True)
+    finally:
+        await database.close()
+    _downgrade_tables_raw(config, "5", drop_auth=True)
+    _insert_legacy_rows_raw(config)
+
+    migrated = await Database.open(config)
+    try:
+        async with migrated.session() as session:
+            version = await session.get(SchemaMeta, "schema_version")
+            assert version is not None
+            assert version.value == "7"
+            owner_row = (
+                await session.execute(
+                    text("SELECT id, type, role FROM users WHERE name='admin' LIMIT 1")
+                )
+            ).first()
+            assert owner_row is not None
+            assert str(owner_row[1]) == "human"
+            assert str(owner_row[2]) == "admin"
+            new_owner = str(owner_row[0])
+            assert new_owner != auth_admin["id"]
+            script_owner = await session.scalar(
+                text("SELECT owner_id FROM scripts WHERE id='s_legacy'")
+            )
+            assert script_owner == new_owner
+            run_actor = await session.scalar(text("SELECT actor_id FROM runs WHERE id='r_legacy'"))
+            assert run_actor == new_owner
+    finally:
+        await migrated.close()
+
+
+async def test_owner_scoped_uniqueness_for_scripts(config) -> None:
+    from task_center.services import auth
+
+    database = await Database.open(config)
+    try:
+        alice = await auth.create_user(database, name="alice", password="pw", admin=True)
+        bob = await auth.create_user(database, name="bob", password="pw")
+        stamp = now_iso()
+        async with database.write_lock, database.session() as session:
+            for script_id, owner in (("s_a", alice["id"]), ("s_b", bob["id"])):
+                await session.execute(
+                    text(
+                        "INSERT INTO scripts (id, owner_id, actor_id, name, description, "
+                        "executable, argv_template, params, cwd, timeout_seconds, "
+                        "source_command, warnings, version, content_hash, created_at, "
+                        "updated_at, run_count) VALUES (:id, :owner, :owner, 'same-name', '', "
+                        "'echo', '[]', '[]', :cwd, 60, '', '[]', 1, '', :stamp, :stamp, 0)"
+                    ),
+                    {
+                        "id": script_id,
+                        "owner": owner,
+                        "cwd": str(config.project_root),
+                        "stamp": stamp,
+                    },
+                )
+            await session.commit()
+        from sqlalchemy.exc import IntegrityError
+
+        with pytest.raises(IntegrityError):
+            async with database.write_lock, database.session() as session:
+                await session.execute(
+                    text(
+                        "INSERT INTO scripts (id, owner_id, actor_id, name, description, "
+                        "executable, argv_template, params, cwd, timeout_seconds, "
+                        "source_command, warnings, version, content_hash, created_at, "
+                        "updated_at, run_count) VALUES ('s_dup', :owner, :owner, 'same-name', "
+                        "'' , 'echo', '[]', '[]', :cwd, 60, '', '[]', 1, '', :stamp, :stamp, 0)"
+                    ),
+                    {
+                        "owner": alice["id"],
+                        "cwd": str(config.project_root),
+                        "stamp": stamp,
+                    },
+                )
+                await session.commit()
+    finally:
+        await database.close()

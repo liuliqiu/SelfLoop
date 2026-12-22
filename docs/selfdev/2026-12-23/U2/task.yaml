@@ -1,0 +1,48 @@
+id: selfdev-20261223-u2-automation-ownership
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 U2：自动化核心（scripts/tasks/task_schedules/runs）归属隔离。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $3.0。
+
+  前置：U1 已实现 users/sessions/api_tokens、登录/CSRF、API Bearer token、current_user 认证上下文（`api/deps.py`、`services/auth.py`、`api/app.py` 等）；旧 673 tests 全绿；schema v6。先读 `api/deps.py`、`services/auth.py`、`storage/models.py`、`storage/db.py`、`services/scripts.py`、`tasks.py`、`runs.py`、`schedules.py`、`scheduler/manager.py`、`executor/manager.py`、`api/routes.py`、`api/app.py`、相关 tests/auth_helpers.py。
+
+  目标与规则（简化版 v2 + 修订）：
+  - 1 账号 = 1 空间；`owner_id` 是数据空间主人，`actor_id` 是实际操作者；人类只能读写自己空间；AI 账号（type=agent）只能读写自己空间（通过 API token）；人类可以**只读**查看自己创建/负责的 AI 空间（`users.created_by == 当前 human id`），不能写；其他人类/admin 不能查看/操作别人或别人创建的 AI 空间；AI 不能读其他用户空间（含人类/其他 AI）。
+  - `can_view_space(actor, owner)` = actor.id == owner_id OR (owner.type=="agent" and owner.created_by == actor.id)；`can_write_space(actor, owner)` = actor.id == owner_id；无 delivery 例外（U4 后续处理投递副本）。
+  要求：
+  1. Schema v7 迁移（从 v6/v5 兼容；幂等/旧数据迁移）：
+     - `scripts`、`tasks`、`task_schedules`、`runs` 增加 `owner_id`（NOT NULL/index，旧数据归默认 admin：最早 created_at 的 human admin，若无则创建/使用默认 admin；迁移时确保非空）、`actor_id`（实际操作者，旧数据=owner_id）。
+     - 唯一约束调整：`scripts.name`、`tasks.name` 唯一从全局改为按 owner 唯一（`(owner_id, name)`）；SQLite 需表重建或新增唯一索引并处理旧全局唯一冲突（迁移时用 batch 或手工重建；旧数据归同一 owner 可保持）；保留外键/级联；task_schedules 通过 task 关联继承 owner（可加 owner_id 或 join task；若加更清晰）。
+     - schema_meta 版本更新到 7；旧 v5 数据库 upgrade 应能走到 v7（兼容 v5/v6 两路径）。
+  2. 服务/执行/调度：
+     - `services/scripts.py`、`tasks.py`、`runs.py`、`schedules.py` 所有函数按 owner 过滤/写入 owner_id & actor_id：list/get/update/archive/duplicate/create/preview/run/create run/param history/dashboard/active counts/run list/detail/cancel/rerun/delete/logs/schedule get/upsert/delete 等；get 不存在/越权返回 NotFound（不泄露存在性）；写越权 Forbidden/NotFound。
+     - `runs.create_run` 校验 script/task owner 匹配当前 owner；`save_as_task` 创建 task 的 owner 为当前 owner；参数历史只查当前 owner（同空间内同脚本）；
+     - scheduler/executor：`schedules.list_due/claim_due/advance_missed/record_*`、scheduler.manager 触发按 task owner 写 run owner_id=task.owner_id、actor_id 可用系统/owner 或 scheduler actor（保持查询/执行匹配；测试覆盖）；executor 执行时读取 run owner；run 的 owner 不因当前请求而改变。
+     - 并发/调度/已有功能行为不变；旧命令默认 admin 上下文或 --user 可选：CLI 本地命令（如存在）可继续按默认 admin 工作（保持兼容），但 Web/API 必须基于登录/token 用户；文档说明。
+  3. API/页面：
+     - `/api/v1/scripts/*`、`tasks/*`、`runs/*`、`scripts/{id}/param-history|preview|runs`、`tasks/{id}/schedule|runs|archive|duplicate`、`runs/{id}/cancel|rerun|logs`、`fs`?（U3 处理）等全部使用 current_user，查询/写入按 owner 过滤；越权 404/403；未登录已 U1 401。
+     - Web 页面 `/scripts*`、`/tasks*`、`/runs*` 同样按当前用户 owner 过滤；列表不显示他人数据；详情/编辑/运行越权 404/403；创建 owner 当前用户。
+     - 新增 helper/服务（如 `services/access.py` 或 auth.py 内）`can_view_space/can_write_space` + 查询当前可读 owner 集合，供 U3 复用；人类查看自己 AI 空间时写操作被拒绝（如 POST 返回 403/404，GET 正常显示只读；只在有数据时验证即可）。
+  4. 测试：
+     - 迁移：v5/v6 旧 DB（含数据）升级 v7 后表结构/owner_id 回填/admin 可用；现有 tests 适配（测试 helper 默认 admin/登录用户；现有 API/页面测试可能需要 auth override/owner 上下文；不要删测试但可更新 helper）；673+ tests 全绿。
+     - 隔离：用户 A、B 各自 scripts/tasks/runs/schedules 互不可见/不可改/不可运行/不可看日志/取消/重跑；A 创建 AI agent（created_by=A），A 只读查看 AI 的 scripts/tasks/runs（列表/详情可读，创建/编辑/运行/取消/删除等写被拒），B（含 admin？）不可见 A 的 AI 空间；AI token 只能访问自己空间；scheduler 触发 AI task 创建的 run owner 为 AI；旧任务数据归默认 admin。
+     - 不泄漏：搜索/param history/dashboard/runs 列表不混入他人数据。
+  5. README/ADR-004 更新归属隔离实现状态；最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 3.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

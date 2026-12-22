@@ -93,7 +93,7 @@ class SchedulerManager:
 
     async def handle_run_finished(self, run_id: str) -> None:
         """Apply a successful scheduled run's post-success policy."""
-        run = await runs.get_run(self.db, run_id)
+        run = await runs.get_run(self.db, run_id, system=True)
         if run.status != "success" or run.requested_from != "schedule" or not run.task_id:
             return
         finished = parse_iso(run.finished_at) or utcnow()
