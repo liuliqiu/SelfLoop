@@ -14,8 +14,7 @@
 > - `ReviewSectionProvider`（`task_center.review_sections`）：周总结通过贡献点收集区块，健康/跑步动态区块由内置插件 `health-review`（`plugins/health-review/`）加载时注册；可通过 `register_review_section_provider` / `clear_review_section_providers` / `reset_review_section_providers` 管理。
 > - `JobHandler`（`task_center.jobs`）：调度器 tick 不再直接创建 Run，而是构造 `JobContext` 并调用注册的 handler；默认 handler 为 `automation.argv`（封装现有 Task → queued Run 行为）。未来插件可通过 `register_job_handler(handler_id, handler)` 接入自定义异步 handler，详见 [ADR-002](docs/adr/ADR-002-plugin-spi-and-contributions.md) §2.8。
 >
-> **P2 插件运行时与内置插件**：新增 `task_center.plugin_runtime` 与 `task-center plugin list|info|enable|disable`，支持从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现插件、校验清单、依赖排序、真实加载贡献点、启停与失败隔离；`[plugins]` 配置可选，旧配置保持兼容；`doctor` 会提示插件错误/禁用状态。内置插件 `health-review`（`plugins/health-review/`，默认启用）提供周总结的健康/跑步动态区块，禁用后核心仍可启动且周总结无健康行；`plugins/example/` 与 `plugins/template/` 为可加载示例与可复制模板（默认禁用）。进程内插件是受信任代码，**不宣称沙箱**；不自动从 Web 安装。详见 [docs/plugins.md](docs/plugins.md)。
->
+> **P2 插件运行时与内置插件**：新增 `task_center.plugin_runtime` 与 `task-center plugin list|info|enable|disable`，支持从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现插件、校验清单、依赖排序、真实加载贡献点、启停与失败隔离；`[plugins]` 配置可选，旧配置保持兼容；`doctor` 会提示插件错误/禁用状态。内置一方插件（默认启用）：`automation`（脚本/任务/运行/调度）、`review`（周计划/周总结页面与导航、`metrics`/`verify-week` CLI）、`capture`（捕获/收件箱插件壳，P3 落地）、`assistant`（AI 助手插件壳，P4 落地）、`health-review`（周总结健康区块）；禁用 `review` 后 `/planner*` `/summaries*` 404、导航隐藏、`metrics`/`verify-week` 命令消失，核心仍可启动；`plugins/example/` 与 `plugins/template/` 为可加载示例与可复制模板（默认禁用）。进程内插件是受信任代码，**不宣称沙箱**；不自动从 Web 安装。详见 [docs/plugins.md](docs/plugins.md)。
 > 以下为原 Task Center README 内容（安装 / 运行 / 配置 / 开发指导保持不变）。
 
 本地优先的脚本与任务中心：把一条已经跑通的 shell 命令导入为可复用脚本，管理参数与任务，在本地 Web 界面中选择文件/目录并主动执行，然后查看输入、输出、错误和简洁摘要。
@@ -89,6 +88,10 @@ uv run task-center serve --no-open --port 8876
 
 插件目录：项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`），以及 Python entry points（group `task_center.plugins`）。内置插件：
 
+- `automation`（`plugins/automation/`，默认启用）：脚本/任务/运行/调度页面与 `/api/v1/scripts|tasks|runs`，以及 `automation.argv` JobHandler。
+- `review`（`plugins/review/`，默认启用）：`/planner*`、`/summaries*` 页面、周计划/周总结导航入口，以及 `metrics set` / `verify-week` CLI；禁用后页面 404、导航隐藏、CLI 命令消失（领域服务仍在 core，可兼容导入；`health-review` 的区块仍由 review 生成的周总结使用）。
+- `capture`（`plugins/capture/`，默认启用）：捕获/收件箱插件壳（占位页面 `/capture`、导航、`capture.poll` 占位 JobHandler、`CaptureSource` 占位接口）；P3A/P3B 将实现捕获/收件箱模型，P4B 接入 AI 分类；禁用后核心正常。
+- `assistant`（`plugins/assistant/`，默认启用）：AI 助手插件壳（占位页面 `/assistant`、导航、只读 info 路由，不调用真实 AI）；P4A/P4B 将实现 AI Gateway/助手；禁用后核心正常。
 - `health-review`（`plugins/health-review/`，默认启用）：周总结「本周数据」的 Garmin 健康与跑步动态行；禁用后周总结仍生成但无健康/跑步行，核心服务与 CLI 正常启动。
 - `example`（`plugins/example/`，默认禁用）：演示 JobHandler / ReviewSectionProvider / CLI / API / UI nav / Event。
 - `template`（`plugins/template/`，默认禁用）：可复制的最小模板（JobHandler / ReviewSectionProvider / CLI），复制到 `plugins/<my-plugin>/` 后 `task-center plugin enable <my-plugin>` 即可启用。
@@ -98,13 +101,13 @@ uv run task-center serve --no-open --port 8876
 ```toml
 [plugins]
 # enabled = ["example"]   # 白名单；不写则按清单 enabled 默认
-# disabled = ["health-review"]
+# disabled = ["health-review", "review", "capture", "assistant"]
 
 # [plugins.example]
 # enabled = false
 ```
 
-命令：`task-center plugin list|info|enable|disable`、`task-center doctor`。禁用/卸载插件后贡献点会在下次启动时撤销（内置 `health-review` 卸载即移除健康区块）。禁用 `health-review` 后核心无个人插件仍可启动并生成周总结，仅缺少健康/跑步行。进程内插件不宣称沙箱（是受信任代码），也不从 Web 自动安装；详见 [docs/plugins.md](docs/plugins.md)。
+命令：`task-center plugin list|info|enable|disable`、`task-center doctor`。禁用/卸载插件后贡献点会在下次启动时撤销（禁用 `review` 即移除周计划/周总结页面、导航与 `metrics`/`verify-week` CLI；禁用 `health-review` 即移除健康区块）。禁用 `capture`/`assistant` 后占位页面 404、导航隐藏，核心仍可启动。进程内插件不宣称沙箱（是受信任代码），也不从 Web 自动安装；详见 [docs/plugins.md](docs/plugins.md)。
 
 ## 配置
 

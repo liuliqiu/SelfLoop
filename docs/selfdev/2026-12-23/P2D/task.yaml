@@ -1,0 +1,38 @@
+id: selfdev-20261223-p2d-review-capture-assistant-plugins
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 P2D：抽出一方插件 review / capture / assistant 脚手架。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $3.0。
+
+  前置：P2A/P2B/P2C 已完成插件运行时 + health-review + automation 插件抽离（`plugin_runtime.py`、`plugins.py`、`plugins/automation/`、`plugins/health-review/`、`plugins/example/`、`plugins/template/`、`api/pages.py`、`api/app.py`、`api/routes.py`；717 tests 全绿）。先读 P2C 的 automation 插件抽法、`api/app.py`/`api/routes.py`/`api/pages.py`、`review_sections.py`、`services/planner*.py`、`services/links.py`、`services/uploads.py`、`cli/main.py`、`web/templates` 与 `tests/conftest.py`/`test_automation_plugin.py`。
+
+  要求：
+  1. `plugins/review/` 真实一方插件（默认启用）：
+     - 将周计划/复盘领域入口抽到 review 插件：`/planner*`、`/summaries*`（含 entries/metrics/visuals? visuals 属个人插件后续 P5A，不放 review）、`/api/v1` 中 planner/summaries 相关 API（若有：planner pages 是 HTML 表单路由；检查 `api/app.py` 里 /planner* /summaries* 等全部由 review 插件注册）、`metrics` 与 `verify_week` 等 CLI（若属 review；从 cli/main.py 迁移/注册到插件贡献，保持命令名/参数/行为）；`ReviewSectionProvider` 的聚合/注册相关可保留 kernel SPI，但 review 插件提供 review 相关 UI/路由/CLI 与 planner 服务挂载（服务模块 `services/planner*.py` 可留 core 或迁移到插件包，保留兼容导入/文档；关键是核心 api/cli 不直接硬编码注册 review 页面/CLI；`planner_summaries` 自身依赖通过 SPI/已注入 provider 保持）。
+     - 启用时现有 `/planner*` `/summaries*` 页面、`metrics`/`verify-week` CLI、URL/行为/owner 隔离/测试完全不变；禁用 review 插件后核心启动/登录/health/plugins/requests/deliveries/automation 等正常，`/planner*` `/summaries*` 返回 404，导航不显示周计划/周总结入口，`metrics`/`verify-week` CLI 命令消失或提示不可用；重新启用恢复。注意 automation 插件里的 Task/周计划链接/导航等仍工作。
+  2. `plugins/capture/` 与 `plugins/assistant/` 脚手架（真实可加载插件，默认启用或按合理设计；至少 manifest/plugin.py/contributions）：
+     - capture：作为 capture 领域插件壳，按 P2A 插件运行时注册最小贡献（如 UISlot 导航/占位页面 `/capture` 或 `/inbox` 占位 + 一个 CaptureSource/JobHandler 占位接口实现/空实现；预留 P3A/P4B 后续在此实现实际捕获/收件箱模型与 AI 分类；不要与后续 P3 冲突，可提供扩展点/占位页面说明“capture 模型将在 P3 提供/后续扩展”或简单最小 captures? 为保持 P2D 聚焦，只做插件壳+最小页面/贡献点测试，不建完整表；文档说明 P3A/P3B/P4B 将在此插件上实现）；
+     - assistant：空壳插件（manifest/plugin.py 注册一个 AI/助手占位 UI slot/导航或 API info 路由，说明 P4A/P4B 将实现 AI Gateway/助手；不调用真实 AI），默认启用不影响现有功能；插件可禁用/卸载且核心正常。
+     - 插件列表显示 review/capture/assistant/automation/health-review；`task-center plugin list`/doctor 正确；可禁用各插件测试核心启动；文档更新内置插件清单/职责/边界。
+  3. 架构守卫/测试：
+     - 更新/新增 tests：启用时 717+ tests 全绿；禁用 review 插件核心启动+页面/CLI不可用测试；review/capture/assistant 插件加载/贡献/禁用/失败隔离测试；`api/app.py` 不再直接定义 review 页面路由/import review 路由（或仅通过 plugin runtime），架构守卫测试；注意 conftest 默认加载所有默认插件保持旧 tests；新增 `plugins/review/` 实际加载（从临时/真实 plugins 目录）；核心无 review/capture/assistant 可启动（至少无 review）测试；`task-center plugin list` 包含这些 built-in 插件。
+  4. 文档 README/docs/plugins.md/ADR-002 更新（内置插件列表：automation/review/capture/assistant/health-review；如何启停；P3/P4 将在 review/capture/assistant 上实现哪些领域）。
+  5. 验证 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 3.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

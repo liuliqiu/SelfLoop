@@ -138,8 +138,15 @@ config_schema = "review"
 - 示例：`plugins/example` 更新为可加载插件（JobHandler/ReviewSectionProvider/CLI/API/UI/Event）。文档见 [docs/plugins.md](../plugins.md)。
 - 边界：不宣称沙箱；不提供 Web 安装；不拆现有模块为独立插件包。
 
+### 2.11 P2D 落地：一方插件 review / capture / assistant 脚手架
+
+- `plugins/review/`（默认启用）：把周计划/周总结领域入口抽为真实一方插件。`plugins/review/pages.py` 承载全部 `/planner*`、`/summaries*` 页面路由（`plugin.py` 通过 `ctx.register_api_router` 挂载）；`plugins/review/cli.py` 提供 `metrics`（`metrics set`）与 `verify-week` CLI 命令（`ctx.register_cli_command`；CLI 运行时支持 Typer 子命令组）；`ctx.register_ui_slot("nav", ...)` 注册周计划/周总结导航。核心 `api/app.py` 不再定义或直接导入 review 路由，`cli/main.py` 不再硬编码 `metrics_app`/`verify_week`；`services/planner*.py` 保留在 core 作兼容导入与领域服务，`review_sections.py` 仍是 kernel SPI。启用时现有 `/planner*` `/summaries*` 页面、`metrics`/`verify-week` CLI、URL/行为/owner 隔离不变；禁用/卸载后核心启动、登录、health、plugins、requests、deliveries、automation 正常，`/planner*` `/summaries*` 404，导航不显示周计划/周总结，CLI 命令消失；重新启用恢复。
+- `plugins/capture/`（默认启用）：捕获/收件箱插件壳：占位页面 `/capture`、导航、只读 `/api/v1/plugins/capture/info`、`capture.poll` 占位 JobHandler（返回 skipped）与 `CaptureSource` 占位接口；不建表。P3A/P3B 在此实现捕获来源与收件箱模型，P4B 接入 AI 分类。
+- `plugins/assistant/`（默认启用）：AI 助手插件壳：占位页面 `/assistant`、导航、只读 `/api/v1/plugins/assistant/info`，不调用真实 AI；P4A/P4B 在此实现 AI Gateway/助手。
+- 架构守卫：测试断言 `api/app.py` 不含 review 页面路由/导入、`cli/main.py` 不含 review CLI 硬编码；禁用 review/capture/assistant 时核心可启动且占位/领域页面 404；review/capture/assistant 加载、贡献、卸载、失败隔离均有测试；`plugin list` 包含全部内置插件。文档见 [docs/plugins.md](../plugins.md)。
+
 ## 3. 后果
 
 - P1：定义 `ReviewSectionProvider`、`JobHandler` 协议；把周总结的 Garmin 健康行/跑步动态改为贡献点；调度器改为调用 handler 而非仅 `Task`（保持现有任务行为一致）；加 import 扫描测试与“无 Garmin/visuals 插件也能启动”的基线测试（先用开关模拟）。
-- P2：落地清单/发现/启停/迁移登记/事件总线/注册表/UI 槽位/配置 schema/doctor，并抽出一方插件（automation/capture/review），加插件模板、契约测试、卸载测试、失败测试。
+- P2：落地清单/发现/启停/迁移登记/事件总线/注册表/UI 槽位/配置 schema/doctor，并抽出一方插件（automation/review 及 capture/assistant 脚手架），加插件模板、契约测试、卸载测试、失败测试；visuals 等个人插件在 P5 抽离。
 - 兼容：P1/P2 期间 URL、CLI 命令、配置键保持不变；旧 `[visuals]`/`[health]` 配置保留兼容。

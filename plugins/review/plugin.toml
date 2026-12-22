@@ -1,0 +1,24 @@
+# 一方内置插件：周期复盘领域（周计划 / 周总结）。
+# 默认启用；禁用/卸载后核心仍可启动，/planner* /summaries* 返回 404，
+# 导航不显示周计划/周总结入口，metrics / verify-week CLI 命令消失。
+# 领域服务仍保留在 task_center.services.planner*（兼容导入）；
+# 本插件贡献 UI 页面路由、导航与 CLI 命令（不宣称沙箱，进程内受信任代码）。
+[plugin]
+id = "review"
+name = "周期复盘（周计划/周总结）"
+version = "0.1.0"
+api_version = "1"
+description = "周计划与周总结页面、导航入口及 metrics/verify-week CLI"
+entrypoint = "plugin.py:Plugin"
+enabled = true
+requires = []
+
+[plugin.capabilities]
+storage = false
+ui = true
+ai = false
+
+[plugin.contributions]
+api_routes = ["/planner", "/summaries"]
+cli_commands = ["metrics", "verify-week"]
+ui_slots = ["nav"]

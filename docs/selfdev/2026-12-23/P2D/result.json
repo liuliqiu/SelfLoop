@@ -1,0 +1,21 @@
+{
+  "task": "P2D",
+  "traceId": "run-20261222183353-db5993",
+  "outcome": "aborted",
+  "turns": 77,
+  "tokens": {
+    "input": 10283998,
+    "output": 114772
+  },
+  "costUsd": 3.040179,
+  "latencyMs": 759232,
+  "preEstimate": {
+    "source": "rules",
+    "difficulty": 4,
+    "expectedTurns": 54,
+    "expectedCostUsd": 1.8106515,
+    "expectedLatencyMs": 876739
+  },
+  "verification": "uv sync --all-groups && uv run pytest -q (728 passed); ruff check/format; mypy src scripts",
+  "accepted": true
+}

@@ -784,6 +784,7 @@ async def test_api_summary_generation_honors_health_plugin_disable(
 ) -> None:
     config_path = init_project(tmp_path)
     copy_bundled_plugin(tmp_path, "health-review")
+    copy_bundled_plugin(tmp_path, "review")
     monkeypatch.chdir(tmp_path)
 
     def _app_config() -> Any:
