@@ -52,17 +52,20 @@ class ReviewSectionProvider(Protocol):
 
 # ``None`` means "defaults not loaded yet"; an explicit empty list means the
 # caller disabled all providers (e.g. in a standalone or test embedding).
+# Built-in providers are contributed by plugins (for example the bundled
+# ``plugins/health-review`` plugin) when the plugin runtime loads them.  Core
+# itself no longer installs any concrete provider by default, so a project
+# without personal/health plugins still starts and produces summaries without
+# health sections.
 _PROVIDERS: list[ReviewSectionProvider] | None = None
 
 
 def _load_default_providers() -> list[ReviewSectionProvider]:
-    from task_center.services.review_health import HealthReviewSectionProvider
-
-    return [HealthReviewSectionProvider()]
+    return []
 
 
 def get_review_section_providers() -> list[ReviewSectionProvider]:
-    """Return registered providers, lazily installing built-in defaults."""
+    """Return registered providers (defaults are empty unless plugins add them)."""
 
     global _PROVIDERS
     if _PROVIDERS is None:
@@ -71,7 +74,7 @@ def get_review_section_providers() -> list[ReviewSectionProvider]:
 
 
 def register_review_section_provider(provider: ReviewSectionProvider) -> None:
-    """Register an additional provider, keeping built-in defaults."""
+    """Register an additional provider (typically from a loaded plugin)."""
 
     global _PROVIDERS
     if _PROVIDERS is None:

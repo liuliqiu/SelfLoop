@@ -15,6 +15,7 @@ from typer.testing import CliRunner
 
 import task_center.cli.main as cli
 from auth_helpers import ensure_admin, login
+from plugin_helpers import copy_bundled_plugin
 from task_center.api.app import create_app
 from task_center.config import init_project, load_config
 from task_center.jobs import get_job_handler, list_job_handlers, reset_job_handlers
@@ -571,3 +572,268 @@ async def access_actor(db: Any, user_id: str) -> Any:
             created_by=row.created_by,
             status=row.status,
         )
+
+
+HEALTH_PAYLOAD: dict[str, Any] = {
+    "week": "2026-W49",
+    "sleep": {
+        "avg_total_minutes": 382.4,
+        "avg_deep_minutes": 23.6,
+        "avg_rem_minutes": 101.2,
+    },
+    "body_battery": {"avg_max": 71.2, "avg_min": 12.4, "week_min": 7},
+    "training_status": {
+        "weekly_load_total": 1801,
+        "load_tunnel_min": 200,
+        "load_tunnel_max": 500,
+        "vo2_max_latest": 45.6,
+        "fitness_age_latest": 30,
+    },
+    "missing": ["sleep_score", "hrv"],
+    "runs": {
+        "count": 3,
+        "avg_gct_balance_percent": 50.2,
+        "avg_gct_balance_left_percent": 50.2,
+        "avg_gct_balance_right_percent": 49.8,
+        "avg_gct_time_ms": 262.0,
+        "avg_vertical_oscillation_mm": 63.9,
+        "avg_step_length_mm": 812.0,
+        "avg_vertical_ratio_percent": 8.1,
+    },
+}
+
+
+def _write_health(config: Any, week: str = "2026-W49") -> None:
+    config.health.weekly_dir.mkdir(parents=True, exist_ok=True)
+    (config.health.weekly_dir / f"{week}.json").write_text(
+        json.dumps(HEALTH_PAYLOAD, ensure_ascii=False), encoding="utf-8"
+    )
+
+
+async def _weekly_content(config: Any) -> str:
+    db = await Database.open(config)
+    try:
+        start = date(2026, 11, 30)
+        await planner.create_entry(
+            db,
+            entry_date=start.isoformat(),
+            tag="work/项目A",
+            start_time="09:00",
+            end_time="10:00",
+            content="完成一件事",
+        )
+        summary = await planner_summaries.generate_weekly_summary(db, config, start, force=True)
+        return str(summary["content"])
+    finally:
+        await db.close()
+
+
+def _plugin_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    copy_bundled_plugin(tmp_path, "health-review")
+    copy_bundled_plugin(tmp_path, "template")
+    init_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    return load_config()
+
+
+def test_bundled_health_plugin_loads_and_registers_provider(tmp_path: Path) -> None:
+    plugins_dir = tmp_path / "plugins"
+    copy_bundled_plugin(tmp_path, "health-review")
+    config, _ = _config(tmp_path)
+    runtime = PluginRuntime(config, plugins_dir=plugins_dir)
+    runtime.load_all()
+    record = runtime.get("health-review")
+    assert record is not None
+    assert record.loaded is True
+    assert runtime.is_loaded("health-review")
+    assert "health-review" in runtime.review_providers()
+
+    async def collect() -> list[str]:
+        ctx = ReviewContext(week="2026-W49", payload=HEALTH_PAYLOAD)
+        sections = await collect_review_sections(ctx)
+        return [item.id for item in sections]
+
+    assert "garmin.health" in asyncio.run(collect())
+    runtime.unload_plugin("health-review")
+    assert runtime.is_loaded("health-review") is False
+    assert "garmin.health" not in asyncio.run(collect())
+
+
+def test_health_plugin_disable_degrades_and_enable_restores(tmp_path: Path) -> None:
+    plugins_dir = tmp_path / "plugins"
+    copy_bundled_plugin(tmp_path, "health-review")
+    config, _ = _config(tmp_path)
+    _write_health(config)
+    from dataclasses import replace as _replace
+
+    disabled_config = _replace(
+        config,
+        plugins=_replace(config.plugins, disabled=("health-review",)),
+    )
+    # Disabled: core starts, provider is not registered, summary has no health lines.
+    runtime = PluginRuntime(disabled_config, plugins_dir=plugins_dir)
+    runtime.load_all()
+    record = runtime.get("health-review")
+    assert record is not None
+    assert record.status == "disabled"
+    assert runtime.is_loaded("health-review") is False
+    content = asyncio.run(_weekly_content(disabled_config))
+    assert "## 本周数据" in content
+    assert "- 平均睡眠:" not in content
+    assert "- 健康数据:" not in content
+    assert "- 跑步动态:" not in content
+    runtime.unload_all()
+
+    # Enabled again: provider registers and health lines return.
+    runtime2 = PluginRuntime(config, plugins_dir=plugins_dir)
+    runtime2.load_all()
+    assert runtime2.is_loaded("health-review")
+    content2 = asyncio.run(_weekly_content(config))
+    assert "- 平均睡眠: 6h22（382 分钟）" in content2
+    assert "- 跑步动态: 触地平衡 50.2%（左 50.2 / 右 49.8）" in content2
+    runtime2.unload_all()
+
+
+def test_plugin_failure_does_not_break_core_or_health_review(tmp_path: Path) -> None:
+    plugins_dir = tmp_path / "plugins"
+    copy_bundled_plugin(tmp_path, "health-review")
+    _write_plugin(plugins_dir, "broken", body="raise RuntimeError('broken plugin')\n")
+    config, _ = _config(tmp_path)
+    _write_health(config)
+    runtime = PluginRuntime(config, plugins_dir=plugins_dir)
+    runtime.load_all()
+    assert runtime.get("broken").status == "error"
+    assert runtime.is_loaded("health-review")
+    content = asyncio.run(_weekly_content(config))
+    assert "- 平均睡眠: 6h22（382 分钟）" in content
+    runtime.unload_all()
+
+
+def test_template_plugin_loads_and_contributes(tmp_path: Path) -> None:
+    plugins_dir = tmp_path / "plugins"
+    copy_bundled_plugin(tmp_path, "template")
+    config, _ = _config(tmp_path)
+    updated = replace(
+        config,
+        plugins=replace(
+            config.plugins,
+            state_overrides={"template": True},
+        ),
+    )
+    runtime = PluginRuntime(updated, plugins_dir=plugins_dir)
+    runtime.load_all()
+    assert runtime.is_loaded("template")
+    assert "template.echo" in runtime.job_handlers()
+    assert "template" in runtime.review_providers()
+    assert "template-hello" in runtime.cli_commands()
+
+    async def collect() -> list[str]:
+        ctx = ReviewContext(week="2026-W49")
+        sections = await collect_review_sections(ctx)
+        return [item.id for item in sections]
+
+    assert "template.weekly" in asyncio.run(collect())
+    runtime.unload_plugin("template")
+    assert "template" not in runtime.review_providers()
+    assert "template.echo" not in runtime.job_handlers()
+
+
+def test_cli_plugin_health_review_list_info_disable_enable_and_doctor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = _plugin_project(tmp_path, monkeypatch)
+    assert config.project_root == tmp_path
+    runner = CliRunner()
+
+    listing = runner.invoke(cli.app, ["plugin", "list"])
+    assert listing.exit_code == 0, listing.output
+    row = next(line for line in listing.output.splitlines() if line.startswith("health-review"))
+    assert "enabled" in row
+    template_row = next(line for line in listing.output.splitlines() if line.startswith("template"))
+    assert "disabled" in template_row
+
+    info = runner.invoke(cli.app, ["plugin", "info", "health-review"])
+    assert info.exit_code == 0, info.output
+    assert "loaded: yes" in info.output
+    assert "garmin.health" in info.output
+
+    doctor = runner.invoke(cli.app, ["doctor"])
+    assert doctor.exit_code == 0, doctor.output
+    assert "health-review" in doctor.output
+
+    disabled = runner.invoke(cli.app, ["plugin", "disable", "health-review"])
+    assert disabled.exit_code == 0, disabled.output
+    listing_after = runner.invoke(cli.app, ["plugin", "list"])
+    row_after = next(
+        line for line in listing_after.output.splitlines() if line.startswith("health-review")
+    )
+    assert "disabled" in row_after
+
+    enabled = runner.invoke(cli.app, ["plugin", "enable", "health-review"])
+    assert enabled.exit_code == 0, enabled.output
+    listing_restored = runner.invoke(cli.app, ["plugin", "list"])
+    row_restored = next(
+        line for line in listing_restored.output.splitlines() if line.startswith("health-review")
+    )
+    assert "enabled" in row_restored
+    assert (tmp_path / "var" / "plugins-state.json").exists()
+
+
+async def test_api_summary_generation_honors_health_plugin_disable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config_path = init_project(tmp_path)
+    copy_bundled_plugin(tmp_path, "health-review")
+    monkeypatch.chdir(tmp_path)
+
+    def _app_config() -> Any:
+        loaded = load_config(config_path)
+        return replace(loaded, scheduler_enabled=False, host="127.0.0.1")
+
+    enabled_config = _app_config()
+    _write_health(enabled_config)
+    application = create_app(enabled_config)
+    async with application.router.lifespan_context(application):
+        await ensure_admin(application)
+        db = application.state.tc.database
+        start = date(2026, 11, 30)
+        await planner.create_entry(
+            db,
+            entry_date=start.isoformat(),
+            tag="work/项目A",
+            start_time="09:00",
+            end_time="10:00",
+            content="完成一件事",
+        )
+        transport = httpx.ASGITransport(app=application)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://127.0.0.1:8765"
+        ) as client:
+            await login(client)
+            generated = await client.post("/summaries/generate-week", data={"week": "2026-W49"})
+            assert generated.status_code == 303, generated.text
+            detail = await client.get(generated.headers["location"])
+            assert "平均睡眠: 6h22" in detail.text
+            assert "跑步动态: 触地平衡 50.2%" in detail.text
+
+    # Disable via persisted sidecar and rebuild the app: summary degrades cleanly.
+    set_plugin_enabled(enabled_config, "health-review", False)
+    disabled_config = _app_config()
+    application2 = create_app(disabled_config)
+    async with application2.router.lifespan_context(application2):
+        transport = httpx.ASGITransport(app=application2)
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://127.0.0.1:8765"
+        ) as client:
+            await ensure_admin(application2)
+            await login(client)
+            generated = await client.post("/summaries/generate-week", data={"week": "2026-W49"})
+            assert generated.status_code == 303, generated.text
+            summary_location = generated.headers["location"]
+            regenerated = await client.post(f"{summary_location}/regenerate")
+            assert regenerated.status_code == 303, regenerated.text
+            detail = await client.get(summary_location)
+            assert detail.status_code == 200
+            assert "平均睡眠:" not in detail.text
+            assert "跑步动态:" not in detail.text
+            assert "本周数据" in detail.text

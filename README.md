@@ -11,10 +11,10 @@
 > - **用户体系第一步已落地（schema v6）**：本地账号（`human`/`agent`）、密码哈希（stdlib `scrypt`）、登录页、服务端 session + CSRF、API token（Bearer）、CLI `user`/`token` 管理。旧 `safe_mode` 已退役为无安全语义的兼容字段，所有页面登录后可用；`/health` 保持匿名。详见下文「登录与账号」。
 >
 > **P1 已落地的插件缝**（行为/URL/CLI/配置/状态机均保持不变）：
-> - `ReviewSectionProvider`（`task_center.review_sections`）：周总结通过贡献点收集区块，默认内置 `HealthReviewSectionProvider`，可通过 `register_review_section_provider` / `clear_review_section_providers` / `reset_review_section_providers` 管理。
+> - `ReviewSectionProvider`（`task_center.review_sections`）：周总结通过贡献点收集区块，健康/跑步动态区块由内置插件 `health-review`（`plugins/health-review/`）加载时注册；可通过 `register_review_section_provider` / `clear_review_section_providers` / `reset_review_section_providers` 管理。
 > - `JobHandler`（`task_center.jobs`）：调度器 tick 不再直接创建 Run，而是构造 `JobContext` 并调用注册的 handler；默认 handler 为 `automation.argv`（封装现有 Task → queued Run 行为）。未来插件可通过 `register_job_handler(handler_id, handler)` 接入自定义异步 handler，详见 [ADR-002](docs/adr/ADR-002-plugin-spi-and-contributions.md) §2.8。
 >
-> **P2 起步（最小插件骨架）**：新增 `task_center.plugins`（`PluginManifest` / `PluginRegistry`）与 `task-center plugin list|info|enable|disable`，支持从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现插件、校验清单、依赖排序、启停与失败隔离；`[plugins]` 配置可选，旧配置保持兼容；`doctor` 会提示插件错误/禁用状态。进程内插件是受信任代码，**不宣称沙箱**；不自动从 Web 安装。详见 [docs/plugins.md](docs/plugins.md)。
+> **P2 插件运行时与内置插件**：新增 `task_center.plugin_runtime` 与 `task-center plugin list|info|enable|disable`，支持从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现插件、校验清单、依赖排序、真实加载贡献点、启停与失败隔离；`[plugins]` 配置可选，旧配置保持兼容；`doctor` 会提示插件错误/禁用状态。内置插件 `health-review`（`plugins/health-review/`，默认启用）提供周总结的健康/跑步动态区块，禁用后核心仍可启动且周总结无健康行；`plugins/example/` 与 `plugins/template/` 为可加载示例与可复制模板（默认禁用）。进程内插件是受信任代码，**不宣称沙箱**；不自动从 Web 安装。详见 [docs/plugins.md](docs/plugins.md)。
 >
 > 以下为原 Task Center README 内容（安装 / 运行 / 配置 / 开发指导保持不变）。
 
@@ -87,18 +87,24 @@ uv run task-center plugin info example
 uv run task-center serve --no-open --port 8876
 ```
 
-插件目录：项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`），以及 Python entry points（group `task_center.plugins`）。可选配置：
+插件目录：项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`），以及 Python entry points（group `task_center.plugins`）。内置插件：
+
+- `health-review`（`plugins/health-review/`，默认启用）：周总结「本周数据」的 Garmin 健康与跑步动态行；禁用后周总结仍生成但无健康/跑步行，核心服务与 CLI 正常启动。
+- `example`（`plugins/example/`，默认禁用）：演示 JobHandler / ReviewSectionProvider / CLI / API / UI nav / Event。
+- `template`（`plugins/template/`，默认禁用）：可复制的最小模板（JobHandler / ReviewSectionProvider / CLI），复制到 `plugins/<my-plugin>/` 后 `task-center plugin enable <my-plugin>` 即可启用。
+
+可选配置：
 
 ```toml
 [plugins]
 # enabled = ["example"]   # 白名单；不写则按清单 enabled 默认
-# disabled = ["example"]
+# disabled = ["health-review"]
 
 # [plugins.example]
 # enabled = false
 ```
 
-插件最小骨架不宣称沙箱（进程内插件是受信任代码），也不从 Web 自动安装；示例见 `plugins/example/plugin.toml` 与 [docs/plugins.md](docs/plugins.md)。
+命令：`task-center plugin list|info|enable|disable`、`task-center doctor`。禁用/卸载插件后贡献点会在下次启动时撤销（内置 `health-review` 卸载即移除健康区块）。禁用 `health-review` 后核心无个人插件仍可启动并生成周总结，仅缺少健康/跑步行。进程内插件不宣称沙箱（是受信任代码），也不从 Web 自动安装；详见 [docs/plugins.md](docs/plugins.md)。
 
 ## 配置
 

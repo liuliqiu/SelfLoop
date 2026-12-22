@@ -1,0 +1,37 @@
+id: selfdev-20261223-p2b-health-plugin
+kind: feature
+difficulty: 3
+input: |
+  在 SelfLoop 实现 P2B：把现有 Health/Garmin 周总结区块 provider 迁为真实内置插件 + 插件模板/契约测试。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $1.5。
+
+  前置：P2A 已完成完整插件运行时（`src/task_center/plugin_runtime.py`、`plugins.py`、`plugins/example/`、`review_sections.py`、`services/review_health.py`、`docs/plugins.md`、`tests/unit/test_plugin_runtime.py`；707 tests 全绿）。先读 `plugin_runtime.py`、`plugins.py`、`plugins/example/`、`review_sections.py`、`services/review_health.py`、`services/planner_summaries.py`、`config.py`、`api/app.py`、`tests/unit/test_review_sections.py`、`tests/unit/test_plugin_runtime.py`。
+
+  要求：
+  1. 将 `HealthReviewSectionProvider`（当前 `services/review_health.py` 的内置健康/跑步动态周总结 section provider）迁移为真实内置插件：
+     - 在 `plugins/health-review/` 建立 plugin.toml（id `health-review` 或类似、version、api_version、entrypoint 指向同目录 plugin.py 等，按 P2A 发现约定）+ `plugin.py`：通过 P2A PluginContext 注册 ReviewSectionProvider（使用原健康/跑步动态渲染逻辑；可把 `services/review_health.py` 改成薄实现/兼容 re-export 或保留函数供插件调用，核心代码不再默认直接注册 health provider，而是由插件加载时注册）；确保默认配置下该内置插件启用，现有周总结健康/跑步动态内容与测试完全一致。
+     - 禁用/卸载（如配置禁用或临时 plugins 配置）health-review 插件后：核心 app/CLI 正常启动、周总结生成不崩溃且无健康/跑步行（无 provider）；重新启用后健康行恢复；`task-center plugin list/info/enable/disable` 能显示/操作；doctor 正常。
+     - 默认发现/加载：确保普通启动（无自定义 plugins 配置/CLI 参数）能发现并加载 `plugins/health-review`（以及已有 `plugins/example` 的行为合理；如 example 默认启用注意不能破坏测试/导航/性能，必要时示例默认 disabled 或按现有 P2A 设计）。
+  2. 插件模板/契约：
+     - 完善 `plugins/example` 或新增 `plugins/template/`：提供可复制的最小插件模板（plugin.toml + plugin.py 演示至少 2 类贡献：JobHandler/ReviewSectionProvider/CLI/API/UI/Event 中至少两类），文档说明如何复制、启用、测试、卸载；若 example 改动保持 P2A 测试全绿。
+     - 文档 `docs/plugins.md` 增加内置插件列表（health-review 等）、如何禁用/卸载、模板用法、核心无个人插件（至少无 health-review）可启动说明；README 插件章节更新。
+  3. 测试（扩展 test_plugin_runtime / review_sections / planner_summaries / API）：
+     - 默认启动加载 health-review 且周总结含健康/跑步行（现有测试通过）；禁用 health-review 后周总结无健康/跑步行且清晰降级；启用恢复；插件 list/info 显示状态；插件加载失败不影响核心；插件模板/示例可加载并贡献生效；现有 707 tests 全绿（适配 review_sections 默认 provider 注册来源变化：若原测试直接调用默认 registry 需要注意插件加载时机，提供显式 load/ensure 或 app startup/CLI/测试 helper 合理加载；不要破坏无插件核心测试）。
+  4. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 1.5
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

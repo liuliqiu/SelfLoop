@@ -13,7 +13,10 @@ from scripts.health import fetch_prev_week
 from typer.testing import CliRunner
 
 import task_center.cli.main as cli
+from plugin_helpers import REPO_PLUGINS_DIR
 from task_center.errors import NotFoundError
+from task_center.plugin_runtime import PluginRuntime
+from task_center.review_sections import reset_review_section_providers
 from task_center.services import (
     health,
     planner,
@@ -37,6 +40,21 @@ async def database(config):
         yield db
     finally:
         await db.close()
+
+
+@pytest.fixture(autouse=True)
+def _health_review_plugin(config):
+    """Load the bundled health-review plugin so weekly summaries include health."""
+
+    reset_review_section_providers()
+    runtime = PluginRuntime(config, plugins_dir=REPO_PLUGINS_DIR)
+    runtime.load_all()
+    assert runtime.is_loaded("health-review")
+    try:
+        yield runtime
+    finally:
+        runtime.unload_all()
+        reset_review_section_providers()
 
 
 def _payload() -> dict[str, Any]:
