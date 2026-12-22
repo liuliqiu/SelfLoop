@@ -95,6 +95,8 @@ class LoadedPlugin:
     instance: Any = None
     cleanup: list[Callable[[], None]] = field(default_factory=list)
     cli_commands: list[str] = field(default_factory=list)
+    ai_tools: list[str] = field(default_factory=list)
+    prompts: list[str] = field(default_factory=list)
     migrations: list[MigrationDeclaration] = field(default_factory=list)
 
 
@@ -125,6 +127,12 @@ class PluginContext:
 
     def register_review_section_provider(self, provider: Any) -> None:
         self._runtime.register_review_provider(self.plugin_id, provider)
+
+    def register_ai_tool(self, tool: Any) -> None:
+        self._runtime.register_ai_tool(self.plugin_id, tool)
+
+    def register_prompt(self, prompt: Any) -> None:
+        self._runtime.register_prompt(self.plugin_id, prompt)
 
     def register_cli_command(
         self,
@@ -201,6 +209,8 @@ class PluginRuntime:
         self._errors: dict[str, str] = {}
         self._job_owners: dict[str, str] = {}
         self._review_providers: dict[str, Any] = {}
+        self._ai_tools: dict[str, str] = {}
+        self._prompts: dict[str, list[str]] = {}
         self._cli_commands: dict[str, dict[str, Any]] = {}
         self._api_routes: dict[str, list[Any]] = {}
         self._ui_slots: dict[str, list[dict[str, Any]]] = {}
@@ -454,6 +464,133 @@ class PluginRuntime:
 
         self._track_cleanup(plugin_id, _cleanup)
 
+    def register_ai_tool(self, plugin_id: str, tool: Any) -> None:
+        """Register a plugin-contributed AITool into the global ToolRegistry."""
+
+        from task_center.tool_registry import (
+            PERMISSIONS,
+            ToolDefinition,
+            get_tool_registry,
+        )
+
+        if tool is None:
+            raise PluginRegistrationError("AITool 不能为空")
+        if isinstance(tool, Mapping):
+            name = str(tool.get("name") or "").strip()
+            permission = str(tool.get("permission") or "read")
+            if permission not in PERMISSIONS:
+                raise PluginRegistrationError(f"无效 AITool 权限: {permission!r}")
+            definition = ToolDefinition(
+                name=name,
+                description=str(tool.get("description") or ""),
+                schema=dict(tool.get("schema") or tool.get("parameters") or {"type": "object"}),
+                handler=tool.get("handler") or (lambda **_kwargs: None),
+                permission=permission,
+                requires_confirmation=bool(
+                    tool.get("requires_confirmation", permission == "write")
+                ),
+                metadata=dict(tool.get("metadata") or {}),
+                source=f"plugin:{plugin_id}",
+            )
+        elif isinstance(tool, ToolDefinition):
+            definition = ToolDefinition(
+                name=tool.name.strip(),
+                description=tool.description,
+                schema=tool.schema,
+                handler=tool.handler,
+                permission=tool.permission,
+                requires_confirmation=tool.requires_confirmation,
+                metadata=dict(tool.metadata),
+                source=tool.source if tool.source != "kernel" else f"plugin:{plugin_id}",
+            )
+        else:
+            definition = ToolDefinition(
+                name=str(getattr(tool, "name", "")).strip(),
+                description=str(getattr(tool, "description", "")),
+                schema=dict(getattr(tool, "schema", None) or {"type": "object"}),
+                handler=getattr(tool, "handler", None) or (lambda **_kwargs: None),
+                permission=str(getattr(tool, "permission", "read")),
+                requires_confirmation=bool(
+                    getattr(tool, "requires_confirmation", False)
+                    or getattr(tool, "permission", "read") == "write"
+                ),
+                metadata=dict(getattr(tool, "metadata", {}) or {}),
+                source=f"plugin:{plugin_id}",
+            )
+        if not definition.name:
+            raise PluginRegistrationError("AITool name 不能为空")
+        registry = get_tool_registry()
+        if registry.get(definition.name) is not None or definition.name in self._ai_tools:
+            self._record_contribution_error(plugin_id, f"AITool 冲突: {definition.name}（跳过）")
+            return
+        if self.register_globals:
+            registry.register(definition)
+        self._ai_tools[definition.name] = plugin_id
+        loaded = self._loaded.get(plugin_id)
+        if loaded is not None:
+            loaded.ai_tools.append(definition.name)
+
+        def _cleanup() -> None:
+            if self.register_globals:
+                registry.unregister(definition.name)
+            self._ai_tools.pop(definition.name, None)
+
+        self._track_cleanup(plugin_id, _cleanup)
+
+    def register_prompt(self, plugin_id: str, prompt: Any) -> None:
+        """Register a plugin-contributed PromptProvider into PromptRegistry."""
+
+        from task_center.prompt_registry import PromptTemplate, get_prompt_registry
+
+        if isinstance(prompt, PromptTemplate):
+            template = PromptTemplate(
+                id=prompt.id,
+                version=prompt.version,
+                system=prompt.system,
+                user=prompt.user,
+                description=prompt.description,
+                response_schema=prompt.response_schema,
+                metadata={**prompt.metadata, "plugin_id": plugin_id},
+            )
+        elif isinstance(prompt, Mapping):
+            template = PromptTemplate(
+                id=str(prompt.get("id") or "").strip(),
+                version=int(prompt.get("version") or 1),
+                system=str(prompt.get("system") or ""),
+                user=str(prompt.get("user") or prompt.get("template") or ""),
+                description=str(prompt.get("description") or ""),
+                response_schema=prompt.get("response_schema"),
+                metadata={**dict(prompt.get("metadata") or {}), "plugin_id": plugin_id},
+            )
+        else:
+            raise PluginRegistrationError("PromptProvider 必须是 PromptTemplate 或映射")
+        if not template.id:
+            raise PluginRegistrationError("Prompt id 不能为空")
+        registry = get_prompt_registry()
+        existing = registry.get(template.id, template.version)
+        if existing is not None:
+            self._record_contribution_error(
+                plugin_id, f"Prompt 冲突: {template.id} v{template.version}（跳过）"
+            )
+            return
+        if self.register_globals:
+            registry.register(template)
+        self._prompts.setdefault(plugin_id, []).append(f"{template.id}@{template.version}")
+        loaded = self._loaded.get(plugin_id)
+        if loaded is not None:
+            loaded.prompts.append(f"{template.id}@{template.version}")
+
+        def _cleanup() -> None:
+            if self.register_globals:
+                versions = registry._prompts.get(template.id)
+                if versions is not None:
+                    versions.pop(template.version, None)
+                    if not versions:
+                        registry._prompts.pop(template.id, None)
+            self._prompts.pop(plugin_id, None)
+
+        self._track_cleanup(plugin_id, _cleanup)
+
     def register_cli_command(
         self,
         plugin_id: str,
@@ -667,6 +804,10 @@ class PluginRuntime:
             get_event_bus().unsubscribe_owner(plugin_id)
         self._api_routes.pop(plugin_id, None)
         self._review_providers.pop(plugin_id, None)
+        self._ai_tools = {
+            name: owner for name, owner in self._ai_tools.items() if owner != plugin_id
+        }
+        self._prompts.pop(plugin_id, None)
         # Remove UI slot entries owned by this plugin as a safety net.
         for slot, entries in self._ui_slots.items():
             self._ui_slots[slot] = [e for e in entries if e.get("plugin_id") != plugin_id]
@@ -729,6 +870,8 @@ class PluginRuntime:
             "plugins": self.loaded_ids(),
             "job_handlers": sorted(self._job_owners),
             "review_section_providers": sorted(self._review_providers),
+            "ai_tools": sorted(self._ai_tools),
+            "prompts": sorted(f"{key}" for items in self._prompts.values() for key in items),
             "cli_commands": sorted(self._cli_commands),
             "api_routes": {k: len(v) for k, v in self._api_routes.items()},
             "ui_slots": {k: len(v) for k, v in self._ui_slots.items()},

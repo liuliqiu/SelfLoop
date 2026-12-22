@@ -34,7 +34,8 @@ def test_init_and_load_config(tmp_path: Path) -> None:
     assert config.safe_mode is False
     assert config.session_ttl_seconds == 7 * 24 * 3600
     assert config.cookie_secure is False
-    assert config.ai.enabled is False
+    assert config.ai.enabled is True
+    assert config.ai.usable is False
     assert config.ai.model == ""
     assert config.ai.api_key_env == "TASK_CENTER_AI_API_KEY"
     assert config.visuals.imagekit_path == Path("~/code/ai_image").expanduser().resolve()

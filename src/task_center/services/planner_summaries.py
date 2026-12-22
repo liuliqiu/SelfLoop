@@ -524,7 +524,7 @@ async def summary_detail(
     data["tree"] = await _load_tree(db, summary.id, set(), owner_ids=owners)
     data["can_create_parent"] = ended
     data["can_append"] = summary.parent_id is None and ended
-    data["ai_enabled"] = config.ai.enabled
+    data["ai_enabled"] = config.ai.usable
     data["ai_warning"] = ""
     if data["generation"] == "rules" and data["ai_status"] in {"failed", "disabled"}:
         data["ai_warning"] = "AI 汇总不可用，已使用规则汇总。" + (
@@ -784,7 +784,7 @@ async def parent_plan(
         "errors": errors,
         "has_candidates": len(roots_ended) >= 2,
         "target_ended": target_ended,
-        "ai_enabled": config.ai.enabled,
+        "ai_enabled": config.ai.usable,
         "level_label": KIND_LABELS.get(topmost.period_kind, topmost.period_kind),
     }
 
@@ -1118,7 +1118,7 @@ async def append_plan(
         "target": summary_dict(child),
         "candidates": candidates,
         "errors": errors,
-        "ai_enabled": config.ai.enabled,
+        "ai_enabled": config.ai.usable,
         "has_candidates": bool(candidates) and not errors,
     }
 

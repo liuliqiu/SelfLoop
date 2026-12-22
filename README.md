@@ -81,7 +81,12 @@ uv run task-center serve --open
 
 ```bash
 uv run task-center version
-uv run task-center doctor          # 检查配置、目录、数据库、允许根、端口、插件状态
+uv run task-center doctor          # 检查配置、目录、数据库、允许根、端口、插件、AI 状态
+uv run task-center ai status       # AI Gateway：enabled / profiles / provider / key 可用性
+uv run task-center ai prompts      # 内置 PromptRegistry 列表
+uv run task-center ai tools        # ToolRegistry 工具与权限
+uv run task-center ai invocations  # 最近 AI 调用审计（owner 内）
+uv run task-center ai purge --yes  # 删除默认空间 AI 调用审计
 uv run task-center plugin list     # 列出发现的插件（--json 可机读）
 uv run task-center plugin info example
 uv run task-center serve --no-open --port 8876
@@ -92,7 +97,7 @@ uv run task-center serve --no-open --port 8876
 - `automation`（`plugins/automation/`，默认启用）：脚本/任务/运行/调度页面与 `/api/v1/scripts|tasks|runs`，以及 `automation.argv` JobHandler。
 - `review`（`plugins/review/`，默认启用）：`/planner*`、`/summaries*` 页面、周计划/周总结导航入口，以及 `metrics set` / `verify-week` CLI；禁用后页面 404、导航隐藏、CLI 命令消失（领域服务仍在 core，可兼容导入；`health-review` 的区块仍由 review 生成的周总结使用）。
 - `capture`（`plugins/capture/`，默认启用）：捕获/收件箱插件壳（占位页面 `/capture`、导航、`capture.poll` 占位 JobHandler、`CaptureSource` 占位接口）；P3A/P3B 将实现捕获/收件箱模型，P4B 接入 AI 分类；禁用后核心正常。
-- `assistant`（`plugins/assistant/`，默认启用）：AI 助手插件壳（占位页面 `/assistant`、导航、只读 info 路由，不调用真实 AI）；P4A/P4B 将实现 AI Gateway/助手；禁用后核心正常。
+- `assistant`（`plugins/assistant/`，默认启用）：AI 助手插件壳（占位页面 `/assistant`、导航、只读 info 路由，不调用真实 AI）；P4A 的 AI Gateway 是内核能力（`task_center.ai_gateway`），P4B 在此基础上实现助手流程；禁用后核心正常。
 - `health-review`（`plugins/health-review/`，默认启用）：周总结「本周数据」的 Garmin 健康与跑步动态行；禁用后周总结仍生成但无健康/跑步行，核心服务与 CLI 正常启动。
 - `example`（`plugins/example/`，默认禁用）：演示 JobHandler / ReviewSectionProvider / CLI / API / UI nav / Event。
 - `template`（`plugins/template/`，默认禁用）：可复制的最小模板（JobHandler / ReviewSectionProvider / CLI），复制到 `plugins/<my-plugin>/` 后 `task-center plugin enable <my-plugin>` 即可启用。
@@ -151,17 +156,41 @@ max_preview_bytes = 1048576
 upload_max_bytes = 10485760
 
 [ai]
-# 周计划父总结的可选 AI 汇总；默认关闭，不产生外发请求
-enabled = false
+# AI Gateway 默认开启；应急关闭：enabled = false 或 TASK_CENTER_AI_ENABLED=false
+# 不配置 model/API key 时不会外发请求，调用返回结构化 unavailable/降级
 provider = "openai"
 base_url = "https://api.openai.com/v1"
-model = ""
-api_key_env = "TASK_CENTER_AI_API_KEY"
+model = ""                     # 例如 "gpt-4o-mini"；也可只配 profiles
+api_key_env = "TASK_CENTER_AI_API_KEY"   # 密钥只从环境变量读取，不写进配置
 timeout_seconds = 60
 max_input_chars = 48000
 max_output_tokens = 4000
 temperature = 0.2
 prompt_version = "planner-parent-v1"
+budget_usd = 10.0              # 每 owner 累计预算上限（USD，0 = 不限制）
+rate_limit_per_minute = 60     # 简单限流（0 = 不限制）
+max_retries = 1                # provider 可重试错误的重试次数
+
+# 可选：按任务选用模型 profile（cheap/strong/classify/review…）
+# 未写字段回退到上面的 [ai] 旧字段；也可用 provider = "mock" 做本地假响应
+# [ai.profiles.cheap]
+# provider = "openai"
+# model = "gpt-4o-mini"
+# base_url_env = "TASK_CENTER_CHEAP_BASE_URL"   # 可选：用环境变量覆盖 base_url
+# api_key_env = "TASK_CENTER_CHEAP_KEY"
+# timeout_seconds = 30
+# max_output_tokens = 1000
+# temperature = 0.1
+# input_cost_per_1k = 0.00015     # 费用估算（USD / 1K tokens）
+# output_cost_per_1k = 0.0006
+# budget_usd = 2.0                # 可选：该 profile 的 budget 覆盖
+# [ai.profiles.strong]
+# model = "gpt-4o"
+# max_output_tokens = 4000
+# [ai.profiles.mock]              # 测试/离线：不访问网络、无需 key
+# provider = "mock"
+# model = "mock-model"
+# default_profile = "default"
 
 [visuals]
 # 独立 /visuals 页面的可选出图工具；不配置也能启动，只是页面提示无法出图
@@ -175,6 +204,7 @@ output_dir = "output/visuals"
 - 定时只在 `task-center serve` 运行时生效；笔记本休眠/关机等同于停机，超过 `missed_grace_seconds` 不补跑。
 - 任务以当前用户身份、argv 形式执行；不支持 shell 管道/重定向/变量/未引用通配符。
 - 任务继承服务进程环境；暂不提供自定义 env UI。
+- AI Gateway（P4A）：默认开启（D4），应急关闭用 `[ai].enabled = false` 或 `TASK_CENTER_AI_ENABLED=false`；密钥只从环境变量读取（`api_key_env`），缺失时返回结构化 `unavailable`，不崩溃；`provider = "mock"` 可离线/测试。CLI `task-center ai status|prompts|tools|invocations|purge` 与 `GET /api/v1/ai/status` 可查看 profile/provider/key 可用性与最近调用；`doctor` 提示 AI 状态。详见 [docs/ai-gateway.md](docs/ai-gateway.md) 与 [ADR-007](docs/adr/ADR-007-ai-gateway-kernel.md)。
 
 ## 登录与账号（schema v6）
 

@@ -21,10 +21,58 @@ DEFAULT_CONFIG_NAME = "task-center.toml"
 
 
 @dataclass(frozen=True)
-class AiConfig:
-    """Optional OpenAI-compatible AI settings for parent summaries."""
+class AiProfileConfig:
+    """One model profile (cheap/strong/classify/review) for the AI Gateway.
 
-    enabled: bool = False
+    Profiles inherit omitted fields from the legacy ``[ai]`` section.  No
+    secret is stored here: only the name of the environment variable holding
+    the API key (``api_key_env``) and an optional ``base_url_env`` override.
+    """
+
+    name: str = "default"
+    provider: str = "openai"
+    base_url: str = "https://api.openai.com/v1"
+    base_url_env: str = ""
+    model: str = ""
+    api_key_env: str = "TASK_CENTER_AI_API_KEY"
+    timeout_seconds: float = 60.0
+    max_input_chars: int = 48000
+    max_output_tokens: int = 4000
+    temperature: float = 0.2
+    max_retries: int = 1
+    input_cost_per_1k: float = 0.00015
+    output_cost_per_1k: float = 0.0006
+    # Optional per-owner cumulative budget override for this profile.
+    budget_usd: float | None = None
+
+    def resolved_base_url(self) -> str:
+        if self.base_url_env:
+            override = os.environ.get(self.base_url_env, "").strip()
+            if override:
+                return override
+        return self.base_url
+
+    def api_key(self) -> str | None:
+        if not self.api_key_env:
+            return None
+        value = os.environ.get(self.api_key_env, "").strip()
+        return value or None
+
+    def key_available(self) -> bool:
+        if self.provider == "mock":
+            return True
+        return self.api_key() is not None
+
+
+@dataclass(frozen=True)
+class AiConfig:
+    """AI Gateway configuration (D4: enabled by default, emergency switch).
+
+    Legacy ``[ai]`` fields stay compatible; optional ``[ai.profiles.<name>]``
+    tables override per-profile provider/model/timeout/pricing/budget.
+    """
+
+    enabled: bool = True
     provider: str = "openai"
     base_url: str = "https://api.openai.com/v1"
     model: str = ""
@@ -34,6 +82,47 @@ class AiConfig:
     max_output_tokens: int = 4000
     temperature: float = 0.2
     prompt_version: str = "planner-parent-v1"
+    default_profile: str = "default"
+    profiles: dict[str, AiProfileConfig] = field(default_factory=dict)
+    # Cumulative per-owner spend limit in USD (0 disables spending).
+    budget_usd: float = 10.0
+    rate_limit_per_minute: int = 60
+    max_retries: int = 1
+
+    def _legacy_profile(self) -> AiProfileConfig:
+        return AiProfileConfig(
+            name="default",
+            provider=self.provider,
+            base_url=self.base_url,
+            model=self.model,
+            api_key_env=self.api_key_env,
+            timeout_seconds=self.timeout_seconds,
+            max_input_chars=self.max_input_chars,
+            max_output_tokens=self.max_output_tokens,
+            temperature=self.temperature,
+            max_retries=self.max_retries,
+        )
+
+    def resolved_profiles(self) -> dict[str, AiProfileConfig]:
+        merged: dict[str, AiProfileConfig] = {"default": self._legacy_profile()}
+        merged.update(self.profiles)
+        return merged
+
+    def get_profile(self, name: str | None = None) -> AiProfileConfig | None:
+        profiles = self.resolved_profiles()
+        return profiles.get(name or self.default_profile)
+
+    @property
+    def usable(self) -> bool:
+        """True when AI is enabled and at least one profile has a model."""
+
+        if not self.enabled:
+            return False
+        profiles = self.resolved_profiles()
+        profile = profiles.get(self.default_profile) or profiles.get("default")
+        if profile is None:
+            return False
+        return profile.provider == "mock" or bool(profile.model)
 
 
 @dataclass(frozen=True)
@@ -243,8 +332,93 @@ def _load_plugins_config(section: dict[str, Any], data_dir: Path | None = None) 
     )
 
 
+SUPPORTED_AI_PROVIDERS = ("openai", "mock")
+
+
+def _validate_ai_provider(provider: str, label: str) -> None:
+    if provider not in SUPPORTED_AI_PROVIDERS:
+        raise ConfigError(f"{label} 目前只支持 openai/mock")
+
+
+def _validate_ai_base_url(base_url: str, label: str) -> None:
+    parsed = urlsplit(base_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ConfigError(f"{label} 必须是 http(s) 地址")
+
+
+def _parse_ai_profile(name: str, raw: dict[str, Any], base: AiProfileConfig) -> AiProfileConfig:
+    label = f"ai.profiles.{name}"
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{label} 必须是表")
+    provider = str(raw.get("provider", base.provider)).strip().lower()
+    _validate_ai_provider(provider, f"{label}.provider")
+    base_url = str(raw.get("base_url", base.base_url)).strip()
+    base_url_env = str(raw.get("base_url_env", base.base_url_env)).strip()
+    model = str(raw.get("model", base.model)).strip()
+    api_key_env = str(raw.get("api_key_env", base.api_key_env)).strip()
+    try:
+        timeout_seconds = float(raw.get("timeout_seconds", base.timeout_seconds))
+        max_input_chars = int(raw.get("max_input_chars", base.max_input_chars))
+        max_output_tokens = int(raw.get("max_output_tokens", base.max_output_tokens))
+        temperature = float(raw.get("temperature", base.temperature))
+        max_retries = int(raw.get("max_retries", base.max_retries))
+        input_cost = float(raw.get("input_cost_per_1k", base.input_cost_per_1k))
+        output_cost = float(raw.get("output_cost_per_1k", base.output_cost_per_1k))
+        raw_budget = raw.get("budget_usd", base.budget_usd)
+        budget_usd = None if raw_budget is None else float(raw_budget)
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"{label} 配置无效: {exc}") from exc
+    if not 1 <= timeout_seconds <= 600:
+        raise ConfigError(f"{label}.timeout_seconds 必须在 1-600 之间")
+    if not 1000 <= max_input_chars <= 1_000_000:
+        raise ConfigError(f"{label}.max_input_chars 必须在 1000-1000000 之间")
+    if not 100 <= max_output_tokens <= 100_000:
+        raise ConfigError(f"{label}.max_output_tokens 必须在 100-100000 之间")
+    if not 0 <= temperature <= 2:
+        raise ConfigError(f"{label}.temperature 必须在 0-2 之间")
+    if not 0 <= max_retries <= 5:
+        raise ConfigError(f"{label}.max_retries 必须在 0-5 之间")
+    if input_cost < 0 or output_cost < 0:
+        raise ConfigError(f"{label} 价格不能为负")
+    if budget_usd is not None and budget_usd < 0:
+        raise ConfigError(f"{label}.budget_usd 不能为负")
+    if provider == "openai":
+        _validate_ai_base_url(base_url, f"{label}.base_url")
+        if not api_key_env:
+            raise ConfigError(f"{label}.api_key_env 不能为空")
+    return AiProfileConfig(
+        name=name,
+        provider=provider,
+        base_url=base_url,
+        base_url_env=base_url_env,
+        model=model,
+        api_key_env=api_key_env,
+        timeout_seconds=timeout_seconds,
+        max_input_chars=max_input_chars,
+        max_output_tokens=max_output_tokens,
+        temperature=temperature,
+        max_retries=max_retries,
+        input_cost_per_1k=input_cost,
+        output_cost_per_1k=output_cost,
+        budget_usd=budget_usd,
+    )
+
+
 def _load_ai_config(section: dict[str, Any]) -> AiConfig:
-    enabled = _env_bool("TASK_CENTER_AI_ENABLED", bool(section.get("enabled", False)))
+    # D4: AI is a default-on kernel capability. The legacy generated template
+    # (and operators) can still write ``enabled = false`` as an emergency off
+    # switch. Environment variables take precedence.
+    env_enabled = os.environ.get("TASK_CENTER_AI_ENABLED")
+    explicit_enabled = env_enabled is not None or "enabled" in section
+    if env_enabled is not None:
+        enabled = _env_bool("TASK_CENTER_AI_ENABLED", True)
+    elif "enabled" in section:
+        raw_enabled = section.get("enabled")
+        if not isinstance(raw_enabled, bool):
+            raise ConfigError("ai.enabled 必须是布尔值")
+        enabled = raw_enabled
+    else:
+        enabled = True
     provider = str(section.get("provider", "openai")).strip().lower()
     base_url = os.environ.get(
         "TASK_CENTER_AI_BASE_URL", str(section.get("base_url", "https://api.openai.com/v1"))
@@ -269,11 +443,23 @@ def _load_ai_config(section: dict[str, Any]) -> AiConfig:
             )
         )
         temperature = float(section.get("temperature", 0.2))
+        default_max_retries = int(section.get("max_retries", 1))
     except (TypeError, ValueError) as exc:
         raise ConfigError(f"ai 配置无效: {exc}") from exc
     prompt_version = str(section.get("prompt_version", "planner-parent-v1")).strip()
-    if provider != "openai":
-        raise ConfigError("ai.provider 目前只支持 openai")
+    default_profile = str(section.get("default_profile", "default")).strip() or "default"
+    try:
+        budget_usd = float(section.get("budget_usd", 10.0))
+        rate_limit_per_minute = int(section.get("rate_limit_per_minute", 60))
+    except (TypeError, ValueError) as exc:
+        raise ConfigError(f"ai 配置无效: {exc}") from exc
+    if budget_usd < 0:
+        raise ConfigError("ai.budget_usd 不能为负")
+    if rate_limit_per_minute < 0:
+        raise ConfigError("ai.rate_limit_per_minute 不能为负")
+    if not 0 <= default_max_retries <= 5:
+        raise ConfigError("ai.max_retries 必须在 0-5 之间")
+    _validate_ai_provider(provider, "ai.provider")
     if not 1 <= timeout_seconds <= 600:
         raise ConfigError("ai.timeout_seconds 必须在 1-600 之间")
     if not 1000 <= max_input_chars <= 1_000_000:
@@ -284,14 +470,40 @@ def _load_ai_config(section: dict[str, Any]) -> AiConfig:
         raise ConfigError("ai.temperature 必须在 0-2 之间")
     if not prompt_version:
         raise ConfigError("ai.prompt_version 不能为空")
-    if enabled:
+    if explicit_enabled and enabled:
         if not model:
             raise ConfigError("启用 AI 时 ai.model 不能为空")
         if not api_key_env:
             raise ConfigError("启用 AI 时 ai.api_key_env 不能为空")
-        parsed = urlsplit(base_url)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            raise ConfigError("ai.base_url 必须是 http(s) 地址")
+        _validate_ai_base_url(base_url, "ai.base_url")
+    # Optional profiles: [ai.profiles.<name>].
+    legacy_profile = AiProfileConfig(
+        name="default",
+        provider=provider,
+        base_url=base_url,
+        model=model,
+        api_key_env=api_key_env,
+        timeout_seconds=timeout_seconds,
+        max_input_chars=max_input_chars,
+        max_output_tokens=max_output_tokens,
+        temperature=temperature,
+        max_retries=default_max_retries,
+    )
+    raw_profiles = section.get("profiles", {})
+    if not isinstance(raw_profiles, dict):
+        raise ConfigError("ai.profiles 必须是表")
+    profiles: dict[str, AiProfileConfig] = {}
+    for name, raw_profile in raw_profiles.items():
+        clean_name = str(name).strip()
+        if not clean_name:
+            raise ConfigError("ai.profiles 中 profile 名称不能为空")
+        profile = _parse_ai_profile(clean_name, raw_profile, legacy_profile)
+        if explicit_enabled and enabled and profile.provider == "openai" and not profile.model:
+            raise ConfigError(f"启用 AI 时 ai.profiles.{clean_name}.model 不能为空")
+        profiles[clean_name] = profile
+    resolved_names = {"default", *profiles.keys()}
+    if default_profile not in resolved_names:
+        raise ConfigError(f"ai.default_profile 指向未知 profile: {default_profile}")
     return AiConfig(
         enabled=enabled,
         provider=provider,
@@ -303,6 +515,11 @@ def _load_ai_config(section: dict[str, Any]) -> AiConfig:
         max_output_tokens=max_output_tokens,
         temperature=temperature,
         prompt_version=prompt_version,
+        default_profile=default_profile,
+        profiles=profiles,
+        budget_usd=budget_usd,
+        rate_limit_per_minute=rate_limit_per_minute,
+        max_retries=default_max_retries,
     )
 
 
@@ -561,8 +778,8 @@ max_preview_bytes = 1048576
 upload_max_bytes = 10485760
 
 [ai]
-# 周计划父总结的可选 AI 汇总；默认关闭，不产生外发请求
-enabled = false
+# AI Gateway 默认开启；应急关闭：enabled = false 或 TASK_CENTER_AI_ENABLED=false。
+# 未配置 model / API key 时不会外发请求，调用返回结构化 unavailable / 降级。
 provider = "openai"
 base_url = "https://api.openai.com/v1"
 model = ""
