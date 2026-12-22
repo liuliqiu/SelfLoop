@@ -1,0 +1,36 @@
+id: selfdev-20261223-r-final-docs
+kind: docs
+difficulty: 3
+input: |
+  在 SelfLoop 做 R 阶段：最终文档/ADR/README 一致性收尾。最多 60 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $1.2。
+
+  前置：SelfLoop 已实现全部需求（827 tests 全绿，ruff/format/mypy 通过）：U1-U4 用户/session/CSRF/API token/owner 隔离/AI 空间只读可见/Request/Deliverable/Delivery 副本投递；P2A-P2D 完整插件运行时 + automation/review/capture/assistant/health-review 插件；P3A/P3B Period/Review/Intent/Capture/Evidence/PlanItem/BoundaryDecision/rollup + 周期首页/复盘/收件箱/日历/周节奏补课 UI；P4A/P4B AI Gateway + AI 原生工作流（周复盘预备/陪练/上卷草稿/捕获整理/计划建议/维护提醒，mock 测试，不真实调用）；P5A 个人插件 garmin/visuals/tech-radar 抽离；P5B 打包/CI/CONTRIBUTING/PRIVACY/SECURITY/examples/安装冒烟。现在 README、docs/plugins.md、ADR-001..006、docs/migration-strategy.md、docs/open-source-scope.md、docs/glossary.md、config 示例等可能部分仍停留在旧阶段描述。不要改动 `docs/selfdev/` 下归档、不要改代码行为（只改 docs/README/comments 与必要测试数字；如果发现文档与实现不一致，以当前实现为准并在报告说明）。
+
+  要求：
+  1. 通读 `README.md`、`docs/plugins.md`、`docs/adr/ADR-001..006`、`docs/migration-strategy.md`、`docs/open-source-scope.md`、`docs/glossary.md`、`.env.example`、`config.example.toml`（若有）与 `pyproject.toml`，更新为最终实现状态：
+     - README：项目定位 SelfLoop（保留 task_center/task-center 包/CLI 兼容说明）、当前功能总览（用户/空间登录与管理员初始化、API Token/AI 空间/Request/Delivery 副本无写回、插件运行时与内置插件清单 core vs bundled vs personal、周期/复盘/捕获/证据/计划/边界决策/上卷/补课 UI、AI Gateway 配置/profiles/prompt/tool/审计/预算/默认开启与 ai.enabled=false 应急、AI 工作流与降级/人写保护/AI 标记、个人插件 garmin/visuals/tech-radar 可选禁用）、安装/首次运行/登录管理员可行步骤、常用 CLI、测试命令与最终测试数 827、文档链接（CONTRIBUTING/PRIVACY/SECURITY/docs/plugins/docs/adr/examples）、安全/HTTPS 反向代理提示、自托管限制（SQLite/单实例/插件非沙箱/无真实 AI key 降级/旧 planner 兼容等）。
+     - docs/plugins.md：完整内置插件列表与职责（automation/review/capture/assistant/health-review/garmin/visuals/tech-radar + example/template）、默认启用/如何禁用卸载、依赖/可选安装、事件/贡献点/迁移/失败隔离、开发示例、注意事项（插件非沙箱，仅装可信插件）。
+     - ADR-001..006：逐一核对并更新“实现状态/落地情况/后续”段，确保与当前代码/测试/URL 一致（包括 U1-U4、P3/P4、AI Gateway ADR 引用、owner 隔离/上传/链接代理/health 文件共享遗留、AI 空间可见性、Delivery 副本无写回无需确认、Request 状态 pending→running→done/failed、明确不引入 Workspace/Membership/RBAC/Connection/Handoff 等决策仍记录）；可加 `docs/adr/ADR-007-ai-gateway-and-workflows.md`（若 P4A/B 未写），记录 AI Gateway 架构/Provider/Profile/Prompt/Tool/Context/审计/预算/工作流/降级/人写保护/隐私/默认开启+应急关闭，并在 README/ADR-002 引用。
+     - docs/migration-strategy.md：更新 schema 当前版本、旧 v5→当前迁移、旧 planner_entries/planner_summaries 适配器、旧 task_center 数据迁移到默认 admin 空间、旧 safe_mode 退役。
+     - docs/open-source-scope.md：更新 core/bundled/personal 开源边界、可选依赖、无个人数据/密钥、样例数据 examples、许可证 MIT、CI。
+     - 不要留下“TODO/尚未实现/将在后续实现”等过时表述（除非确实遗留：旧 data 共享只读路径等如实列出）。
+  2. 文档质量：中文简洁清晰、命令/路径与实际实现一致（可运行 `uv run task-center --help` 等核对 CLI 名称：如 `user`/`token`/`plugin`/`ai`/`review`/`health` 等），Markdown 链接有效（本地相对链接文件存在），没有断链/旧项目名残留误用（保留必要兼容说明可提旧名）。
+  3. 如新增/修改文档有测试引用（例如 test_repo_hygiene.py 断言文件/命令），确保测试通过；不要新增脆弱测试。最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 核对发现的不一致点。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 1.2
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace
