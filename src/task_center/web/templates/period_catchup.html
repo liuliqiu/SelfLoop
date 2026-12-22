@@ -1,0 +1,87 @@
+{% extends "base.html" %}
+{% block title %}复盘补课 · Task Center{% endblock %}
+{% block heading %}复盘节奏 / 补课{% endblock %}
+{% block actions %}
+  {% if owner_id %}<span class="badge status-muted">只读空间</span>{% endif %}
+  <a class="btn ghost" href="{{ home_href }}">本周期</a>
+  <a class="btn ghost" href="{{ calendar_href }}">日历</a>
+{% endblock %}
+{% block content %}
+{% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+{% if notice %}<div class="alert warn">{{ notice }}</div>{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><h2>周复盘节奏</h2>
+    <span class="muted small">周日预备 · 周一前完成 · +3 天宽限 · skipped 无惩罚</span></div>
+  <p class="muted small">今日 {{ today }} · 当前周 {{ current_week }} · 当前阶段：{{ current_rhythm.label }}
+    （{{ current_rhythm.prepare_date }} 预备 / {{ current_rhythm.due_date }} 截止 / {{ current_rhythm.grace_until }} 宽限止）</p>
+  {% if can_write %}
+  <div class="row">
+    <form method="post" action="/periods/catchup/prepare{{ owner_query }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="weeks" value="{{ past_weeks_csv }}">
+      <button class="btn primary" type="submit">批量预备草稿（过去未准备周）</button>
+    </form>
+    <form method="post" action="/periods/catchup/confirm{{ owner_query }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="weeks" value="{{ past_weeks_csv }}">
+      <button class="btn" type="submit">一次确认多周</button>
+    </form>
+    <form method="post" action="/periods/catchup/skip{{ owner_query }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <input type="hidden" name="weeks" value="{{ past_weeks_csv }}">
+      <button class="btn ghost" type="submit">全部显式跳过</button>
+    </form>
+    <form method="post" action="/periods/{{ current_week_kind }}/{{ current_week }}/prepare{{ owner_query }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn ghost" type="submit">预备本周草稿</button>
+    </form>
+  </div>
+  {% endif %}
+  {% if rhythm_error %}<div class="alert error">{{ rhythm_error }}</div>{% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>补课列表（最近 {{ entries|length }} 周）</h2>
+    <span class="muted small">一周一卡 · 可单周确认/跳过或批量处理</span></div>
+  {% if entries %}
+  <div class="card-grid">
+    {% for entry in entries %}
+    <article class="select-card" data-catchup-week="{{ entry.week }}">
+      <div class="row" style="margin-top:0">
+        <strong>{{ entry.week }}</strong>
+        <span class="badge {{ entry.rhythm.badge_class }}">{{ entry.rhythm.label }}</span>
+        <span class="badge status-muted">{{ entry.status_label }}</span>
+      </div>
+      <div class="muted small">{{ entry.rhythm.start_date }} ~ {{ entry.rhythm.end_date }} · 宽限止 {{ entry.rhythm.grace_until }}</div>
+      <div class="row">
+        <a class="btn small" href="/periods/week/{{ entry.week }}{% if owner_id %}?owner_id={{ owner_id }}{% endif %}">打开</a>
+        {% if can_write and entry.status not in ['confirmed', 'skipped'] %}
+        <form method="post" action="/periods/week/{{ entry.week }}/prepare{{ owner_query }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="btn small ghost" type="submit">预备草稿</button>
+        </form>
+        {% endif %}
+        {% if can_write %}
+        <form method="post" action="/periods/catchup/confirm{{ owner_query }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input type="hidden" name="weeks" value="{{ entry.week }}">
+          <button class="btn small" type="submit">确认</button>
+        </form>
+        {% if entry.status != 'skipped' %}
+        <form method="post" action="/periods/catchup/skip{{ owner_query }}">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input type="hidden" name="weeks" value="{{ entry.week }}">
+          <button class="btn small ghost" type="submit">跳过</button>
+        </form>
+        {% endif %}
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}
+  <div class="empty"><p>最近没有需要补课的周。</p></div>
+  {% endif %}
+</section>
+{% endblock %}

@@ -108,7 +108,11 @@ async def test_capture_and_assistant_placeholder_routes(tmp_path: Path) -> None:
         ):
             capture = await client.get("/capture")
             assert capture.status_code == 200
-            assert "capture 模型将在 P3 提供" in capture.text
+            # P3B: /capture is the real inbox page (not the P2D placeholder shell).
+            assert "收件箱" in capture.text
+            assert "新建捕获" in capture.text
+            assert "捕获列表" in capture.text
+            assert "capture 模型将在 P3 提供" not in capture.text
             info = await client.get("/api/v1/plugins/capture/info")
             assert info.status_code == 200
             assert info.json()["plugin"] == "capture"
@@ -121,7 +125,7 @@ async def test_capture_and_assistant_placeholder_routes(tmp_path: Path) -> None:
             assert ainfo.json()["plugin"] == "assistant"
 
             dashboard = await client.get("/")
-            assert "捕获" in dashboard.text
+            assert "收件箱" in dashboard.text
             assert "助手" in dashboard.text
     finally:
         cli._invalidate_plugin_cli_cache()

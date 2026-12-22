@@ -1,0 +1,9 @@
+{% if breadcrumb %}
+<nav class="breadcrumb" aria-label="周期面包屑">
+  {% for crumb in breadcrumb %}
+  <a class="crumb{{ ' current' if crumb.current else '' }}{{ '' if crumb.exists else ' missing' }}"
+     href="{{ crumb.href }}">{{ crumb.label }}</a>
+  {% if not loop.last %}<span class="crumb-sep">›</span>{% endif %}
+  {% endfor %}
+</nav>
+{% endif %}

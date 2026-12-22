@@ -1,0 +1,51 @@
+{% if week_home %}
+<section class="panel period-week-card" id="period-week-card">
+  <div class="panel-head">
+    <div>
+      <h2>本周期 {{ week_home.week }}
+        <span class="muted small">{{ week_home.start_date }} ~ {{ week_home.end_date }}</span>
+      </h2>
+      <div class="muted small">复盘状态 {{ week_home.status_label }} · 节奏 {{ week_home.rhythm.label }} · 下周期 {{ week_home.next_week }} 还有 {{ week_home.days_to_next_week }} 天</div>
+    </div>
+    <div class="row">
+      <span class="badge {{ week_home.status_class }}" data-review-status="{{ week_home.status }}">{{ week_home.status_label }}</span>
+      <a class="btn primary small" href="{{ week_home.review_href }}">打开复盘</a>
+      <a class="btn ghost small" href="{{ week_home.periods_href }}">本周期首页</a>
+    </div>
+  </div>
+  {% if week_home.breadcrumb %}
+  <nav class="breadcrumb" aria-label="周期面包屑">
+    {% for crumb in week_home.breadcrumb %}
+    <a class="crumb{{ ' current' if crumb.current else '' }}{{ '' if crumb.exists else ' missing' }}" href="{{ crumb.href }}">{{ crumb.label }}</a>
+    {% if not loop.last %}<span class="crumb-sep">›</span>{% endif %}
+    {% endfor %}
+  </nav>
+  {% endif %}
+  <div class="stat-grid">
+    <div class="stat-card"><span class="stat-label">Intent</span>
+      <span class="strong">{{ week_home.intent or '写下本周意图' }}</span>
+      <a href="{{ week_home.review_href }}">编辑复盘</a></div>
+    <div class="stat-card"><span class="stat-label">收件箱</span><strong>{{ week_home.inbox_count }}</strong>
+      <a href="{{ week_home.capture_href }}">查看收件箱</a></div>
+    <div class="stat-card"><span class="stat-label">已捕获证据</span><strong>{{ week_home.evidence_count }}</strong>
+      <a href="{{ week_home.review_href }}">查看证据</a></div>
+    <div class="stat-card"><span class="stat-label">周期日历</span>
+      <a href="{{ week_home.calendar_href }}">日历/上卷</a>
+      <a href="{{ week_home.catchup_href }}">补课</a></div>
+  </div>
+  {% if week_home.can_write %}
+  <form method="post" action="/periods/captures{{ week_home.owner_query }}" enctype="multipart/form-data" class="filter-bar">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>快速捕获
+      <input name="link" placeholder="粘贴链接"></label>
+    <label>文本
+      <input name="body" placeholder="粘贴文本"></label>
+    <label>文件
+      <input name="file" type="file"></label>
+    <input type="hidden" name="source" value="">
+    <button class="btn small primary" type="submit">捕获</button>
+    <span class="muted small">AI 建议（待 P4）</span>
+  </form>
+  {% endif %}
+</section>
+{% endif %}

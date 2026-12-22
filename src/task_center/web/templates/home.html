@@ -2,6 +2,7 @@
 {% block title %}概览 · Task Center{% endblock %}
 {% block heading %}概览{% endblock %}
 {% block content %}
+{% include "period_week_card.html" %}
 <section class="panel">
   <div class="panel-head">
     <h2>开始</h2>
@@ -12,6 +13,7 @@
     <div class="stat-card"><span class="stat-label">AI 空间</span><a href="/agents">查看</a></div>
     <div class="stat-card"><span class="stat-label">请求</span><a href="/requests">查看</a></div>
     <div class="stat-card"><span class="stat-label">链接</span><a href="/links">查看</a></div>
+    <div class="stat-card"><span class="stat-label">本周期</span><a href="/periods">查看</a></div>
   </div>
 </section>
 {% endblock %}

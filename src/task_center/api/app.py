@@ -395,6 +395,11 @@ def create_app(config: Config) -> FastAPI:
         async def dashboard(request: Request) -> Response:
             return templates.TemplateResponse(request, "home.html", _context(request, "dashboard"))
 
+    # P3B: add the current-week card to "/" when the review plugin is loaded.
+    from task_center.api.week_card import install_week_card
+
+    install_week_card(app)
+
     @app.middleware("http")
     async def security_headers(request: Request, call_next: Any) -> Response:
         host_header = request.headers.get("host", "")

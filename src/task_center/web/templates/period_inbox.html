@@ -1,0 +1,142 @@
+{% extends "base.html" %}
+{% block title %}收件箱 · Task Center{% endblock %}
+{% block heading %}收件箱 / 捕获{% endblock %}
+{% block actions %}
+  {% if owner_id %}<span class="badge status-muted">只读空间</span>{% endif %}
+  <a class="btn ghost" href="{{ home_href }}">本周期</a>
+  <a class="btn ghost" href="{{ calendar_href }}">日历</a>
+{% endblock %}
+{% block content %}
+{% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+
+<section class="panel">
+  <div class="panel-head"><h2>新建捕获</h2>
+    <span class="muted small">manual / link / text / file / upload · AI 分类（待 P4）</span></div>
+  {% if can_write %}
+  <form method="post" action="/capture{{ owner_query }}" enctype="multipart/form-data" class="form-grid">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="field"><label for="cap-title">标题</label>
+      <input id="cap-title" name="title" maxlength="200" value="{{ form.title }}"></div>
+    <div class="field"><label for="cap-link">链接</label>
+      <input id="cap-link" name="link" value="{{ form.link }}" placeholder="https://..."></div>
+    <div class="field"><label for="cap-body">内容</label>
+      <textarea id="cap-body" name="body" rows="3">{{ form.body }}</textarea></div>
+    <div class="field"><label for="cap-file">文件</label>
+      <input id="cap-file" name="file" type="file"></div>
+    <div class="field"><label for="cap-source">来源</label>
+      <select id="cap-source" name="source">
+        <option value="">自动判断</option>
+        {% for value in capture_sources %}
+        <option value="{{ value }}" {{ 'selected' if form.source == value else '' }}>{{ value }}</option>
+        {% endfor %}
+      </select></div>
+    <div class="field"><label for="cap-period">归属周期（可选）</label>
+      <select id="cap-period" name="period_id">
+        <option value="">不关联</option>
+        {% for p in periods %}
+        <option value="{{ p.id }}">{{ p.kind }} {{ p.key }}</option>
+        {% endfor %}
+      </select></div>
+    <div class="row"><button class="btn primary" type="submit">创建捕获</button></div>
+  </form>
+  {% else %}
+  <p class="muted">只读空间：不能创建或修改捕获项。</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>捕获列表</h2>
+    <span class="muted small">共 {{ captures|length }} 条</span></div>
+  <form method="get" action="/capture" class="filter-bar">
+    {% if owner_id %}<input type="hidden" name="owner_id" value="{{ owner_id }}">{% endif %}
+    <label>状态
+      <select name="status">
+        <option value="">全部</option>
+        {% for value, label in status_labels_items %}
+        <option value="{{ value }}" {{ 'selected' if filters.status == value else '' }}>{{ label }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>来源
+      <select name="source">
+        <option value="">全部</option>
+        {% for value in capture_sources %}
+        <option value="{{ value }}" {{ 'selected' if filters.source == value else '' }}>{{ value }}</option>
+        {% endfor %}
+      </select>
+    </label>
+    <button class="btn small" type="submit">筛选</button>
+    <a class="btn small ghost" href="/capture{{ owner_query }}">重置</a>
+  </form>
+  {% if captures %}
+  <table class="table">
+    <thead><tr><th>来源</th><th>状态</th><th>内容</th><th>归属周期</th><th>操作</th></tr></thead>
+    <tbody>
+    {% for cap in captures %}
+      <tr>
+        <td><span class="pill" data-capture-source="{{ cap.source }}">{{ source_labels.get(cap.source, cap.source) }}</span></td>
+        <td><span class="badge">{{ capture_status_labels.get(cap.status, cap.status) }}</span></td>
+        <td>
+          <strong>{{ cap.title or '（无标题）' }}</strong>
+          {% if cap.link %}<div><a href="{{ cap.link }}" target="_blank" rel="noopener">{{ cap.link[:80] }}</a></div>{% endif %}
+          {% if cap.body %}<div class="muted small">{{ cap.body[:200] }}</div>{% endif %}
+          <div class="muted small">{{ cap.occurred_at[:16] }} · {{ cap.id }}</div>
+          {% if can_write %}
+          <details>
+            <summary class="small">编辑</summary>
+            <form method="post" action="/capture/{{ cap.id }}/edit{{ owner_query }}" class="stack">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <input name="title" value="{{ cap.title }}" maxlength="200" placeholder="标题">
+              <input name="link" value="{{ cap.link or '' }}" placeholder="链接">
+              <textarea name="body" rows="2">{{ cap.body }}</textarea>
+              <button class="btn small" type="submit">保存</button>
+            </form>
+          </details>
+          {% endif %}
+        </td>
+        <td>
+          {% set linked_period = period_map.get(str((cap.meta or {}).get('period_id') or '')) %}
+          {% if linked_period %}<span class="small">{{ linked_period.kind }} {{ linked_period.key }}</span>{% else %}<span class="muted small">—</span>{% endif %}
+          {% if can_write %}
+          <form method="post" action="/capture/{{ cap.id }}/link{{ owner_query }}" class="stack" style="margin-top:6px">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <select name="period_id">
+              <option value="">选择周期</option>
+              {% for p in periods %}
+              <option value="{{ p.id }}" {{ 'selected' if linked_period and linked_period.id == p.id else '' }}>{{ p.kind }} {{ p.key }}</option>
+              {% endfor %}
+            </select>
+            <button class="btn small" type="submit">关联周期</button>
+          </form>
+          {% endif %}
+        </td>
+        <td>
+          {% if can_write %}
+          <form method="post" action="/capture/{{ cap.id }}/evidence{{ owner_query }}" class="stack">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <select name="review_id">
+              {% for r in reviews %}
+              <option value="{{ r.id }}">{{ r.period_key }}（{{ r.status }}）</option>
+              {% endfor %}
+            </select>
+            <select name="role">
+              <option value="input">输入</option><option value="output">输出</option><option value="change">改变</option>
+            </select>
+            <button class="btn small primary" type="submit">转为 Evidence</button>
+          </form>
+          <form method="post" action="/capture/{{ cap.id }}/archive{{ owner_query }}" style="margin-top:6px">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="btn small ghost" type="submit">归档</button>
+          </form>
+          {% endif %}
+          <div class="muted small" style="margin-top:6px">AI 分类（待 P4）</div>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty"><p>收件箱为空。</p></div>
+  {% endif %}
+</section>
+{% endblock %}
