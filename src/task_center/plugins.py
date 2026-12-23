@@ -1408,20 +1408,78 @@ def _read_state_file(path: Path) -> dict[str, bool]:
     return plugins
 
 
+def _read_nav_raw(path: Path) -> dict[str, list[str]]:
+    """Read the optional ``nav`` section from ``plugins-state.json`` (tolerant)."""
+
+    hidden: list[str] = []
+    order: list[str] = []
+    if not path.is_file():
+        return {"hidden": hidden, "order": order}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"hidden": hidden, "order": order}
+    if not isinstance(raw, dict) or not isinstance(raw.get("nav"), dict):
+        return {"hidden": hidden, "order": order}
+    nav = raw["nav"]
+    for key, target in (("hidden", hidden), ("order", order)):
+        values = nav.get(key)
+        if not isinstance(values, list):
+            continue
+        for item in values:
+            if isinstance(item, str) and item and item not in target:
+                target.append(item)
+    return {"hidden": hidden, "order": order}
+
+
 def _write_state_payload(
     path: Path,
     plugins: Mapping[str, bool],
     configs: Mapping[str, Mapping[str, Any]],
+    nav: Mapping[str, list[str]] | None = None,
 ) -> None:
     payload: dict[str, Any] = {"plugins": dict(sorted(plugins.items()))}
     if configs:
         payload["configs"] = {
             plugin_id: dict(values) for plugin_id, values in sorted(configs.items())
         }
+    nav_payload: dict[str, list[str]] | None
+    if nav is None:
+        existing = _read_nav_raw(path)
+        nav_payload = existing if (existing["hidden"] or existing["order"]) else None
+    else:
+        nav_payload = {
+            "hidden": [str(item) for item in nav.get("hidden", []) if str(item)],
+            "order": [str(item) for item in nav.get("order", []) if str(item)],
+        }
+        if not nav_payload["hidden"] and not nav_payload["order"]:
+            nav_payload = None
+    if nav_payload is not None:
+        payload["nav"] = nav_payload
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(path)
+
+
+def set_nav_preferences(
+    config: Config,
+    *,
+    hidden: Iterable[str],
+    order: Iterable[str],
+) -> Path:
+    """Persist sidebar navigation preferences under ``nav`` in the state file.
+
+    ``plugins`` enable/disable booleans and ``configs`` are preserved.  Keys
+    are nav entry hrefs (e.g. ``/agents`` or ``/periods``).
+    """
+
+    path = plugin_state_path(config)
+    plugins, configs = _read_state_payload(path)
+    clean_hidden = list(dict.fromkeys(str(item) for item in hidden if str(item)))
+    clean_order = list(dict.fromkeys(str(item) for item in order if str(item)))
+    _write_state_payload(path, plugins, configs, nav={"hidden": clean_hidden, "order": clean_order})
+    return path
 
 
 def set_plugins_enabled(config: Config, states: Mapping[str, bool]) -> Path:

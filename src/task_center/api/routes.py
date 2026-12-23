@@ -149,3 +149,14 @@ async def ai_profiles(request: Request) -> dict[str, object]:
         return dict(injected.status())
     gateway = ai_gateway.AIGateway(app.config)
     return gateway.status()
+
+
+@router.get("/nav")
+async def nav_palette(request: Request) -> dict[str, object]:
+    """Command palette entries visible for the current user (issue #16)."""
+
+    from task_center.navigation import build_palette_items
+
+    app = state(request)
+    actor = get_current_user(request)
+    return {"items": build_palette_items(app, actor)}

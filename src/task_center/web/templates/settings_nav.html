@@ -1,0 +1,90 @@
+{% extends "base.html" %}
+{% block title %}设置 · 导航 · Task Center{% endblock %}
+{% block heading %}设置 · 导航{% endblock %}
+{% block content %}
+{% include "settings_tabs.html" %}
+{% if error %}<div class="alert error" data-nav-error>{{ error }}</div>{% endif %}
+{% if notice %}<div class="alert warn" data-nav-notice>{{ notice }}</div>{% endif %}
+
+<section class="panel" id="nav-management">
+  <div class="panel-head">
+    <div>
+      <h2>侧边栏导航管理</h2>
+      <span class="muted small">勾选决定侧边栏是否显示；排序数字越小越靠前（留空保持默认位置）。仅影响侧边栏与命令面板，<strong>隐藏不等于禁用插件</strong>：页面/API/CLI/设置 Tab 仍正常可用。</span>
+    </div>
+    <span class="badge {{ 'status-warn' if nav_hidden_count else 'status-muted' }}" data-nav-hidden-count>已隐藏 {{ nav_hidden_count }} 项</span>
+  </div>
+  <p class="muted small">偏好全局生效（管理员偏好），保存在 <code>&lt;data_dir&gt;/plugins-state.json</code> 的 <code>nav</code> 键；保存后刷新即生效，无需重启。插件「设置」入口见 <a href="/settings/plugins">插件管理</a>，隐藏的导航项随时可在此恢复。</p>
+  <form method="post" action="/settings/nav" class="nav-prefs-form" data-nav-prefs-form>
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {% if nav_rows %}
+    <table class="table compact nav-prefs-table">
+      <thead>
+        <tr>
+          <th>显示</th>
+          <th>标题</th>
+          <th>链接</th>
+          <th>分组</th>
+          <th>顺序</th>
+          <th>状态</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in nav_rows %}
+        <tr data-nav-key="{{ row.key }}" data-nav-kind="{{ row.kind }}" data-nav-hidden="{{ 'true' if row.hidden else 'false' }}">
+          <td>
+            <input type="checkbox" name="visible:{{ row.key }}" value="1"
+                   aria-label="显示 {{ row.title }}"
+                   data-nav-visible
+                   {{ 'checked' if not row.hidden else '' }}
+                   {{ 'disabled' if row.fixed else '' }}>
+          </td>
+          <td>
+            <span class="strong">{{ row.title }}</span>
+            {% if row.fixed %}<span class="badge status-muted">固定显示</span>{% endif %}
+          </td>
+          <td class="mono small">{{ row.href }}</td>
+          <td>
+            {{ row.group }}
+            {% if row.plugin_id %}<div class="muted small"><code>{{ row.plugin_id }}</code></div>{% endif %}
+          </td>
+          <td>
+            {% if row.fixed %}
+            <span class="muted small">—</span>
+            {% else %}
+            <input type="number" name="order:{{ row.key }}" value="{{ row.order_value }}"
+                   min="0" step="1" class="nav-order-input"
+                   aria-label="{{ row.title }} 排序"
+                   data-nav-order>
+            {% endif %}
+          </td>
+          <td>
+            {% if row.fixed %}
+            <span class="badge status-muted">始终显示</span>
+            {% elif row.hidden %}
+            <span class="badge status-warn" data-nav-state>已隐藏</span>
+            {% else %}
+            <span class="badge status-success" data-nav-state>显示中</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <div class="empty">
+      <h2>暂无可管理的导航项</h2>
+      <p class="muted">核心导航与已启用插件的 nav slot 贡献会显示在这里。</p>
+    </div>
+    {% endif %}
+    <div class="row">
+      <button class="btn primary" type="submit" data-nav-save>保存导航偏好</button>
+    </div>
+  </form>
+  <form method="post" action="/settings/nav/reset" class="row" data-nav-reset-form>
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <button class="btn small ghost" type="submit" data-nav-reset
+            data-confirm="恢复默认导航显示与顺序？">恢复默认</button>
+  </form>
+</section>
+{% endblock %}

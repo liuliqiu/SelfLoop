@@ -1,0 +1,42 @@
+id: selfdev-20261224-t1516-nav-manager-command-palette
+kind: feature
+difficulty: 4
+input: |
+  在 SelfLoop 实现 GitHub issues #15 + #16（导航栏管理 + Ctrl+K 命令面板）。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $3.8。
+
+  前置：HEAD 376bfd3（1025 tests 全绿；插件默认禁用/热启停/settings 插件/账号/配置/模型/周期 Tab、设置 framework、base.html 侧边栏与 core nav、plugin_nav_entries 动态、static 原生 JS/CSS 无 Node 构建）。先读 `web/templates/base.html`、`api/pages.py`（build_context/plugin_nav_entries/loaded_plugins）、`api/app.py`（settings routes/路由）、`api/settings_*.py`、`web/templates/settings*.html`、`web/static/{app.js,app.css,layout_boot.js}`、`plugins/*/plugin.py` nav registrations、`config.py`/`plugins.py`（plugins-state.json 读写）、`tests/api/test_settings_*.py`、`tests/api/test_navigation.py`、`tests/api/test_period_pages.py`、`README.md`、`docs/plugins.md`。
+
+  需求：
+
+  ### issue #15：设置中心「导航」管理 Tab
+  - 设置中心新增 Tab（`/settings/nav`，`data-settings-tab="导航"`，admin only；保留现有设置/插件/账号/配置/模型/周期 Tab 与 active 高亮）。
+  - 页面列出可显示侧边栏导航项：核心项（概览 `/`、智能体 `/agents`、文件中心 `/artifacts`；admin 设置 `/settings` 可固定或也列但建议固定不可隐藏）+ 当前插件贡献的 `nav` 项（来自 runtime.ui_slot_entries("nav")，包括 review/automation/capture/assistant/visuals/radar/link-proxy/weekly-visuals 等已启用插件条目）。每项显示标题/href/分组（核心/插件名）/当前显示状态；可勾选/取消显示；可选排序（排序输入或上移/下移/数字顺序，保存后按顺序渲染；至少实现顺序保存合理）。
+  - 保存 POST（admin only + CSRF）：写偏好持久化；存储位置建议 `<data_dir>/plugins-state.json` 增加 `"nav": {"hidden": [key/href...], "order": [...]}`（必须保留 `plugins` 与 `configs` 不丢失；支持旧格式无 nav 键；或按 owner 偏好——若简单实现全局 admin 偏好即可，但隐藏项对所有页面渲染生效并文档说明；隐藏不等于禁用插件，插件路由/API/CLI/设置 Tab 仍正常，只是侧边栏不显示）。
+  - `build_context()` 读取偏好并过滤：`plugin_nav_entries` 过滤隐藏项；核心 nav 也按偏好过滤（base.html 用 context 渲染或模板条件）；隐藏项不再出现在侧边栏；重新勾选恢复；新装/无偏好默认全部显示；禁用插件后其 nav 项不出现且不报错；保存后刷新即生效（无需重启）。设置页导航管理本身不受隐藏影响可随时恢复。
+  - 测试：admin `/settings/nav` 200 列出 core + plugin entries/active tab；member/anonymous 权限（403/跳转）；POST 隐藏 plugin + core 项后页面侧边栏不显示但对应页面仍 200/插件仍 loaded；重新勾选恢复；保存保留 plugins/configs 状态且重启/新 app 保持偏好；禁用/启用插件后 nav 状态正确；CSRF 缺失 403；排序如实现则测试顺序。
+
+  ### issue #16：Ctrl+K 命令面板
+  - 原生 JS（无 Node 构建）新增 `web/static/command_palette.js`；base.html 引入并在登录后页面渲染面板容器/快捷键提示（可仅登录用户显示/可用；未登录页面可不渲染或空；面板考虑已隐藏的导航项不推荐显示？至少页面/插件/设置可搜）。
+  - 后端 `GET /api/v1/nav`（需登录，未登录 401 JSON；owner 隔离没必要，仅返回当前可见/可用入口）：返回 JSON `{items: [{title, href, group, keywords, kind?}...]}`，来源：核心页面（概览/智能体/请求/投递/文件中心/设置等合理核心路由）、已启用插件 nav entries + 插件页面/CLI 信息（plugins 分组：已启用/所有发现插件名称/id/description + 设置链接，如 `/settings/plugins/{id}`；settings 分组：设置各 Tab（插件/账号/配置/模型/周期/导航等，仅 admin 才返回设置项或标记 admin 可见；非 admin 不返回 admin-only settings）；过滤隐藏导航项（与 #15 偏好一致）；去重、排序稳定。API 测试未登录 401、登录返回结构/分组/包含核心+已启用插件+设置项/隐藏过滤/非 admin 不泄 admin 设置。
+  - 前端 `command_palette.js`：Ctrl+K / Cmd+K 打开浮层（再次按下或 Esc 关闭），输入框实时过滤（title/keywords/group 大小写不敏感子串），方向键上下移动高亮，Enter 跳转 `location.href`，点击/遮罩关闭；打开时聚焦输入，初始显示常用项；面板/样式与现有 UI 一致（app.css 添加样式），无外部依赖、无构建；HTML 含面板容器/无障碍属性（可测试断言 script 标签/容器/aria）。
+  - 测试：API 测试；base.html 含 command_palette.js 与面板/快捷键相关标记；JS 文件存在且基本语法可用（如 ruff 不管 JS；可简单检查关键事件/结构；不要引入 node 依赖）；现有 1025 tests 适配后全绿。
+  - 文档：README（设置→导航管理、Ctrl+K 命令面板、/api/v1/nav）、docs/plugins.md（导航偏好与 nav slot 说明）、docs/flows/plugin-dev-guide 如提及。
+  - 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 3.8
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace
