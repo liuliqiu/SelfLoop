@@ -31,7 +31,8 @@ flowchart LR
         CP["capture：/capture + capture.poll"]
         GM["garmin：health CLI + garmin.health section"]
         AU["assistant：/assistant /ai/audit"]
-        TR["tech-radar：/results /links /l/{id}"]
+        TR["tech-radar：/results"]
+        LP["link-proxy：/links /l/{id} /api/v1/links"]
         VS["visuals：/visuals*"]
         AT["automation：/ /scripts /tasks /runs + automation.argv"]
     end
@@ -68,7 +69,7 @@ flowchart LR
 - 启停/配置持久化：`<data_dir>/plugins-state.json`（`{"plugins": {"<id>": true|false}, "configs": {"<id>": {...}}}`；旧格式 `{"plugins": {...}}` 或裸 `{id: bool}` 兼容读取，原子替换写入；**不重写 `task-center.toml`**）；
 - 其它初始化：DB 打开、执行器/调度器启动、设置中心账号/模型写入 `users`/`api_tokens`/`sessions`（账号 Tab）与 `<data_dir>/ai-config.json`（模型 Tab）。
 
-**涉及插件**：全部发现到的插件（项目根 `plugins/<id>/plugin.toml`、`plugins/*.toml`、entry points `task_center.plugins`）；内置 `automation`/`review`/`capture`/`assistant` 与个人/集成 `garmin`/`health-review`/`visuals`/`tech-radar`，示例/模板 `example`/`template`。
+**涉及插件**：全部发现到的插件（项目根 `plugins/<id>/plugin.toml`、`plugins/*.toml`、entry points `task_center.plugins`）；内置 `automation`/`review`/`capture`/`assistant` 与个人/集成 `garmin`/`health-review`/`visuals`/`tech-radar`/`link-proxy`，示例/模板 `example`/`template`。
 
 **默认禁用策略（现状）**：
 - 所有内置插件清单均为 `enabled = false`，**首次安装默认全部禁用**，需管理员显式启用（`task-center plugin enable <id>` 写 `plugins-state.json`，或在 `/settings/plugins` 热启用；CLI `plugin list` 输出 `default_disabled_policy: true`）。

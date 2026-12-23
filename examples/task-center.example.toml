@@ -21,4 +21,4 @@ enabled = true
 
 [plugins]
 # 可选：禁用个人/集成插件，仅保留通用核心与一方插件。
-disabled = ["garmin", "visuals", "tech-radar", "health-review"]
+disabled = ["garmin", "visuals", "tech-radar", "link-proxy", "health-review"]

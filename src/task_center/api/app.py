@@ -66,7 +66,9 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"
 STATIC_DIR = WEB_DIR / "static"
 
 PUBLIC_EXACT_PATHS = {"/health", "/login"}
-PUBLIC_PREFIXES = ("/static/",)
+# ``/l/{id}`` link proxy redirects stay anonymous so links embedded in exported
+# reports keep resolving; listing/managing links still requires auth.
+PUBLIC_PREFIXES = ("/static/", "/l/")
 
 SETTINGS_PLUGINS_HREF = "/settings/plugins"
 

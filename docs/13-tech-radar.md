@@ -469,7 +469,7 @@ uv run python scripts/sync_radar.py
 
 ### 10.1 Task Center 链接代理
 
-- 启用条件：Task Center 正在运行；`TASK_CENTER_URL` 默认 `http://127.0.0.1:8765`。
+- 启用条件：Task Center 正在运行，且内置 `link-proxy` 插件已启用（提供 `/links` `/l/{id}` `/api/v1/links`；未启用时 API 404，脚本自动降级保留原始链接）；`TASK_CENTER_URL` 默认 `http://127.0.0.1:8765`。
 - 不指定时自动尝试，API 失败则 warning 并保留原链接；`--link-proxy` 强制启用（失败则报告生成失败）；`--no-link-proxy` 保持原链接。
 - 只登记需要外链的周报选中条目；内容型条目改用抓取 Markdown 的 `/artifacts/view` 链接，不登记代理。
 - 摘要 Markdown/JSON 使用代理 URL 或内容抓取 Markdown URL，过程文档保留原始 URL 作为审计。

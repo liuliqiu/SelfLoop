@@ -1,4 +1,4 @@
-"""P5A: personal/integration plugins (garmin / visuals / tech-radar) optionality.
+"""P5A: personal/integration plugins (garmin / visuals / tech-radar / link-proxy).
 
 Verifies that disabling the personal plugins keeps the kernel, auth, review,
 AI and automation working, hides their pages/API/CLI/nav, and that re-enabling
@@ -25,7 +25,7 @@ from task_center.plugins import STATUS_DISABLED, PluginRegistry
 from task_center.review_sections import reset_review_section_providers
 from task_center.services import planner, planner_summaries
 
-PERSONAL_PLUGINS = ("garmin", "visuals", "tech-radar")
+PERSONAL_PLUGINS = ("garmin", "visuals", "tech-radar", "link-proxy")
 DEFAULT_PLUGINS = ("automation", "review", "capture", "assistant", *PERSONAL_PLUGINS)
 SRC = Path(__file__).resolve().parents[2] / "src" / "task_center"
 
@@ -74,6 +74,7 @@ def test_personal_manifests_discovered_and_default_disabled() -> None:
     assert records["garmin"].manifest.capabilities.get("ui") is False
     assert records["visuals"].manifest.capabilities.get("ui") is True
     assert records["tech-radar"].manifest.capabilities.get("ui") is True
+    assert records["link-proxy"].manifest.capabilities.get("ui") is True
 
 
 def test_personal_plugins_load_and_contribute(tmp_path: Path) -> None:
@@ -92,7 +93,7 @@ def test_personal_plugins_load_and_contribute(tmp_path: Path) -> None:
         nav = {entry["href"]: entry["plugin_id"] for entry in runtime.ui_slot_entries("nav")}
         assert nav["/visuals"] == "visuals"
         assert nav["/results"] == "tech-radar"
-        assert nav["/links"] == "tech-radar"
+        assert nav["/links"] == "link-proxy"
     finally:
         runtime.unload_all()
 
@@ -142,6 +143,8 @@ async def test_disabled_personal_plugins_core_pages_404_nav_hidden(config) -> No
                 assert "/visuals" not in nav
                 assert "/results" not in nav
                 assert "/links" not in nav
+                assert "最新结果" not in (await client.get("/")).text
+                assert "可视化" not in (await client.get("/tasks")).text
                 assert "/tasks" in nav
                 assert "/periods" in nav
     finally:
