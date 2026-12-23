@@ -24,6 +24,8 @@ SelfLoop 把 AI 作为可选但默认开启的引擎接入「意图 → 捕获 �
 
 配置只含 provider/profile 名称与环境变量名（`api_key_env`、可选 `base_url_env`），**不保存任何密钥**。
 
+**设置中心「模型」Tab（issue #5）**：admin-only `/settings/models` 可查看状态（`disabled/unconfigured/missing_key/ready`、默认 profile、key 是否可用、启用/预算/限流）并编辑全局设置与 profiles（provider/base_url/model/api_key_env/timeout/max tokens/temperature/retries/单价/预算；名称 `[A-Za-z0-9_-]+`；内置 `default` 不可删，当前默认 profile 先切换默认再删）。保存写入 `<data_dir>/ai-config.json`（原子写；只含非密钥字段与 `api_key_env` 名称），并**热生效**：更新 `app.state.tc.config.ai`、运行中 AI Gateway，`/api/v1/ai/status`、`/api/v1/ai/profiles`、`/settings/models` 立即反映，无需重启。优先级 **`ai-config.json` > `task-center.toml [ai]`**（state `profiles` 为完整快照，可删除 TOML profile），**环境变量（`TASK_CENTER_AI_ENABLED=false` 应急开关 / `TASK_CENTER_AI_MODEL` 等覆盖）仍最高优先**；密钥只从环境变量读取，不落盘、不回显；损坏/非 dict 的 `ai-config.json` 容忍并回退 TOML。启用 AI 时 openai profile 的 model 非空、base_url 为 http(s)、api_key_env 非空；校验失败 400 且不写盘/不改运行配置。
+
 ### 2.2 Provider 与 Profile
 
 - `AIGateway.invoke(prompt_id, variables, *, context, profile, profile_override, tools, response_schema, owner_id, actor_id, db, fallback, confirm, ...)` 返回结构化 `AIResult`，**不因预期失败抛异常**；`status ∈ {ok, error, disabled, unavailable, fallback}`，附带 `error_kind`、`prompt_id/prompt_version`、`profile/provider/model`、usage/费用估算、`source_ids/refs`、`audit_id`、`ai_generated` 元数据。

@@ -3,7 +3,7 @@
 SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、自托管的「周期复盘 + 自动化执行 + AI 原生工作流」中心。把通用的「周期 → 意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」内核与个人/集成功能（Garmin 健康/跑步、技术雷达、可视化出图等）通过插件 SPI 与贡献点解耦；AI 作为默认引擎接入闭环，但未配置或关闭时不外发、不阻塞人工流程。
 
 - **当前版本**：`v0.5.0`（包发行名 `task-center`、Python 模块 `task_center`、CLI `task-center`、URL 路径与配置键保持兼容，**不重命名**）。
-- **测试**：当前 **873 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
+- **测试**：当前 **904 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
 - **许可证**：MIT（见 [LICENSE](LICENSE) 与 [docs/open-source-scope.md](docs/open-source-scope.md)）。
 - **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-007`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)），插件见 [docs/plugins.md](docs/plugins.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
 - **旧名兼容**：旧 Task Center 的包名/CLI `task-center`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
@@ -32,13 +32,13 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 
 - 领域模型（schema v10）：`periods`（`week`/`month`/`quarter`/`year`/`multi_year`）、`reviews`（四栏 + `intent` + `next_steps`，状态 `draft|confirmed|skipped`，人写字段与 `ai_meta` 分离）、`captures`（收件箱：来源/链接/文件/手动等，状态 `inbox|linked|archived`）、`evidence`（挂到复盘角色并保存文本快照）、`plan_items`、`boundary_decisions`（跨月周 `prev/next` 归属、可审计历史）。
 - 上卷：覆盖率/缺口/过期标记/父草稿；只汇总已确认子复盘，不覆盖人工内容；`multi_year` 只含完整年份并标记未完整覆盖。
-- UI：`/periods` 周期中心（本周期/时间线/补课/周计划/周总结 Tab；`/periods` 首页含本周卡片、快速捕获、Intent/收件箱/证据、AI 预备与待办；`/periods/{kind}/{key}` 复盘页四栏、证据、计划项、陪练、上卷；`/periods/calendar` 时间线含周/月/季/年周期列表与覆盖缺口；`/periods/catchup` 补课批量预备/确认/跳过，`skipped` 不惩罚）、`/capture` 收件箱（筛选、编辑、归档、关联周期、转证据、AI 分类建议）、`/settings` 设置中心（admin only；核心 Tab：设置 `/settings`、插件 `/settings/plugins`、账号 `/settings/accounts`，另有插件贡献设置 Tab，如 review 插件的「周期」Tab `/settings/periods`：多年块新建/删除、边界归属决定、复盘节奏只读展示）。「插件」Tab 支持插件列表/详情与启用/禁用热生效（默认全部禁用，无批量开启）。「账号」Tab（仅 admin）列出所有人类与智能体账号（名称/类型/角色/状态/创建者/创建时间）及其 API token（名称、ID、状态、创建时间、最后使用；不显示哈希与明文）：可创建人类账号（admin/member）与智能体（AI 账号，必须指定人类创建者，可选同时生成 token）；可重置人类账号密码（重置后该账号旧 session 立即失效；重置当前登录 admin 自己密码会回到登录页重新登录）；可为任意账号创建 token 与撤销 token。**token 明文只在创建时的本次响应页面显示一次**，不写入 URL/日志/数据库（库中只存 SHA-256 哈希），再次访问页面不再显示。「配置」Tab（仅 admin，`/settings/config`）按插件清单 `[plugin.config_schema.<key>]` 渲染键值表单（string/text/boolean/integer/number/path/select，含 label/help/默认值/当前保存值/required/「需重启生效」徽标），校验后保存到 `<data_dir>/plugins-state.json` 的 `configs` 并热应用到运行中插件（已启用插件热重载；禁用插件仅保存不启用；优先级 保存值 > `task-center.toml [plugins.<id>]` > 默认值）。模型配置 Tab 尚未实现。
+- UI：`/periods` 周期中心（本周期/时间线/补课/周计划/周总结 Tab；`/periods` 首页含本周卡片、快速捕获、Intent/收件箱/证据、AI 预备与待办；`/periods/{kind}/{key}` 复盘页四栏、证据、计划项、陪练、上卷；`/periods/calendar` 时间线含周/月/季/年周期列表与覆盖缺口；`/periods/catchup` 补课批量预备/确认/跳过，`skipped` 不惩罚）、`/capture` 收件箱（筛选、编辑、归档、关联周期、转证据、AI 分类建议）、`/settings` 设置中心（admin only；核心 Tab：设置 `/settings`、插件 `/settings/plugins`、账号 `/settings/accounts`、配置 `/settings/config`、模型 `/settings/models`，另有插件贡献设置 Tab，如 review 插件的「周期」Tab `/settings/periods`：多年块新建/删除、边界归属决定、复盘节奏只读展示）。「插件」Tab 支持插件列表/详情与启用/禁用热生效（默认全部禁用，无批量开启）。「账号」Tab（仅 admin）列出所有人类与智能体账号（名称/类型/角色/状态/创建者/创建时间）及其 API token（名称、ID、状态、创建时间、最后使用；不显示哈希与明文）：可创建人类账号（admin/member）与智能体（AI 账号，必须指定人类创建者，可选同时生成 token）；可重置人类账号密码（重置后该账号旧 session 立即失效；重置当前登录 admin 自己密码会回到登录页重新登录）；可为任意账号创建 token 与撤销 token。**token 明文只在创建时的本次响应页面显示一次**，不写入 URL/日志/数据库（库中只存 SHA-256 哈希），再次访问页面不再显示。「配置」Tab（仅 admin，`/settings/config`）按插件清单 `[plugin.config_schema.<key>]` 渲染键值表单（string/text/boolean/integer/number/path/select，含 label/help/默认值/当前保存值/required/「需重启生效」徽标），校验后保存到 `<data_dir>/plugins-state.json` 的 `configs` 并热应用到运行中插件（已启用插件热重载；禁用插件仅保存不启用；优先级 保存值 > `task-center.toml [plugins.<id>]` > 默认值）。「模型」Tab（仅 admin，`/settings/models`）集中配置 AI 模型：顶部状态卡（`disabled/unconfigured/missing_key/ready` 中文映射、默认 profile、key 是否可用、启用/预算/限流）、全局设置（启用开关、默认 profile、预算、限流，`POST /settings/models/global`）、profile 列表（`default` + 自定义 profiles 的 provider/model/base_url/api_key_env/key 状态/单价/预算/默认/编辑/设为默认/删除）与新建/编辑表单：保存到 `<data_dir>/ai-config.json`（优先级 `ai-config.json` > `task-center.toml [ai]`；环境变量 `TASK_CENTER_AI_ENABLED=false`、`TASK_CENTER_AI_MODEL` 等仍最高优先），校验失败返回 HTTP 400 且不写盘/不改运行配置；成功即热生效（`app.state.tc.config.ai`、运行中 AI Gateway、`/api/v1/ai/status` 与 `/api/v1/ai/profiles` 立即反映，无需重启）。**密钥只从环境变量读取，设置页只填环境变量名（`api_key_env`），绝不保存/回显明文密钥**；`default` profile 不可删除、当前默认 profile 需先切换默认再删除。
 - 旧 `/planner`、`/summaries` 与旧 `planner_*` 表保持兼容，由 `services/period_migration.py` 提供只读 dry-run 与幂等适配（`POST /api/v1/periods/adapt-legacy`）。
 
 ### AI Gateway 与 AI 工作流（P4A/P4B）
 
 - **AI Gateway**（`task_center.ai_gateway`，内核能力）：provider 抽象（OpenAI-compatible + `mock`）、`[ai.profiles.*]` 模型 profile、PromptRegistry（6 个内置版本化提示词）、ToolRegistry（只读内置工具 + 写确认 + 审计）、ContextBuilder（最小必要、来源引用、信任分级、untrusted 清洗、脱敏、显式截断）、预算/限流/重试/超时、`ai_invocations` 审计（不存原始 prompt/response）。
-- **默认开启 + 应急关闭**：`[ai].enabled` 默认 `true`；未配置 `model` 或缺少 key 时不外发，返回 `unavailable`；应急关闭用 `[ai].enabled = false` 或 `TASK_CENTER_AI_ENABLED=false`；`provider = "mock"` 可离线/测试。密钥只从环境变量读取。
+- **默认开启 + 应急关闭**：`[ai].enabled` 默认 `true`；未配置 `model` 或缺少 key 时不外发，返回 `unavailable`；应急关闭用 `[ai].enabled = false` 或 `TASK_CENTER_AI_ENABLED=false`；`provider = "mock"` 可离线/测试。密钥只从环境变量读取。设置中心「模型」Tab 可改 profile/model/base_url/api_key_env 等，保存到 `<data_dir>/ai-config.json` 并热生效（优先级 `ai-config.json` > `task-center.toml [ai]`，env 仍最高优先；绝不落盘明文密钥）。
 - **AI 工作流**：周复盘预备（AI 草稿 + 规则回退）、输出陪练、上卷草稿（规则回退）、捕获整理（仅建议）、计划建议（人工采纳才创建计划项）、维护提醒（只读建议）；AI 输出带 `ai_generated` 标记，**人写字段不被静默改写**，AI 不可用时降级且不阻塞人工流程。
 - 页面 `/ai/audit`（AI 状态/审计/反馈）、入口按钮位于周期/复盘/收件箱页；CLI `task-center ai status|prompts|tools|invocations|purge`；API `/api/v1/ai/*` 与 `/api/v1/periods|reviews|captures/*/ai/*`。详见 [docs/ai-gateway.md](docs/ai-gateway.md) 与 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)。
 
@@ -103,7 +103,7 @@ kill $PID; rm -rf "$TMP"
 2. 在 `/periods` 写本周 Intent、粘贴链接/文本快速捕获到收件箱；在 `/capture` 整理捕获、关联周期或转为证据。
 3. 在 `/periods/week/<ISO 周>` 填写四栏复盘并确认；在 `/periods/catchup` 批量补课或跳过。
 4. 在 `/agents` 创建智能体（可同时生成 token），在 `/requests` 发请求并按需投递副本到 `/deliveries`（三页共用顶部 Tab）。
-5. 可选：配置环境变量 `TASK_CENTER_AI_API_KEY` 与 `[ai].model` 后启用 AI 工作流（默认开启但未配置不外发）。
+5. 可选：在「设置 → 模型」（`/settings/models`）配置 profile/model/base_url/api_key_env（或编辑 `[ai]`/`ai-config.json`），并设置环境变量 `TASK_CENTER_AI_API_KEY` 后启用 AI 工作流（默认开启但未配置不外发）。
 6. 退出登录在侧边栏底部；`POST /logout` 清除服务端 session。
 
 ## 常用命令
@@ -209,7 +209,8 @@ data_dir = "var/health"
 # enabled = false
 ```
 
-- 密钥只从环境变量读取：`TASK_CENTER_AI_API_KEY`、`TASK_CENTER_CHEAP_KEY`、`TECH_RADAR_AI_API_KEY` 等；`.env` 不提交（模板见 [.env.example](.env.example)）。
+- 密钥只从环境变量读取：`TASK_CENTER_AI_API_KEY`、`TASK_CENTER_CHEAP_KEY`、`TECH_RADAR_AI_API_KEY` 等；`.env` 不提交（模板见 [.env.example](.env.example)）。设置页「模型」Tab 只保存环境变量名（`api_key_env`）到 `<data_dir>/ai-config.json`，绝不保存/回显明文密钥。
+- AI 配置优先级：环境变量（应急开关/覆盖） > `<data_dir>/ai-config.json`（设置页「模型」Tab 保存） > `task-center.toml [ai]` / `[ai.profiles.*]` > 默认值；`ai-config.json` 的 `profiles` 表是完整快照（可删除 profile），文件损坏/非 dict 时容忍并回退到 `task-center.toml [ai]`，不阻止启动。示例：`{"enabled": true, "default_profile": "cheap", "profiles": {"default": {...}, "cheap": {"provider": "mock", "model": "mock-model", "budget_usd": 2.0}}}`。
 - 文件中心只读，仅允许 `[artifacts].roots` 与可读上传目录下的文件；上传按 owner 隔离，旧 `upload_dir` 作为默认 admin 的兼容目录。
 - 定时只在 `task-center serve` 运行时生效；任务以服务进程用户身份、argv 形式执行（无 shell 管道/重定向/通配符）。
 - 插件启停写入 `<data_dir>/plugins-state.json`，不重写 `task-center.toml`。
@@ -293,7 +294,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 
 ```bash
 uv sync --all-groups
-uv run pytest -q                 # 当前 873 tests（含架构守卫与仓库卫生测试）
+uv run pytest -q                 # 当前 904 tests（含架构守卫与仓库卫生测试）
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src scripts

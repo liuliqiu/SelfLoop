@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import tomllib
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -273,6 +274,147 @@ def _plugin_id_list(value: Any, label: str) -> tuple[str, ...]:
 
 
 PLUGIN_STATE_FILENAME = "plugins-state.json"
+AI_STATE_FILENAME = "ai-config.json"
+
+_AI_STATE_TOP_KEYS = (
+    "enabled",
+    "provider",
+    "base_url",
+    "model",
+    "api_key_env",
+    "timeout_seconds",
+    "max_input_chars",
+    "max_output_tokens",
+    "temperature",
+    "max_retries",
+    "prompt_version",
+    "default_profile",
+    "budget_usd",
+    "rate_limit_per_minute",
+)
+_AI_PROFILE_STATE_KEYS = (
+    "provider",
+    "base_url",
+    "base_url_env",
+    "model",
+    "api_key_env",
+    "timeout_seconds",
+    "max_input_chars",
+    "max_output_tokens",
+    "temperature",
+    "max_retries",
+    "input_cost_per_1k",
+    "output_cost_per_1k",
+    "budget_usd",
+)
+
+
+def _sanitize_ai_state_section(section: dict[str, Any]) -> dict[str, Any]:
+    """Keep only known, non-secret AI configuration fields.
+
+    API key values are never part of the persisted state: only the name of the
+    environment variable (``api_key_env``) is stored.  Unknown keys (including
+    any accidental ``api_key`` submission) are dropped.
+    """
+
+    clean: dict[str, Any] = {}
+    for key in _AI_STATE_TOP_KEYS:
+        if key in section:
+            clean[key] = section[key]
+    raw_profiles = section.get("profiles")
+    if isinstance(raw_profiles, dict):
+        profiles: dict[str, Any] = {}
+        for name, raw_profile in raw_profiles.items():
+            if not isinstance(raw_profile, dict):
+                continue
+            profile_clean: dict[str, Any] = {}
+            for key in _AI_PROFILE_STATE_KEYS:
+                if key in raw_profile:
+                    profile_clean[key] = raw_profile[key]
+            profiles[str(name)] = profile_clean
+        clean["profiles"] = profiles
+    return clean
+
+
+def load_ai_state_file(data_dir: Path) -> dict[str, Any] | None:
+    """Read ``<data_dir>/ai-config.json`` tolerantly (missing/corrupt -> None)."""
+
+    path = data_dir / AI_STATE_FILENAME
+    if not path.is_file():
+        return None
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    return raw
+
+
+def save_ai_state_file(data_dir: Path, section: dict[str, Any]) -> Path:
+    """Atomically persist the AI settings section to ``<data_dir>/ai-config.json``."""
+
+    data_dir = Path(data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    clean = _sanitize_ai_state_section(dict(section))
+    path = data_dir / AI_STATE_FILENAME
+    tmp = data_dir / f".{AI_STATE_FILENAME}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+    try:
+        tmp.write_text(json.dumps(clean, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+    return path
+
+
+def _ai_profile_to_state(profile: AiProfileConfig) -> dict[str, Any]:
+    return {
+        "provider": profile.provider,
+        "base_url": profile.base_url,
+        "base_url_env": profile.base_url_env,
+        "model": profile.model,
+        "api_key_env": profile.api_key_env,
+        "timeout_seconds": profile.timeout_seconds,
+        "max_input_chars": profile.max_input_chars,
+        "max_output_tokens": profile.max_output_tokens,
+        "temperature": profile.temperature,
+        "max_retries": profile.max_retries,
+        "input_cost_per_1k": profile.input_cost_per_1k,
+        "output_cost_per_1k": profile.output_cost_per_1k,
+        "budget_usd": profile.budget_usd,
+    }
+
+
+def ai_config_to_state(ai: AiConfig) -> dict[str, Any]:
+    """Serialize an :class:`AiConfig` into the ``ai-config.json`` shape.
+
+    The ``default`` profile is represented by the legacy top-level fields, but
+    it is also included in ``profiles`` (full snapshot) so that saved state is
+    self-consistent and profile edits (including per-profile pricing/budget)
+    round-trip cleanly.  No secret values are ever included.
+    """
+
+    profiles = {
+        name: _ai_profile_to_state(profile) for name, profile in ai.resolved_profiles().items()
+    }
+    return {
+        "enabled": ai.enabled,
+        "provider": ai.provider,
+        "base_url": ai.base_url,
+        "model": ai.model,
+        "api_key_env": ai.api_key_env,
+        "timeout_seconds": ai.timeout_seconds,
+        "max_input_chars": ai.max_input_chars,
+        "max_output_tokens": ai.max_output_tokens,
+        "temperature": ai.temperature,
+        "max_retries": ai.max_retries,
+        "prompt_version": ai.prompt_version,
+        "default_profile": ai.default_profile,
+        "budget_usd": ai.budget_usd,
+        "rate_limit_per_minute": ai.rate_limit_per_minute,
+        "profiles": profiles,
+    }
 
 
 def read_plugin_state(data_dir: Path) -> dict[str, bool]:
@@ -379,8 +521,10 @@ def _validate_ai_base_url(base_url: str, label: str) -> None:
         raise ConfigError(f"{label} 必须是 http(s) 地址")
 
 
-def _parse_ai_profile(name: str, raw: dict[str, Any], base: AiProfileConfig) -> AiProfileConfig:
-    label = f"ai.profiles.{name}"
+def _parse_ai_profile(
+    name: str, raw: dict[str, Any], base: AiProfileConfig, *, label_prefix: str = "ai.profiles"
+) -> AiProfileConfig:
+    label = f"{label_prefix}.{name}"
     if not isinstance(raw, dict):
         raise ConfigError(f"{label} 必须是表")
     provider = str(raw.get("provider", base.provider)).strip().lower()
@@ -437,7 +581,23 @@ def _parse_ai_profile(name: str, raw: dict[str, Any], base: AiProfileConfig) -> 
     )
 
 
-def _load_ai_config(section: dict[str, Any]) -> AiConfig:
+def _build_ai_config(
+    section: dict[str, Any],
+    *,
+    state_section: dict[str, Any] | None = None,
+    check_enabled_model: bool = True,
+    validate_urls_only_when_enabled: bool = True,
+) -> AiConfig:
+    """Validate and construct :class:`AiConfig` from merged (toml/state) input.
+
+    ``section`` is the legacy ``[ai]`` mapping (already overlaid with any
+    state-file values where appropriate).  ``state_section`` marks the source as
+    the settings-center JSON file, which relaxes the "model required when AI is
+    enabled" check so the UI can save intermediate configurations (status still
+    reports ``unconfigured``).  ``enabled=false`` always allows an empty model.
+    """
+
+    from_state = state_section is not None
     # D4: AI is a default-on kernel capability. The legacy generated template
     # (and operators) can still write ``enabled = false`` as an emergency off
     # switch. Environment variables take precedence.
@@ -503,11 +663,15 @@ def _load_ai_config(section: dict[str, Any]) -> AiConfig:
         raise ConfigError("ai.temperature 必须在 0-2 之间")
     if not prompt_version:
         raise ConfigError("ai.prompt_version 不能为空")
-    if explicit_enabled and enabled:
+    if explicit_enabled and enabled and not from_state:
         if not model:
             raise ConfigError("启用 AI 时 ai.model 不能为空")
         if not api_key_env:
             raise ConfigError("启用 AI 时 ai.api_key_env 不能为空")
+        _validate_ai_base_url(base_url, "ai.base_url")
+    elif from_state and provider == "openai" and base_url:
+        # Validate the URL shape whenever a base_url is provided, but the
+        # settings UI enforces a filled URL on save.
         _validate_ai_base_url(base_url, "ai.base_url")
     # Optional profiles: [ai.profiles.<name>].
     legacy_profile = AiProfileConfig(
@@ -525,13 +689,36 @@ def _load_ai_config(section: dict[str, Any]) -> AiConfig:
     raw_profiles = section.get("profiles", {})
     if not isinstance(raw_profiles, dict):
         raise ConfigError("ai.profiles 必须是表")
+    env_forced: dict[str, Any] = {}
+    env_map = (
+        ("TASK_CENTER_AI_BASE_URL", "base_url"),
+        ("TASK_CENTER_AI_MODEL", "model"),
+        ("TASK_CENTER_AI_API_KEY_ENV", "api_key_env"),
+        ("TASK_CENTER_AI_TIMEOUT", "timeout_seconds"),
+        ("TASK_CENTER_AI_MAX_INPUT_CHARS", "max_input_chars"),
+        ("TASK_CENTER_AI_MAX_OUTPUT_TOKENS", "max_output_tokens"),
+    )
+    for env_name, field_name in env_map:
+        if os.environ.get(env_name) is not None:
+            env_forced[field_name] = getattr(legacy_profile, field_name)
     profiles: dict[str, AiProfileConfig] = {}
     for name, raw_profile in raw_profiles.items():
         clean_name = str(name).strip()
         if not clean_name:
             raise ConfigError("ai.profiles 中 profile 名称不能为空")
         profile = _parse_ai_profile(clean_name, raw_profile, legacy_profile)
-        if explicit_enabled and enabled and profile.provider == "openai" and not profile.model:
+        if clean_name == "default" and env_forced:
+            # Environment overrides remain highest precedence for the legacy
+            # default profile even when the state file carries a full snapshot.
+            profile = AiProfileConfig(**{**profile.__dict__, **env_forced})
+        if (
+            check_enabled_model
+            and explicit_enabled
+            and enabled
+            and profile.provider == "openai"
+            and not profile.model
+            and not from_state
+        ):
             raise ConfigError(f"启用 AI 时 ai.profiles.{clean_name}.model 不能为空")
         profiles[clean_name] = profile
     resolved_names = {"default", *profiles.keys()}
@@ -554,6 +741,35 @@ def _load_ai_config(section: dict[str, Any]) -> AiConfig:
         rate_limit_per_minute=rate_limit_per_minute,
         max_retries=default_max_retries,
     )
+
+
+def _load_ai_config(
+    section: dict[str, Any], *, state_section: dict[str, Any] | None = None
+) -> AiConfig:
+    if state_section is not None:
+        merged = dict(section)
+        for key in _AI_STATE_TOP_KEYS:
+            if key in state_section:
+                merged[key] = state_section[key]
+        if "profiles" in state_section and isinstance(state_section["profiles"], dict):
+            # A state file profiles table is authoritative (supports deletions).
+            merged["profiles"] = state_section["profiles"]
+        return _build_ai_config(merged, state_section=state_section)
+    # No state file: preserve legacy strict behavior (and preserve the
+    # ``explicit_enabled`` error raised by older callers/tests).
+    return _build_ai_config(section)
+
+
+def load_ai_config_file(data_dir: Path) -> tuple[dict[str, Any], AiConfig]:
+    """Merge ``<data_dir>/ai-config.json`` with an empty base and return config.
+
+    Used by the settings center to validate/persist profile edits before
+    swapping ``state.config.ai`` at runtime.  Raises :class:`ConfigError` when
+    the resulting configuration is invalid.
+    """
+
+    state_section = load_ai_state_file(data_dir) or {}
+    return state_section, _load_ai_config({}, state_section=state_section)
 
 
 def load_config(
@@ -679,7 +895,18 @@ def load_config(
     if not 1024 <= artifact_upload_max_bytes <= 50 * 1024 * 1024:
         raise ConfigError("artifacts.upload_max_bytes 必须在 1KB-50MB 之间")
 
-    ai = _load_ai_config(_toml_section(data, "ai"))
+    ai_toml_section = _toml_section(data, "ai")
+    ai_state = load_ai_state_file(data_dir)
+    ai: AiConfig | None = None
+    if ai_state is not None:
+        try:
+            ai = _load_ai_config(ai_toml_section, state_section=ai_state)
+        except ConfigError:
+            # A corrupt/invalid settings state must not block startup; fall
+            # back to task-center.toml [ai] (which still gets validated).
+            ai = None
+    if ai is None:
+        ai = _load_ai_config(ai_toml_section)
 
     visuals_section = _toml_section(data, "visuals")
     imagekit_value = os.environ.get(

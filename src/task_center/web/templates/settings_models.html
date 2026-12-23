@@ -1,0 +1,213 @@
+{% extends "base.html" %}
+{% block title %}设置 · 模型 · Task Center{% endblock %}
+{% block heading %}设置 · 模型{% endblock %}
+{% block content %}
+{% include "settings_tabs.html" %}
+{% if error %}<div class="alert error" data-models-error>{{ error }}</div>{% endif %}
+{% if notice %}<div class="alert warn" data-models-notice>{{ notice }}</div>{% endif %}
+{% if not error and request.query_params.get('error') %}<div class="alert error" data-models-error>{{ request.query_params.get('error') }}</div>{% endif %}
+
+<section class="panel" id="models-status" data-models-state="{{ models_state }}">
+  <div class="panel-head">
+    <div>
+      <h2>AI 模型状态</h2>
+      <span class="muted small">配置保存在 <code>&lt;data_dir&gt;/ai-config.json</code>（优先级高于 <code>task-center.toml [ai]</code>；环境变量仍最高优先，<code>TASK_CENTER_AI_ENABLED=false</code> 可应急关闭）。</span>
+    </div>
+  </div>
+  <div class="alert warn" data-models-secret-hint>
+    AI 密钥只从环境变量读取，不在设置页保存明文；这里只填环境变量名（<code>api_key_env</code>）。
+  </div>
+  <div class="row" data-models-status-row>
+    <span class="badge {{ models_state_badge }}" data-models-state-label>{{ models_state_label }}</span>
+    <span class="muted small">状态: <code>{{ models_state }}</code></span>
+    <span class="muted small">默认 profile: <code data-models-default-profile>{{ models_status.default_profile }}</code></span>
+    <span class="muted small">默认 key: {{ '已设置' if models_status.key_available else '未设置' }}（<code>key_available={{ 'true' if models_status.key_available else 'false' }}</code>）</span>
+    <span class="muted small">启用: <code>{{ 'true' if models_status.enabled else 'false' }}</code></span>
+    <span class="muted small">预算: <code>${{ models_status.budget_usd }}</code></span>
+    <span class="muted small">限流: <code>{{ models_status.rate_limit_per_minute }}/min</code></span>
+  </div>
+</section>
+
+<section class="panel" id="models-global">
+  <div class="panel-head">
+    <div>
+      <h2>全局设置</h2>
+      <span class="muted small">保存后写入 <code>ai-config.json</code> 并热生效（无需重启）。</span>
+    </div>
+  </div>
+  <form method="post" action="/settings/models/global" class="form-grid models-global-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="field">
+      <label for="models-enabled">启用 AI</label>
+      <input id="models-enabled" type="checkbox" name="enabled" value="on" {{ 'checked' if models_status.enabled else '' }}>
+      <div class="muted small">取消勾选等于应急关闭（也可用 TASK_CENTER_AI_ENABLED=false 覆盖）。</div>
+    </div>
+    <div class="field">
+      <label for="models-default-profile">默认 profile</label>
+      <select id="models-default-profile" name="default_profile">
+        {% for profile in model_profiles %}
+        <option value="{{ profile.name }}" {{ 'selected' if profile.name == models_status.default_profile else '' }}>{{ profile.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="models-budget">预算（USD，每 owner 累计；0 = 不限制）</label>
+      <input id="models-budget" type="number" step="any" min="0" name="budget_usd" value="{{ models_status.budget_usd }}">
+    </div>
+    <div class="field">
+      <label for="models-rate-limit">限流（每分钟次数；0 = 不限制）</label>
+      <input id="models-rate-limit" type="number" step="1" min="0" name="rate_limit_per_minute" value="{{ models_status.rate_limit_per_minute }}">
+    </div>
+    <div class="field">
+      <label>&nbsp;</label>
+      <button class="btn primary" type="submit">保存全局设置</button>
+    </div>
+  </form>
+</section>
+
+<section class="panel" id="models-profiles">
+  <div class="panel-head">
+    <div>
+      <h2>模型 Profile</h2>
+      <span class="muted small">每个 profile 可配置 provider / model / base_url / api_key_env（只填环境变量名）/ 价格 / 预算；<code>default</code> 为内置 profile，不可删除。</span>
+    </div>
+  </div>
+  <table class="table compact models-table">
+    <thead>
+      <tr>
+        <th>名称</th>
+        <th>Provider</th>
+        <th>模型</th>
+        <th>base_url</th>
+        <th>api_key_env</th>
+        <th>Key 状态</th>
+        <th>单价（in/out per 1k）</th>
+        <th>预算</th>
+        <th>默认</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for profile in model_profiles %}
+      <tr data-model-profile="{{ profile.name }}" data-model-provider="{{ profile.provider }}" data-model-key-available="{{ 'true' if profile.key_available else 'false' }}">
+        <td>
+          <span class="strong">{{ profile.name }}</span>
+          {% if profile.is_default %}<span class="badge status-success" data-model-default>默认</span>{% endif %}
+        </td>
+        <td><span class="badge status-muted">{{ profile.provider }}</span></td>
+        <td>{{ profile.model or '—' }}</td>
+        <td class="mono small">{{ profile.resolved_base_url or '—' }}{% if profile.base_url_env %}<div class="muted small">env: {{ profile.base_url_env }}</div>{% endif %}</td>
+        <td class="mono small">{{ profile.api_key_env or '—' }}</td>
+        <td>
+          <span class="badge {{ profile.key_badge }}" data-model-key-status>{{ profile.key_label }}</span>
+        </td>
+        <td class="small">{{ profile.input_cost_per_1k }} / {{ profile.output_cost_per_1k }}</td>
+        <td>{% if profile.budget_usd is not none %}${{ profile.budget_usd }}{% else %}<span class="muted">继承</span>{% endif %}</td>
+        <td>{% if profile.is_default %}是{% else %}否{% endif %}</td>
+        <td>
+          <div class="row">
+            <a class="btn small ghost" href="/settings/models?edit={{ profile.name }}">编辑</a>
+            {% if not profile.is_default %}
+            <form method="post" action="/settings/models/default">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <input type="hidden" name="name" value="{{ profile.name }}">
+              <button class="btn small ghost" type="submit">设为默认</button>
+            </form>
+            {% endif %}
+            {% if not profile.is_builtin_default %}
+            <form method="post" action="/settings/models/profiles/{{ profile.name }}/delete">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="btn small ghost" type="submit" {{ 'disabled' if profile.is_default else '' }}>删除</button>
+            </form>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="panel" id="models-profile-form" data-models-editing="{{ editing_name }}">
+  <div class="panel-head">
+    <div>
+      <h2>{% if editing_name %}编辑 Profile：{{ editing_name }}{% else %}新建 Profile{% endif %}</h2>
+      <span class="muted small">密钥只填环境变量名（例如 <code>TASK_CENTER_AI_API_KEY</code>），绝不在本页填写明文 key。</span>
+    </div>
+    {% if editing_name %}
+    <div class="row"><a class="btn small ghost" href="/settings/models">取消编辑 / 新建</a></div>
+    {% endif %}
+  </div>
+  <form method="post" action="{% if editing_name %}/settings/models/profiles/{{ editing_name }}{% else %}/settings/models/profiles{% endif %}" class="form-grid models-profile-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {% if not editing_name %}
+    <div class="field">
+      <label for="model-name">名称（[A-Za-z0-9_-]+）</label>
+      <input id="model-name" type="text" name="name" required maxlength="64" value="{{ profile_form.get('name', '') }}" placeholder="例如 cheap">
+    </div>
+    {% else %}
+    <div class="field">
+      <label>名称</label>
+      <input type="text" value="{{ editing_name }}" readonly>
+    </div>
+    {% endif %}
+    <div class="field">
+      <label for="model-provider">Provider</label>
+      <select id="model-provider" name="provider">
+        {% for option in providers %}
+        <option value="{{ option }}" {{ 'selected' if profile_form.get('provider', editing_profile.provider | default('openai')) == option else '' }}>{{ option }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="model-base-url">base_url</label>
+      <input id="model-base-url" type="text" name="base_url" value="{{ profile_form.get('base_url', editing_profile.base_url | default('https://api.openai.com/v1')) }}">
+    </div>
+    <div class="field">
+      <label for="model-model">模型名（model）</label>
+      <input id="model-model" type="text" name="model" value="{{ profile_form.get('model', editing_profile.model | default('')) }}" placeholder="例如 gpt-4o-mini">
+    </div>
+    <div class="field">
+      <label for="model-api-key-env">API Key 环境变量名（api_key_env）</label>
+      <input id="model-api-key-env" type="text" name="api_key_env" value="{{ profile_form.get('api_key_env', editing_profile.api_key_env | default('TASK_CENTER_AI_API_KEY')) }}" placeholder="TASK_CENTER_AI_API_KEY">
+      <div class="muted small">只填环境变量名；当前环境是否已设置由上方 Key 状态指示。</div>
+    </div>
+    <div class="field">
+      <label for="model-timeout">timeout_seconds（1-600）</label>
+      <input id="model-timeout" type="number" step="any" name="timeout_seconds" value="{{ profile_form.get('timeout_seconds', editing_profile.timeout_seconds | default(60)) }}">
+    </div>
+    <div class="field">
+      <label for="model-max-input">max_input_chars（1000-1000000）</label>
+      <input id="model-max-input" type="number" step="1" name="max_input_chars" value="{{ profile_form.get('max_input_chars', editing_profile.max_input_chars | default(48000)) }}">
+    </div>
+    <div class="field">
+      <label for="model-max-output">max_output_tokens（100-100000）</label>
+      <input id="model-max-output" type="number" step="1" name="max_output_tokens" value="{{ profile_form.get('max_output_tokens', editing_profile.max_output_tokens | default(4000)) }}">
+    </div>
+    <div class="field">
+      <label for="model-temperature">temperature（0-2）</label>
+      <input id="model-temperature" type="number" step="any" name="temperature" value="{{ profile_form.get('temperature', editing_profile.temperature | default(0.2)) }}">
+    </div>
+    <div class="field">
+      <label for="model-retries">max_retries（0-5）</label>
+      <input id="model-retries" type="number" step="1" name="max_retries" value="{{ profile_form.get('max_retries', editing_profile.max_retries | default(1)) }}">
+    </div>
+    <div class="field">
+      <label for="model-input-cost">input_cost_per_1k（USD）</label>
+      <input id="model-input-cost" type="number" step="any" name="input_cost_per_1k" value="{{ profile_form.get('input_cost_per_1k', editing_profile.input_cost_per_1k | default(0.00015)) }}">
+    </div>
+    <div class="field">
+      <label for="model-output-cost">output_cost_per_1k（USD）</label>
+      <input id="model-output-cost" type="number" step="any" name="output_cost_per_1k" value="{{ profile_form.get('output_cost_per_1k', editing_profile.output_cost_per_1k | default(0.0006)) }}">
+    </div>
+    <div class="field">
+      <label for="model-budget">budget_usd（留空 = 继承/无单独预算）</label>
+      <input id="model-budget" type="number" step="any" name="budget_usd" value="{{ profile_form.get('budget_usd', editing_profile.budget_usd if editing_profile.budget_usd is not none else '') }}">
+    </div>
+    <div class="field">
+      <label>&nbsp;</label>
+      <button class="btn primary" type="submit">{% if editing_name %}保存 Profile{% else %}创建 Profile{% endif %}</button>
+    </div>
+  </form>
+</section>
+{% endblock %}

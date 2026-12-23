@@ -1,0 +1,53 @@
+id: selfdev-20261223-i5-settings-models
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 GitHub issue #5：设置中心「模型」Tab（仅 admin）——把 LLM 模型配置移入设置页（profiles、model、base_url、api_key_env、status），保存到 `<data_dir>/ai-config.json` 并热生效，密钥明文不入库/不回显。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $4.5。**不要发起真实 AI 网络调用**（测试只用 mock/不调用 provider；仅配置/状态/校验）。
+
+  前置：HEAD dd4e91f（issue #3 三部分完成：设置框架 + 插件/账号/配置/周期 Tab；894 tests 全绿）。先读 `src/task_center/config.py`（AiConfig/AiProfileConfig、`_parse_ai_profile`、`_load_ai_config`、`load_config`、`_validate_ai_*`）、`src/task_center/ai_gateway.py`（AIGateway.status/profile_status/`__init__`、`ai_status`）、`src/task_center/api/app.py`（create_app、settings routes/helpers、state.config/tc、app.state.ai_gateway）、`src/task_center/api/state.py`、`src/task_center/api/routes.py`（`/api/v1/ai/status`、`/ai/profiles`）、`src/task_center/api/settings_accounts.py`、`src/task_center/web/templates/settings.html`、`settings_tabs.html`、`settings_plugins.html`、`settings_accounts.html`、`src/task_center/cli/main.py`（ai status/doctor）、`tests/api/test_settings_accounts.py`、`test_settings_plugins.py`、`test_settings_config.py`、`test_settings_pages.py`、`tests/unit/test_config.py`、`tests/unit/test_ai_gateway.py`、`docs/ai-gateway.md`、`docs/adr/ADR-007-ai-gateway-and-workflows.md`、`README.md`。**不要破坏**现有插件/账号/配置/周期设置、AI Gateway mock 测试、默认 `ai.enabled` 行为。
+
+  需求：
+  1. **持久化层 `<data_dir>/ai-config.json`（兼容）**：
+     - 新增读取/写入 helper（可在 config.py 或新 ai_config_store.py，但 config.py 导出给 load_config/测试使用）：`load_ai_state_file(data_dir) -> dict | None`、`save_ai_state_file(data_dir, section: dict) -> Path`（原子写 tmp+replace；JSON 格式保存 ai 段：`enabled`、`provider`、`base_url`、`model`、`api_key_env`、`timeout_seconds`、`max_input_chars`、`max_output_tokens`、`temperature`、`max_retries`、`prompt_version`、`default_profile`、`budget_usd`、`rate_limit_per_minute`、`profiles`（每个 profile 的 provider/base_url/base_url_env/model/api_key_env/timeout_seconds/max_input_chars/max_output_tokens/temperature/max_retries/input_cost_per_1k/output_cost_per_1k/budget_usd））；**绝不保存 API key 值/明文**。
+     - `load_config` 读取 `[ai]` 后，用 `<data_dir>/ai-config.json` 合并覆盖（state file > task-center.toml `[ai]`；若 state 含 `profiles` 则作为完整 profiles 表覆盖 toml profiles 以支持 UI 删除 profile；其他顶层字段 state 有则覆盖）；环境变量覆盖保持现有行为（如 `TASK_CENTER_AI_ENABLED=false` 仍可作为应急开关最高优先；`TASK_CENTER_AI_MODEL` 等 env 覆盖仍生效）。损坏/非 dict 的 ai-config.json 应容忍不崩（忽略或给清晰行为，不阻止启动）。`Config` 仍为 frozen dataclass。
+     - 兼容现有 `task-center.toml` `[ai]` 与 `[ai.profiles.*]` 读取/校验/测试不回归。
+  2. **设置页「模型」Tab（仅 admin）**：
+     - `settings_tabs.html` 在 设置/插件/账号/配置 后加入 **模型** Tab（`/settings/models`，`data-settings-tab="模型"`），保留插件贡献 Tab（周期）；active 高亮。
+     - `GET /settings/models`（admin only，非 admin 403，未登录按现有 auth 跳转）：模板 `settings_models.html`：
+       * 顶部状态卡：`state`（disabled/unconfigured/missing_key/ready 中文映射）、`default_profile`、key 是否可用（key_available）、当前启用/预算/限流；提示「AI 密钥只从环境变量读取，不在设置页保存明文；这里只填环境变量名」。
+       * 全局设置表单（可选但建议）：enabled 复选框（默认开启，可应急关闭）、default_profile、budget_usd、rate_limit_per_minute 保存 → 更新 AiConfig 并热生效（POST 如 `/settings/models/global` 或合并到 profile 保存，测试覆盖）。
+       * **profile 列表**：每个 profile（包括 `default` 与已定义 profiles）显示 name / provider / model / base_url / api_key_env / key 状态（已设置/未设置，仅显示环境变量名和 boolean，不显示 env 值）/ 单价 / 预算 / 是否默认 / 操作（编辑、设为默认、删除（default 不可删或兜底禁止））。
+       * **新建/编辑 profile 表单**：name（新建时）、provider（openai|mock select）、base_url、model、api_key_env（环境变量名，绝不填明文 key；页面仅提示当前 env 是否已设置）、timeout_seconds、max_input_chars（可选）、max_output_tokens、temperature、max_retries（可选）、input_cost_per_1k、output_cost_per_1k、budget_usd（可空=继承/无）；保存后更新配置并热生效；editing 默认 profile 更新 legacy default 字段，编辑其它 profile 更新 profiles[name]；新建 name 冲突报错或覆盖需明确；profile 名合理校验（非空、无空白/控制字符，如 `[A-Za-z0-9_-]+`）。
+       * 操作 POST（均 admin only + 现有全局 CSRF；成功 303 回 `/settings/models?notice=...`；校验失败 **HTTP 400** 渲染页面带清晰中文错误且不写 ai-config.json、不改运行配置）：`/settings/models/profiles` 新建、`/settings/models/profiles/{name}` 编辑（或等价清晰路由）、`/settings/models/profiles/{name}/delete` 删除（default 禁止/提示；若删除 default_profile 或 default 处理合理：禁止删 default；删当前 default_profile 应报错或自动切回 default 并提示，选合理一致方案并测试）、`/settings/models/default` 设为默认（必须存在该 profile）。
+       * 校验（后端必须强制）：provider 仅 openai/mock；openai base_url 必须 http(s) 且 host；openai api_key_env 非空；启用 AI 时 openai profile model 不能为空（disabled 时允许空？按 issue「model 为空但 enabled」报错；enabled=false 可允许空但合理处理）；数字范围复用 config 校验：timeout 1-600、max_input_chars 1000-1,000,000、max_output_tokens 100-100,000、temperature 0-2、max_retries 0-5、cost >=0、budget_usd >=0、rate_limit>=0；default_profile 必须存在于 resolved profiles；name 校验；重复 name 冲突；错误文本清晰、不保存。
+  3. **热生效**：
+     - 保存成功后：写 `ai-config.json`、构建新的 `AiConfig`（走现有解析/校验逻辑或等价）、更新 `app.state.tc.config = dataclasses.replace(state.config, ai=new_ai)`（同时更新 `runtime.config` 如 plugin runtime 存在以保持一致）；重建/刷新运行中 AI Gateway：若 `state.ai_gateway` 非 None 设为 `AIGateway(new_ai, db=state.database)` 或 None（让 routes 按新 config 构造；保留测试注入? 设置保存覆盖注入 gateway 可接受，但其它测试不保存）；`GET /api/v1/ai/status`、`GET /api/v1/ai/profiles`、`/settings/models` 立即反映新配置/state 变化（无需重启）；`task-center ai status` 新进程通过 load_config 读 ai-config.json 生效。
+     - 密钥值从不写入 ai-config.json、不返回页面/API、不写日志；`key_available` 仅按 env 判断；测试用 monkeypatch.setenv 验证 missing_key ↔ ready 切换且文件无 secret。
+  4. **文档/测试**：
+     - 更新 `README.md`（设置中心模型 Tab、ai-config.json 位置/优先级、密钥 env only/不落盘、校验/热生效、示例）、`docs/ai-gateway.md`、`docs/adr/ADR-007-ai-gateway-and-workflows.md`（设置页可改模型配置；`ai-config.json > task-center.toml [ai]`，env 应急/覆盖，密钥只 env）；相关 settings Tab 文档。
+     - 新增 `tests/api/test_settings_models.py` + 扩展 `tests/unit/test_config.py`：
+       * Tab/权限：admin GET `/settings/models` 200 含状态/列表/表单/模型 Tab active；member/agent 403；匿名 302/303 到 login；POST 非 admin 403、CSRF 缺失 403。
+       * 状态：默认 unconfigured/missing_key/disabled/ready 各显示正确中文/值；monkeypatch env key 后 ready/已设置；不泄漏 env 值（测试设 secret 值断言不在 HTML/JSON/ai-config.json）。
+       * 新建/编辑/设为默认/删除 profile：成功写入 ai-config.json（JSON 结构合法、含 profile/无 key 明文、保留其他配置）、页面列出、默认切换、删除 non-default、禁止/报错删除 default；编辑 default 与 named 生效；冲突/未知 profile 处理不 500。
+       * 校验失败：bad base_url、非法 provider、enabled 且 model 空、越界 timeout/max_output_tokens/temperature/负 budget/cost、空/非法 name、未知 default_profile → 400 + 错误文本 + ai-config.json 未创建/未改变 + 运行 config 未变。
+       * 热生效：保存后 `/api/v1/ai/status` 立即反映 state/default/model（用 mock provider 或 missing_key 避免真实调用）；app.state.tc.config.ai 更新；`AIGateway(app.state.tc.config.ai).status()` 正确；重建 gateway 后 status 正确。
+       * 持久化/优先级：新 app `load_config` 读 ai-config.json 覆盖 toml `[ai]`/profiles（先写 toml 再写 state 验证 state 胜出；state profiles 删除 profile 生效；损坏 state 文件容忍）；env `TASK_CENTER_AI_ENABLED=false` 仍能应急禁用；现有 toml 配置测试全绿。
+       * 现有 894 tests 适配更新（settings tabs 断言新增模型 Tab 等）并全绿；`uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 4.5
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace
