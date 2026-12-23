@@ -16,7 +16,7 @@ DEFAULT_PLUGINS = (
     "health-review",
     "garmin",
     "visuals",
-    "tech-radar",
+    "radar",
     "link-proxy",
 )
 

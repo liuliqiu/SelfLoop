@@ -9,13 +9,13 @@
   </div>
   <p class="muted">核心服务运行中。</p>
   <div class="stat-grid">
-    {% if 'tech-radar' in loaded_plugins %}
+    {% if 'radar' in loaded_plugins %}
     <div class="stat-card"><span class="stat-label">最新结果</span><a href="/results">查看</a></div>
     {% endif %}
     <div class="stat-card"><span class="stat-label">智能体</span><a href="/agents">查看</a></div>
     <div class="stat-card"><span class="stat-label">请求</span><a href="/requests">查看</a></div>
     <div class="stat-card"><span class="stat-label">文件中心</span><a href="/artifacts">查看</a></div>
-    {% if 'tech-radar' in loaded_plugins %}
+    {% if 'link-proxy' in loaded_plugins %}
     <div class="stat-card"><span class="stat-label">链接</span><a href="/links">查看</a></div>
     {% endif %}
     <div class="stat-card"><span class="stat-label">本周期</span><a href="/periods">查看</a></div>

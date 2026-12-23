@@ -9,7 +9,7 @@ Contributes through the plugin runtime:
 
 Domain services remain in ``task_center.services.links`` for compatibility;
 the kernel app never registers these routes unless this plugin is enabled.
-``tech-radar`` still writes proxy links through ``services.links`` (or the
+``radar`` still writes proxy links through ``services.links`` (or the
 HTTP API when this plugin is enabled) and keeps its raw-URL fallback when the
 link-proxy plugin is not enabled.  Trusted in-process code (no sandbox).
 """

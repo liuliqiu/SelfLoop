@@ -18,7 +18,7 @@ import uvicorn
 
 from task_center import __version__
 from task_center.api.app import create_app
-from task_center.config import ConfigError, init_project, load_config
+from task_center.config import ConfigError, canonical_plugin_id, init_project, load_config
 from task_center.errors import AppError
 from task_center.plugin_runtime import PluginRuntime
 from task_center.plugins import PluginRecord, set_plugin_enabled
@@ -932,6 +932,7 @@ def plugin_info(
 ) -> None:
     """Show details for one discovered plugin."""
     runtime, _config = _plugin_runtime_or_exit()
+    plugin_id = canonical_plugin_id(plugin_id)
     record = runtime.get(plugin_id)
     if record is None:
         typer.echo(f"错误: 未找到插件 {plugin_id}", err=True)
@@ -955,6 +956,7 @@ def plugin_enable(
 ) -> None:
     """Persistently enable a plugin (state in <data_dir>/plugins-state.json)."""
     runtime, config = _plugin_runtime_or_exit()
+    plugin_id = canonical_plugin_id(plugin_id)
     record = runtime.get(plugin_id)
     if record is None:
         typer.echo(f"错误: 未找到插件 {plugin_id}", err=True)
@@ -983,6 +985,7 @@ def plugin_disable(
 ) -> None:
     """Persistently disable a plugin (state in <data_dir>/plugins-state.json)."""
     runtime, config = _plugin_runtime_or_exit()
+    plugin_id = canonical_plugin_id(plugin_id)
     record = runtime.get(plugin_id)
     if record is None:
         typer.echo(f"错误: 未找到插件 {plugin_id}", err=True)

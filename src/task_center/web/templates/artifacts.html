@@ -3,7 +3,7 @@
 {% block heading %}文件中心{% endblock %}
 {% block actions %}
   <a class="btn ghost" href="/uploads">上传</a>
-  {% if 'tech-radar' in loaded_plugins %}<a class="btn ghost" href="/links">链接点击</a>{% endif %}
+  {% if 'link-proxy' in loaded_plugins %}<a class="btn ghost" href="/links">链接点击</a>{% endif %}
 {% endblock %}
 {% block content %}
 {% include "file_center_tabs.html" %}

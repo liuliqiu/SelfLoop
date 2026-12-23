@@ -1,4 +1,4 @@
-"""Tech-radar CLI contribution (``task-center tech-radar ...``)."""
+"""Radar CLI contribution (``task-center radar ...`` / ``task-center tech-radar ...``)."""
 
 from __future__ import annotations
 
@@ -16,14 +16,14 @@ def _load_config() -> Any:
 
 
 def build_radar_app() -> typer.Typer:
-    """Build the ``tech-radar`` Typer group."""
-    radar_app = typer.Typer(help="技术雷达结果与链接。", no_args_is_help=True)
+    """Build the ``radar`` Typer group (also exposed as ``tech-radar`` alias)."""
+    radar_app = typer.Typer(help="雷达结果与链接。", no_args_is_help=True)
 
     @radar_app.command("results")
     def radar_results(
         json_output: Annotated[bool, typer.Option("--json", help="以 JSON 输出")] = False,
     ) -> None:
-        """Show the latest tech-radar weekly output discovered from disk."""
+        """Show the latest radar weekly output discovered from disk."""
         import json
 
         from task_center.config import ConfigError

@@ -68,7 +68,7 @@ class _FakeEntryPoint:
 def test_manifest_valid_flat_and_adr_shape() -> None:
     manifest = PluginManifest.from_mapping(
         {
-            "id": "tech-radar",
+            "id": "radar",
             "name": "技术雷达",
             "version": "0.1.0",
             "api_version": "1",
@@ -80,7 +80,7 @@ def test_manifest_valid_flat_and_adr_shape() -> None:
             "enabled": True,
         }
     )
-    assert manifest.id == "tech-radar"
+    assert manifest.id == "radar"
     assert manifest.capabilities["storage"] is True
     assert manifest.requires == ("capture>=1.0",)
 

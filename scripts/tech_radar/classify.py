@@ -2,7 +2,8 @@
 
 The summary is intentionally ignored.  Tags are the primary signal, the title
 is the main-topic tie-breaker, and source defaults only apply when neither is
-strong enough.
+strong enough.  Rules come from the taxonomy/rules file (``radar.toml``) with
+built-in mechanism defaults from :mod:`topic_rules`.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 from . import topic_rules
 from .models import Classification, RawItem
 from .taxonomy import CategoryConfig, Taxonomy
+from .topic_rules import RuleSet
 
 AGENT_CATEGORY = "ai_agent"
 AI_CATEGORIES = frozenset({"ai_algorithm", "ai_agent"})
@@ -25,25 +27,27 @@ class Classifier:
 
     def classify(self, item: RawItem) -> Classification:
         categories = self.taxonomy.categories
+        rules = self.taxonomy.effective_rules()
         category_keys = tuple(category.key for category in categories)
         tag_scores = {key: 0.0 for key in category_keys}
         tag_matches: list[tuple[str, str, float]] = []
 
         for tag in item.tags:
-            category, weight = _tag_category(tag, item.source, category_keys)
+            category, weight = _tag_category(tag, item.source, category_keys, rules)
             if category is None:
                 continue
             tag_scores[category] += weight
             tag_matches.append((category, tag, weight))
 
-        title_hits = _title_hits(item.title, category_keys)
-        title_scores = _title_scores(title_hits)
+        title_hits = _title_hits(item.title, category_keys, rules)
+        title_scores = _title_scores(title_hits, rules)
 
         tag_best, tag_top, tag_second = _top_category(tag_scores, categories)
         title_best, title_top, _ = _top_category(title_scores, categories)
         chosen, note = _choose(
             item,
             category_keys,
+            rules,
             tag_best=tag_best,
             tag_top=tag_top,
             tag_second=tag_second,
@@ -77,6 +81,7 @@ def _tag_category(
     tag: str,
     source: str,
     category_keys: tuple[str, ...],
+    rules: RuleSet,
 ) -> tuple[str | None, float]:
     value = tag.strip()
     if not value or value in topic_rules.IGNORED_TAGS:
@@ -87,29 +92,33 @@ def _tag_category(
         and any(hint in lowered for hint in topic_rules.AGENT_TAG_HINTS)
         and not any(term in lowered for term in topic_rules.AGENT_EXCLUDE_TERMS)
     ):
-        return AGENT_CATEGORY, 3.0
+        return AGENT_CATEGORY, rules.scoring.tag
     for category in category_keys:
-        weight = topic_rules.TAG_RULES.get(category, {}).get(value)
+        weight = rules.tag_rules.get(category, {}).get(value)
         if weight is not None:
             return category, weight
-    if source == "ai_index" and topic_rules.AI_INDEX_DEFAULT_CATEGORY in category_keys:
-        return topic_rules.AI_INDEX_DEFAULT_CATEGORY, topic_rules.AI_INDEX_DEFAULT_WEIGHT
+    if source == "ai_index" and rules.ai_index_default_category in category_keys:
+        return rules.ai_index_default_category, rules.ai_index_default_weight
     return None, 0.0
 
 
-def _title_hits(title: str, category_keys: tuple[str, ...]) -> dict[str, list[str]]:
+def _title_hits(
+    title: str,
+    category_keys: tuple[str, ...],
+    rules: RuleSet,
+) -> dict[str, list[str]]:
     text = title.casefold()
     hits: dict[str, list[str]] = {}
     for category in category_keys:
         matched = [
-            cue for cue in topic_rules.TITLE_RULES.get(category, {}) if _cue_matches(text, cue)
+            cue for cue in rules.title_rules.get(category, {}) if _cue_matches(text, cue, rules)
         ]
         if matched:
             hits[category] = matched
     return hits
 
 
-def _cue_matches(text: str, cue: str) -> bool:
+def _cue_matches(text: str, cue: str, rules: RuleSet) -> bool:
     normalized = cue.casefold().strip()
     if not normalized:
         return False
@@ -121,11 +130,11 @@ def _cue_matches(text: str, cue: str) -> bool:
     return normalized in text
 
 
-def _title_scores(hits: dict[str, list[str]]) -> dict[str, float]:
+def _title_scores(hits: dict[str, list[str]], rules: RuleSet) -> dict[str, float]:
     scores: dict[str, float] = {}
     for category, matched in hits.items():
-        rules = topic_rules.TITLE_RULES.get(category, {})
-        weights = [rules[cue] for cue in matched if cue in rules]
+        category_rules = rules.title_rules.get(category, {})
+        weights = [category_rules[cue] for cue in matched if cue in category_rules]
         if not weights:
             continue
         scores[category] = max(weights) + topic_rules.TITLE_EXTRA_WEIGHT * min(len(weights) - 1, 3)
@@ -157,6 +166,7 @@ def _top_category(
 def _choose(
     item: RawItem,
     category_keys: tuple[str, ...],
+    rules: RuleSet,
     *,
     tag_best: str,
     tag_top: float,
@@ -164,13 +174,14 @@ def _choose(
     title_best: str,
     title_top: float,
 ) -> tuple[str, str]:
-    if item.source == "product_hunt" and topic_rules.PRODUCT_HUNT_CATEGORY in category_keys:
+    product_hunt = rules.product_hunt_category
+    if item.source == "product_hunt" and product_hunt in category_keys:
         return (
-            topic_rules.PRODUCT_HUNT_CATEGORY,
+            product_hunt,
             "Product Hunt 是产品发布源，统一归其他业界",
         )
 
-    if tag_top >= 3.0 and tag_top >= tag_second + 1.0:
+    if tag_top >= rules.scoring.tag and tag_top >= tag_second + 1.0:
         chosen = tag_best
         note = ""
         if title_best in AI_CATEGORIES and title_top >= 4.0 and tag_best in INDUSTRY_CATEGORIES:
@@ -189,10 +200,12 @@ def _choose(
     if title_top >= 2.5:
         return title_best, "标签不足以定类，按标题主旨判断"
 
-    fallback = topic_rules.SOURCE_DEFAULTS.get(
+    fallback = rules.source_defaults.get(
         item.source,
-        topic_rules.DEFAULT_FALLBACK_CATEGORY,
+        rules.fallback_category,
     )
+    if fallback not in category_keys:
+        fallback = rules.fallback_category
     if fallback not in category_keys:
         fallback = category_keys[0]
     return fallback, f"标签和标题都没有强信号，按来源 {item.source or 'unknown'} 兜底"

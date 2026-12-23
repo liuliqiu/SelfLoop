@@ -38,7 +38,7 @@ Task Center 是一个本地优先的任务中心：v0.1.0 已实现「一条 she
 | 10 | [09-roadmap.md](09-roadmap.md) | 版本节奏、里程碑、风险、未来方向 | 所有人 |
 | 11 | [11-command-import-enhancement.md](11-command-import-enhancement.md) | v0.1.1：cd、解释器脚本、uv run、--help 参数命名（已实现） | 所有人 |
 | 12 | [12-ai-parser-and-shell-wrapper.md](12-ai-parser-and-shell-wrapper.md) | Bash wrapper 与 AI 解析器插件设计 | 所有人 |
-| 13 | [13-tech-radar.md](13-tech-radar.md) | 独立技术雷达：抓取类型、SSH SOCKS5 代理、文件归档、周报、内容型 AI 摘要、过程文档 | 所有人 |
+| 13 | [13-tech-radar.md](13-tech-radar.md) | 独立技术雷达：抓取类型、SSH SOCKS5 代理、文件归档、周报、内容型 AI 摘要、过程文档；`radar.toml` 分类/规则配置 | 所有人 |
 | 14 | [14-v0.2.0-scheduling.md](14-v0.2.0-scheduling.md) | v0.2.0 最小定时：任务级 cron、进程内调度器、schema v2 | 所有人 |
 | 15 | [15-v0.2.1-link-proxy-and-artifacts.md](15-v0.2.1-link-proxy-and-artifacts.md) | v0.2.1 链接代理、点击统计、文件中心查看 | 所有人 |
 | 16 | [16-report-generation-v2.md](16-report-generation-v2.md) | 技术雷达周报 v2：文件输入、进展过滤、周期、分节、点击反馈、分类分册、内容型 AI 摘要 | 所有人 |
@@ -102,10 +102,10 @@ Task Center 是一个本地优先的任务中心：v0.1.0 已实现「一条 she
 | v0.3.0 版本号 | ✅ | 包版本更新为 0.3.0；gc/备份/通知/指标等运维功能仍按 [09](09-roadmap.md) 规划中 |
 | v0.4.0 版本号 | ✅ | 包版本更新为 0.4.0；schema v5；401 → 496 tests；v0.4.1 可视化后共 516 tests；Garmin 健康取数后共 580 tests |
 | 最近周数据可视化 | ✅ | 独立 `/visuals` 页面：最近 N 周指标 → imagekit combo + 按周分组 counts → 两张 PNG，缓存与错误降级；见 [19](19-weekly-visuals.md) |
-| 技术雷达辅助工具 | ✅ | 独立抓取/SSH SOCKS5 代理/文件归档/周报/过程文档；月度源含中指云、易车；list/content 类型与内容型 AI 摘要；见 [13](13-tech-radar.md) |
+| 技术雷达辅助工具 | ✅ | 独立抓取/SSH SOCKS5 代理/文件归档/周报/过程文档；月度源含中指云、易车；list/content 类型与内容型 AI 摘要；分类/规则配置化到 `radar.toml`（插件 `tech-radar` 改名 `radar`，保留 CLI/旧键兼容）；见 [13](13-tech-radar.md) |
 | 技术雷达周报 v2 | ✅ | 文件输入、进展过滤、周期标注、分节、点击反馈、分类分册、内容型抓取 Markdown 链接；见 [16](16-report-generation-v2.md) |
 | Garmin 健康取数脚本 | ✅ | 睡眠/身体电量（7 天窗口切片）/训练状态/HRV 按天 JSON、ISO 周聚合、missing/空数据标记、周总结健康行、历史追加、每周日定时；见 [20](20-garmin-health.md) |
 | Garmin 跑步 FIT 动态 | ✅ | 跑步活动列表、FIT 下载解析、概要/跑步动态/按公里分段、weekly `runs` 聚合、`life/运动` 卡片机器块回写、周总结「本周数据」跑步动态两行；见 [21](21-garmin-runs.md)（当前 613 tests） |
-| P2 插件运行时 + 设置中心（#1–#6 已落地） | ✅ | 插件发现/清单/依赖/生命周期/贡献点/事件/`plugin_migrations`/默认禁用+设置页热启停与配置/账号/模型；周期 Period/Review/Capture/Evidence/PlanItem/BoundaryDecision/rollup；U4 请求与投递副本；AI Gateway + AI 工作流；个人插件 garmin/health-review/visuals/tech-radar/automation/review/capture/assistant。流程见 [flows.md](flows.md)，开发者路径见 [plugin-dev-guide.md](plugin-dev-guide.md)，运行时见 [plugins.md](plugins.md)，AI 见 [ai-gateway.md](ai-gateway.md)，ADR 见 [adr/](adr/)（当前 904 tests） |
+| P2 插件运行时 + 设置中心（#1–#6 已落地） | ✅ | 插件发现/清单/依赖/生命周期/贡献点/事件/`plugin_migrations`/默认禁用+设置页热启停与配置/账号/模型；周期 Period/Review/Capture/Evidence/PlanItem/BoundaryDecision/rollup；U4 请求与投递副本；AI Gateway + AI 工作流；个人插件 garmin/health-review/visuals/radar/automation/review/capture/assistant。流程见 [flows.md](flows.md)，开发者路径见 [plugin-dev-guide.md](plugin-dev-guide.md)，运行时见 [plugins.md](plugins.md)，AI 见 [ai-gateway.md](ai-gateway.md)，ADR 见 [adr/](adr/)（当前 904 tests） |
 
 实现进度以 [09-roadmap.md](09-roadmap.md) 与文档 10 的工作计划为准。README 只做入口介绍，不重复设计细节。

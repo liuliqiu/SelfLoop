@@ -19,7 +19,7 @@
 4. 其他业界方面最新进展
 5. 财经
 
-分类章节由 `scripts/tech_radar/taxonomy.toml` 定义，分类规则在 `scripts/tech_radar/topic_rules.py`；增加分类时两处都要补，report 会自动生成章节。
+分类章节、分类元数据与 rules 由仓库根 `radar.toml` 单文件定义（见 §7.1）；旧的 `scripts/tech_radar/taxonomy.toml` 仍可读取并映射到同一结构。增加分类只需修改配置文件，report 会自动生成章节。
 
 ## 2. 非目标
 
@@ -58,8 +58,8 @@ scripts/
     ├── cli.py / source_cli.py / report_cli.py
     ├── config.py                  # tech-radar.toml + local 覆盖
     ├── proxy.py                   # SOCKS5 客户端、SSH 隧道
-    ├── taxonomy.py                # 章节顺序/名称/优先级
-    ├── topic_rules.py / classify.py  # tags/标题分类规则与算法
+    ├── taxonomy.py                # radar.toml（含旧 taxonomy.toml）加载/校验
+    ├── topic_rules.py / classify.py  # 内置机制默认 + 配置化 tags/keywords 分类算法
     ├── http.py / artifacts.py     # 请求、raw/meta/markdown 落盘
     ├── storage.py                 # 独立 SQLite
     ├── pipeline.py                # 抓取编排
@@ -116,7 +116,8 @@ ssh_options = [
 startup_timeout = 10.0
 
 [report]
-taxonomy_file = "scripts/tech_radar/taxonomy.toml"
+# 分类与分类规则配置文件（默认 radar.toml；旧键 taxonomy_file 仍兼容）
+rules_file = "radar.toml"
 per_category = 20
 per_source = 8
 
@@ -217,13 +218,38 @@ month = "latest"
 - 易车默认口径：新能源、零售量、全国；不暴露为周报分类配置。
 - `month = "latest"` 时目标是服务器时区的上一个自然月；目标月份未出现在易车月份 API 时按失败处理，不做“抓到任意旧月份就算成功”。
 
-分类配置：
+### 7.1 分类与分类规则配置（radar.toml）
 
-- `scripts/tech_radar/taxonomy.toml` 只定义章节：`[[categories]]` 的顺序就是周报章节顺序，`label`/`description` 是标题和说明。
-- `priority` 只用于同分排序，值越大越靠前；它不再参与“阈值”判断。
-- 标签权重、标题词、来源默认分类、Product Hunt/AI Index 特例都在 `scripts/tech_radar/topic_rules.py`。
-- 旧自定义 taxonomy 里的 `[[categories.keywords]]`、`[source_priors.*]`、`threshold` 仍可加载，但分类器忽略它们。
-- 新增分类需要同时在 `taxonomy.toml` 增加分类块、在 `topic_rules.py` 增加规则；report 自动生成章节。
+分类章节与分类规则集中在仓库根 `radar.toml`（与 `tech-radar.toml` 同级），`[categories.<key>]` 的声明顺序就是周报章节顺序：
+
+```toml
+[scoring]
+tag = 3.0        # 标签命中分数（默认 3.0）
+keyword = 1.0    # 标题关键词权重（相对 1.0；1.0 等价强标题词 3.0 分）
+
+[categories.ai_agent]
+label = "AI Agent 方面最新进展"
+description = "智能体、Agent 框架、工具调用、MCP 与自主任务"
+priority = 100                     # 同分排序，越大越靠前
+tags = ["agent", "智能体", "mcp"]  # 精确标签名（大小写敏感），命中得 scoring.tag 分
+keywords = ["多智能体", "工作流"]  # 标题关键词，命中得 3.0×scoring.keyword 分
+
+[source_defaults]
+ai_index = "ai_algorithm"          # 标签/标题都不足时按来源兜底
+github_trending = "other_tech"
+
+[fallback]
+category = "other_industry"        # 未知来源/无信号最终兜底
+```
+
+- **分类字段**：`label`（必填非空字符串）、`description`（字符串）、`priority`（整数）、`tags`（字符串数组）、`keywords`（字符串数组）。空数组允许；不允许非字符串、空字符串或重复条目。
+- **硬性校验**：分类 key 不能重复（TOML 重复键解析报错并提示），`source_defaults` 的来源必须是已知抓取源且目标分类存在，`fallback.category` 必须存在，`scoring.tag`/`scoring.keyword` 必须为正的有限数字；非法配置直接报错不静默。
+- **`[scoring]` / `[source_defaults]` / `[fallback]` 可省略**：缺省时使用内置默认（`tag=3.0`、`keyword=1.0`、内置来源默认与 `other_industry` 兜底）。
+- **内置机制词不暴露**：`AI`/`人工智能` 弱权重、模型名前缀匹配、Agent 标签提示/排除词、Product Hunt 统一归其他业界、AI Index 默认归 AI 算法、标题额外加分等仍是内置默认逻辑，不需要用户配置。
+- **加载优先级**：`--taxonomy`/`--rules` 命令行 > 环境变量 `TECH_RADAR_RULES`（兼容旧 `TECH_RADAR_TAXONOMY`）> `tech-radar.toml [report].rules_file`（兼容旧 `taxonomy_file`）> 仓库根 `radar.toml`。
+- **兼容旧 taxonomy**：旧 `scripts/tech_radar/taxonomy.toml`（`[[categories]]` 数组格式）仍可加载，分类章节取该文件，规则回退到内置默认；旧自定义文件里的 `[[categories.keywords]]`、`[source_priors.*]`、`threshold` 仍被忽略。插件 `radar` 的 `config_schema.rules_file`（设置中心「配置」Tab）指向上述规则文件。
+- **新增分类**：在 `radar.toml` 增加 `[categories.<new>]` 块（`label` 必填），把标签写入 `tags`、标题词写入 `keywords`；report 自动生成章节。
+
 
 ## 5. 文件归档
 

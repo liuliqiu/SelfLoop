@@ -52,16 +52,16 @@ def test_link_proxy_manifest_and_contributions() -> None:
     assert record.manifest.contributions["ui_slots"] == ["nav"]
     assert record.status == STATUS_DISABLED
 
-    # tech-radar slims down: only /results + CLI + nav.
-    tech = records["tech-radar"].manifest
-    assert tech is not None
-    assert tech.contributions["api_routes"] == ["/results"]
-    assert tech.contributions["ui_slots"] == ["nav"]
-    assert tech.contributions["cli_commands"] == ["tech-radar"]
+    # radar (renamed from tech-radar) slims down: only /results + CLI + nav.
+    radar = records["radar"].manifest
+    assert radar is not None
+    assert radar.contributions["api_routes"] == ["/results"]
+    assert radar.contributions["ui_slots"] == ["nav"]
+    assert radar.contributions["cli_commands"] == ["radar", "tech-radar"]
 
-    # link-proxy does not require tech-radar and vice versa.
-    assert "tech-radar" not in record.manifest.requires
-    assert "link-proxy" not in tech.requires
+    # link-proxy does not require radar and vice versa.
+    assert "radar" not in record.manifest.requires
+    assert "link-proxy" not in radar.requires
 
 
 def test_link_proxy_is_ninth_bundled_default_plugin() -> None:
@@ -89,10 +89,8 @@ def test_link_proxy_loads_and_contributes_nav(tmp_path: Path) -> None:
         runtime.unload_all()
 
 
-async def test_link_proxy_routes_work_independently_of_tech_radar(
-    config: Any, tmp_path: Path
-) -> None:
-    # Only link-proxy enabled; tech-radar disabled.
+async def test_link_proxy_routes_work_independently_of_radar(config: Any, tmp_path: Path) -> None:
+    # Only link-proxy enabled; radar disabled.
     only_link = _enabled_only(config, "link-proxy")
     application = create_app(only_link)
     try:
@@ -101,7 +99,7 @@ async def test_link_proxy_routes_work_independently_of_tech_radar(
             authed_client(application) as client,
         ):
             assert application.state.plugin_runtime.is_loaded("link-proxy") is True
-            assert application.state.plugin_runtime.is_loaded("tech-radar") is False
+            assert application.state.plugin_runtime.is_loaded("radar") is False
             assert (await client.get("/results")).status_code == 404
 
             created = await client.post(
@@ -131,7 +129,7 @@ async def test_link_proxy_routes_work_independently_of_tech_radar(
         cli._invalidate_plugin_cli_cache()
 
 
-async def test_disabling_link_proxy_keeps_tech_radar_results(config: Any) -> None:
+async def test_disabling_link_proxy_keeps_radar_results(config: Any) -> None:
     disabled_link = _disabled(config, "link-proxy")
     application = create_app(disabled_link)
     try:
@@ -140,7 +138,7 @@ async def test_disabling_link_proxy_keeps_tech_radar_results(config: Any) -> Non
             authed_client(application) as client,
         ):
             assert application.state.plugin_runtime.is_loaded("link-proxy") is False
-            assert application.state.plugin_runtime.is_loaded("tech-radar") is True
+            assert application.state.plugin_runtime.is_loaded("radar") is True
             for path in ("/links", "/l/l_missing"):
                 response = await client.get(path, follow_redirects=False)
                 assert response.status_code == 404, (path, response.status_code)
@@ -227,7 +225,7 @@ async def test_link_listing_owner_isolation(config: Any) -> None:
 async def test_link_proxy_hot_enable_disable(tmp_path: Path) -> None:
     for plugin_id in DEFAULT_PLUGINS:
         copy_bundled_plugin(tmp_path, plugin_id)
-    enable_bundled_plugins(tmp_path, "tech-radar")
+    enable_bundled_plugins(tmp_path, "radar")
     config_path = init_project(tmp_path)
     config = replace(load_config(config_path), scheduler_enabled=False, host="127.0.0.1")
     application = create_app(config)
@@ -235,7 +233,7 @@ async def test_link_proxy_hot_enable_disable(tmp_path: Path) -> None:
         application.router.lifespan_context(application),
         authed_client(application) as client,
     ):
-        assert application.state.plugin_runtime.is_loaded("tech-radar") is True
+        assert application.state.plugin_runtime.is_loaded("radar") is True
         assert (await client.get("/links")).status_code == 404
         assert (await client.get("/api/v1/links")).status_code == 404
         enabled = await client.post("/settings/plugins/link-proxy/enable", follow_redirects=False)
@@ -251,7 +249,7 @@ async def test_link_proxy_hot_enable_disable(tmp_path: Path) -> None:
         assert disabled.status_code == 303
         assert (await client.get("/links")).status_code == 404
         assert (await client.get("/api/v1/links")).status_code == 404
-        # tech-radar remains loaded and serves /results.
+        # radar remains loaded and serves /results.
         assert (await client.get("/results")).status_code == 200
         assert json.loads(state_file.read_text())["plugins"]["link-proxy"] is False
     cli._invalidate_plugin_cli_cache()
@@ -263,7 +261,7 @@ def test_enable_bundled_plugins_includes_link_proxy(tmp_path: Path) -> None:
     enable_bundled_plugins(tmp_path)
     state = json.loads((tmp_path / "var" / "plugins-state.json").read_text())
     assert state["plugins"]["link-proxy"] is True
-    assert "tech-radar" in state["plugins"]
+    assert "radar" in state["plugins"]
 
 
 def test_cli_plugin_list_includes_link_proxy(
@@ -281,4 +279,4 @@ def test_cli_plugin_list_includes_link_proxy(
     payload = json.loads(listing.output)
     by_id = {row["id"]: row for row in payload["plugins"]}
     assert by_id["link-proxy"]["status"] == "enabled"
-    assert by_id["tech-radar"]["status"] == "enabled"
+    assert by_id["radar"]["status"] == "enabled"

@@ -1,4 +1,4 @@
-"""P5A: personal/integration plugins (garmin / visuals / tech-radar / link-proxy).
+"""P5A: personal/integration plugins (garmin / visuals / radar / link-proxy).
 
 Verifies that disabling the personal plugins keeps the kernel, auth, review,
 AI and automation working, hides their pages/API/CLI/nav, and that re-enabling
@@ -25,7 +25,7 @@ from task_center.plugins import STATUS_DISABLED, PluginRegistry
 from task_center.review_sections import reset_review_section_providers
 from task_center.services import planner, planner_summaries
 
-PERSONAL_PLUGINS = ("garmin", "visuals", "tech-radar", "link-proxy")
+PERSONAL_PLUGINS = ("garmin", "visuals", "radar", "link-proxy")
 DEFAULT_PLUGINS = ("automation", "review", "capture", "assistant", *PERSONAL_PLUGINS)
 SRC = Path(__file__).resolve().parents[2] / "src" / "task_center"
 
@@ -73,7 +73,7 @@ def test_personal_manifests_discovered_and_default_disabled() -> None:
         assert records[plugin_id].status == STATUS_DISABLED, plugin_id
     assert records["garmin"].manifest.capabilities.get("ui") is False
     assert records["visuals"].manifest.capabilities.get("ui") is True
-    assert records["tech-radar"].manifest.capabilities.get("ui") is True
+    assert records["radar"].manifest.capabilities.get("ui") is True
     assert records["link-proxy"].manifest.capabilities.get("ui") is True
 
 
@@ -88,11 +88,12 @@ def test_personal_plugins_load_and_contribute(tmp_path: Path) -> None:
             assert runtime.is_loaded(plugin_id), (plugin_id, runtime.errors())
         commands = runtime.cli_commands()
         assert commands["health"]["plugin_id"] == "garmin"
-        assert commands["tech-radar"]["plugin_id"] == "tech-radar"
+        assert commands["radar"]["plugin_id"] == "radar"
+        assert commands["tech-radar"]["plugin_id"] == "radar"
         assert "garmin" in runtime.review_providers()
         nav = {entry["href"]: entry["plugin_id"] for entry in runtime.ui_slot_entries("nav")}
         assert nav["/visuals"] == "visuals"
-        assert nav["/results"] == "tech-radar"
+        assert nav["/results"] == "radar"
         assert nav["/links"] == "link-proxy"
     finally:
         runtime.unload_all()
@@ -196,7 +197,7 @@ async def test_disabled_garmin_hides_health_review_section(config) -> None:
         cli._invalidate_plugin_cli_cache()
 
 
-def test_cli_health_and_tech_radar_disappear_when_plugins_disabled(
+def test_cli_health_and_radar_disappear_when_plugins_disabled(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     config = _cli_project(tmp_path, monkeypatch)
@@ -204,8 +205,10 @@ def test_cli_health_and_tech_radar_disappear_when_plugins_disabled(
     enabled_help = runner.invoke(cli.app, ["--help"])
     assert enabled_help.exit_code == 0, enabled_help.output
     assert "health" in enabled_help.output
+    assert "radar" in enabled_help.output
     assert "tech-radar" in enabled_help.output
     assert runner.invoke(cli.app, ["health", "--help"]).exit_code == 0
+    assert runner.invoke(cli.app, ["radar", "results"]).exit_code == 0
     assert runner.invoke(cli.app, ["tech-radar", "results"]).exit_code == 0
 
     for plugin_id in PERSONAL_PLUGINS:
@@ -214,8 +217,10 @@ def test_cli_health_and_tech_radar_disappear_when_plugins_disabled(
     disabled_help = runner.invoke(cli.app, ["--help"])
     assert disabled_help.exit_code == 0, disabled_help.output
     assert "health" not in disabled_help.output
+    assert "radar" not in disabled_help.output
     assert "tech-radar" not in disabled_help.output
     assert runner.invoke(cli.app, ["health", "append", "2026-W49"]).exit_code != 0
+    assert runner.invoke(cli.app, ["radar", "results"]).exit_code != 0
     assert runner.invoke(cli.app, ["tech-radar", "results"]).exit_code != 0
 
     for plugin_id in PERSONAL_PLUGINS:
@@ -224,14 +229,15 @@ def test_cli_health_and_tech_radar_disappear_when_plugins_disabled(
     restored_help = runner.invoke(cli.app, ["--help"])
     assert restored_help.exit_code == 0, restored_help.output
     assert "health" in restored_help.output
+    assert "radar" in restored_help.output
     assert "tech-radar" in restored_help.output
 
 
 async def test_personal_plugins_failure_isolation(tmp_path: Path) -> None:
     plugins_dir = tmp_path / "plugins"
     copy_bundled_plugin(tmp_path, "garmin")
-    copy_bundled_plugin(tmp_path, "tech-radar")
-    enable_bundled_plugins(tmp_path, "garmin", "tech-radar")
+    copy_bundled_plugin(tmp_path, "radar")
+    enable_bundled_plugins(tmp_path, "garmin", "radar")
     broken = plugins_dir / "broken"
     broken.mkdir(parents=True)
     (broken / "plugin.toml").write_text(
@@ -247,7 +253,7 @@ async def test_personal_plugins_failure_isolation(tmp_path: Path) -> None:
     try:
         assert runtime.get("broken").status == "error"
         assert runtime.is_loaded("garmin")
-        assert runtime.is_loaded("tech-radar")
+        assert runtime.is_loaded("radar")
     finally:
         runtime.unload_all()
 

@@ -1,10 +1,11 @@
-"""Built-in tech-radar plugin (personal/integration, optional).
+"""Built-in radar plugin (personal/integration, optional; renamed from tech-radar).
 
 Contributes through the plugin runtime:
 
 * server-rendered page ``/results`` (implemented in ``pages.py`` next to this
   module);
-* CLI group ``tech-radar`` (``results`` shows the latest radar output);
+* CLI group ``radar`` (``results`` shows the latest radar output) plus the
+  legacy ``tech-radar`` CLI alias;
 * navigation UI slot entry (最新结果).
 
 Link proxy routes (``/links``, ``/l/{id}``, ``/api/v1/links``) live in the
@@ -29,10 +30,10 @@ from task_center.api.pages import create_templates
 
 def _load_sibling(module_file: str, name: str) -> Any:
     path = Path(__file__).resolve().parent / module_file
-    module_name = f"task_center_plugin_tech_radar_{name}_{uuid.uuid4().hex[:8]}"
+    module_name = f"task_center_plugin_radar_{name}_{uuid.uuid4().hex[:8]}"
     spec = importlib.util.spec_from_file_location(module_name, path)
     if spec is None or spec.loader is None:
-        raise ImportError(f"无法加载 tech-radar 插件模块: {path}")
+        raise ImportError(f"无法加载 radar 插件模块: {path}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[module_name] = module
     spec.loader.exec_module(module)
@@ -40,7 +41,7 @@ def _load_sibling(module_file: str, name: str) -> Any:
 
 
 class Plugin:
-    """Lifecycle object registering tech-radar results page, CLI and nav."""
+    """Lifecycle object registering radar results page, CLI and nav."""
 
     def __init__(self) -> None:
         self.pages_router: Any = None
@@ -55,7 +56,9 @@ class Plugin:
         ctx.register_api_router(self.pages_router)
 
         self.cli = cli_module.build_radar_app()
-        ctx.register_cli_command("tech-radar", self.cli, help="技术雷达结果。")
+        ctx.register_cli_command("radar", self.cli, help="雷达结果。")
+        # Legacy CLI alias (issue #11): `task-center tech-radar ...` still works.
+        ctx.register_cli_command("tech-radar", self.cli, help="雷达结果（tech-radar 兼容别名）。")
 
         ctx.register_ui_slot("nav", {"title": "最新结果", "href": "/results"})
 

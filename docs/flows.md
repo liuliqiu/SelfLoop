@@ -31,7 +31,7 @@ flowchart LR
         CP["capture：/capture + capture.poll"]
         GM["garmin：health CLI + garmin.health section"]
         AU["assistant：/assistant /ai/audit"]
-        TR["tech-radar：/results"]
+        TR["radar：/results"]
         LP["link-proxy：/links /l/{id} /api/v1/links"]
         VS["visuals：/visuals*"]
         AT["automation：/ /scripts /tasks /runs + automation.argv"]
@@ -69,7 +69,7 @@ flowchart LR
 - 启停/配置持久化：`<data_dir>/plugins-state.json`（`{"plugins": {"<id>": true|false}, "configs": {"<id>": {...}}}`；旧格式 `{"plugins": {...}}` 或裸 `{id: bool}` 兼容读取，原子替换写入；**不重写 `task-center.toml`**）；
 - 其它初始化：DB 打开、执行器/调度器启动、设置中心账号/模型写入 `users`/`api_tokens`/`sessions`（账号 Tab）与 `<data_dir>/ai-config.json`（模型 Tab）。
 
-**涉及插件**：全部发现到的插件（项目根 `plugins/<id>/plugin.toml`、`plugins/*.toml`、entry points `task_center.plugins`）；内置 `automation`/`review`/`capture`/`assistant` 与个人/集成 `garmin`/`health-review`/`visuals`/`tech-radar`/`link-proxy`，示例/模板 `example`/`template`。
+**涉及插件**：全部发现到的插件（项目根 `plugins/<id>/plugin.toml`、`plugins/*.toml`、entry points `task_center.plugins`）；内置 `automation`/`review`/`capture`/`assistant` 与个人/集成 `garmin`/`health-review`/`visuals`/`radar`/`link-proxy`，示例/模板 `example`/`template`。
 
 **默认禁用策略（现状）**：
 - 所有内置插件清单均为 `enabled = false`，**首次安装默认全部禁用**，需管理员显式启用（`task-center plugin enable <id>` 写 `plugins-state.json`，或在 `/settings/plugins` 热启用；CLI `plugin list` 输出 `default_disabled_policy: true`）。
@@ -369,7 +369,7 @@ sequenceDiagram
 | 增加管理员设置 Tab（多年块/边界/自定义设置） | `UISlot("settings_section")` + 自己的 admin 路由 | `ctx.register_ui_slot("settings_section", {"title": "周期", "href": "/settings/periods", "widget": "tab"})` | `plugins/review/plugin.py` + `plugins/review/settings_pages.py`；`tests/api/test_settings_pages.py` |
 | 给旧周总结「本周数据」等区块加一行/多行内容 | `ReviewSectionProvider` | `ctx.register_review_section_provider(provider)`（实现 `async def section(ctx) -> ReviewSection \| list[...] \| None`） | `plugins/garmin/plugin.py`、`plugins/health-review/plugin.py`；`tests/unit/test_review_sections.py`、`tests/unit/test_personal_plugins.py` |
 | 定时执行自己的逻辑（轮询/抓取/提醒） | `JobHandler` | `ctx.register_job_handler("my.handler", handler)`（`async def run(ctx) -> JobResult`） | `plugins/automation/plugin.py`、`plugins/capture/plugin.py`；`tests/unit/test_job_handlers.py`、`tests/unit/test_review_plugins.py` |
-| 增加 `task-center` 子命令或子命令组 | `CLICommand` | `ctx.register_cli_command("my-cli", callback_or_typer, help="...")` | `plugins/garmin/plugin.py`、`plugins/tech-radar/plugin.py`、`plugins/review/plugin.py`；`tests/unit/test_plugin_runtime.py`、`tests/unit/test_personal_plugins.py` |
+| 增加 `task-center` 子命令或子命令组 | `CLICommand` | `ctx.register_cli_command("my-cli", callback_or_typer, help="...")` | `plugins/garmin/plugin.py`、`plugins/radar/plugin.py`、`plugins/review/plugin.py`；`tests/unit/test_plugin_runtime.py`、`tests/unit/test_personal_plugins.py` |
 | 让 AI 可调用自己的只读/写工具 | `AITool` | `ctx.register_ai_tool(ToolDefinition(...) 或 dict)`（写工具需 `requires_confirmation`/权限） | `tests/api/test_ai_api.py`（插件贡献工具/prompt 与冲突隔离）；内置见 `src/task_center/tool_registry.py` |
 | 增加版本化提示词模板 | `PromptProvider` | `ctx.register_prompt(PromptTemplate(...) 或 dict)` | `tests/api/test_ai_api.py`；`src/task_center/prompt_registry.py` |
 | 对请求/投递/插件生命周期做联动 | 事件订阅 | `ctx.subscribe_event("request.created", cb)`（可订阅 `plugin.loaded`/`plugin.unloaded`/`request.status_changed`/`request.delivered`/`delivery.created`；卸载自动取消） | `plugins/example/plugin.py`；`tests/unit/test_plugin_runtime.py`（事件隔离/取消/requests 事件） |

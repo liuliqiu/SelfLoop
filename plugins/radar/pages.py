@@ -1,7 +1,7 @@
-"""Tech-radar pages: ``/results``.
+"""Radar pages: ``/results`` (plugin renamed from tech-radar, issue #11).
 
 Migrated out of the kernel app (P5A): this route is mounted only when the
-bundled ``tech-radar`` personal plugin is enabled.  Link proxy pages
+bundled ``radar`` personal plugin is enabled.  Link proxy pages
 (``/links`` and ``/l/{id}``) were extracted into the ``link-proxy`` plugin
 (issue #10).
 """

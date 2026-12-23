@@ -30,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from task_center.config import Config, PluginsConfig
+from task_center.config import Config, PluginsConfig, canonical_plugin_id
 
 LOGGER = logging.getLogger(__name__)
 
@@ -318,7 +318,7 @@ class PluginManifest:
     def __post_init__(self) -> None:
         if not isinstance(self.id, str) or _ID_RE.fullmatch(self.id) is None:
             raise PluginManifestError(
-                f"无效的插件 id: {self.id!r}（须为 kebab-case，例如 'tech-radar'）"
+                f"无效的插件 id: {self.id!r}（须为 kebab-case，例如 'radar'）"
             )
         if not isinstance(self.name, str) or not self.name.strip():
             raise PluginManifestError("插件 name 不能为空")
@@ -1135,17 +1135,28 @@ def _read_state_payload(path: Path) -> tuple[dict[str, bool], dict[str, dict[str
         entries = raw
     plugins: dict[str, bool] = {}
     if isinstance(entries, dict):
-        plugins = {
-            key: value
-            for key, value in entries.items()
-            if isinstance(key, str) and isinstance(value, bool)
-        }
+        for key, value in entries.items():
+            if not isinstance(key, str) or not isinstance(value, bool):
+                continue
+            canonical = canonical_plugin_id(key)
+            if canonical != key and canonical in entries and isinstance(entries[canonical], bool):
+                continue
+            plugins[canonical] = value
     configs_raw = raw.get("configs", {})
     configs: dict[str, dict[str, Any]] = {}
     if isinstance(configs_raw, dict):
         for plugin_id, values in configs_raw.items():
-            if isinstance(plugin_id, str) and isinstance(values, dict):
-                configs[plugin_id] = dict(values)
+            if not isinstance(plugin_id, str) or not isinstance(values, dict):
+                continue
+            canonical = canonical_plugin_id(plugin_id)
+            if (
+                canonical != plugin_id
+                and canonical in configs_raw
+                and isinstance(configs_raw[canonical], dict)
+            ):
+                configs[canonical] = {**values, **configs_raw[canonical]}
+                continue
+            configs[canonical] = dict(values)
     return plugins, configs
 
 
@@ -1176,7 +1187,7 @@ def set_plugins_enabled(config: Config, states: Mapping[str, bool]) -> Path:
     path = plugin_state_path(config)
     current, configs = _read_state_payload(path)
     for plugin_id, enabled in states.items():
-        current[plugin_id] = bool(enabled)
+        current[canonical_plugin_id(plugin_id)] = bool(enabled)
     _write_state_payload(path, current, configs)
     return path
 
@@ -1190,6 +1201,7 @@ def set_plugin_config(config: Config, plugin_id: str, values: Mapping[str, Any])
 
     if not isinstance(plugin_id, str) or not plugin_id.strip():
         raise ValueError("plugin_id 必须是非空字符串")
+    plugin_id = canonical_plugin_id(plugin_id)
     path = plugin_state_path(config)
     plugins, configs = _read_state_payload(path)
     configs[plugin_id] = dict(values)
