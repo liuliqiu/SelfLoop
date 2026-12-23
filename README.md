@@ -6,7 +6,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 - **测试**：当前 **827 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
 - **许可证**：MIT（见 [LICENSE](LICENSE) 与 [docs/open-source-scope.md](docs/open-source-scope.md)）。
 - **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-007`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)），插件见 [docs/plugins.md](docs/plugins.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
-- **旧名兼容**：旧任务中心（`/home/omar/code/task_center`）的包名/CLI `task-center`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
+- **旧名兼容**：旧 Task Center 的包名/CLI `task-center`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
 
 ## 当前功能总览
 
@@ -55,8 +55,8 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 
 ```bash
 # 1. 获取代码
-git clone https://github.com/liuliqiu/LikeWater.git
-cd LikeWater
+git clone https://github.com/liuliqiu/SelfLoop.git
+cd SelfLoop
 
 # 2. 安装依赖（含 dev 组：pytest/ruff/mypy/httpx）
 uv sync --all-groups        # 仅运行时可用 uv sync；个人集成依赖在可选 extra garmin/personal/all
@@ -81,6 +81,7 @@ uv run task-center serve --open
 
 ```bash
 TMP=$(mktemp -d)
+mkdir -p "$TMP/proj"
 git archive HEAD | tar -x -C "$TMP/proj"
 cd "$TMP/proj"
 uv sync --all-groups
@@ -260,7 +261,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 ### HTTPS / 部署安全边界
 
 - 默认只监听 `127.0.0.1`；跨主机/公网请置于 HTTPS 反向代理后并设置 `TASK_CENTER_COOKIE_SECURE=1`（或 `[server].cookie_secure = true`）让 cookie 带 `Secure`。
-- Host/Origin 校验保留（拒绝 `Origin: null` 写请求）；`/health` 匿名用于监控；`/l/{id}` 跳转需登录。
+- Host/Origin 校验保留（拒绝 `Origin: null` 写请求）；`/health`、`/l/{id}` 匿名（报告链接代理保持可跳转，点击统计/链接管理仍需登录）。
 - 本地 CLI（`user`/`token`）直接操作 SQLite，只应由本机 OS 用户使用；保护 `data_dir` 权限（默认 `0700`）。
 - 详见 [SECURITY.md](SECURITY.md)。
 
