@@ -1,0 +1,21 @@
+{
+  "task": "T1217",
+  "traceId": "run-20261223181519-f3762f",
+  "outcome": "aborted",
+  "turns": 67,
+  "tokens": {
+    "input": 10331182,
+    "output": 262626
+  },
+  "costUsd": 3.220754,
+  "latencyMs": 1877349,
+  "preEstimate": {
+    "source": "fallback",
+    "difficulty": 3,
+    "expectedTurns": 6,
+    "expectedCostUsd": 0,
+    "expectedLatencyMs": 0
+  },
+  "verification": "uv sync --all-groups && uv run pytest -q (1007 passed); ruff check/format; mypy src scripts",
+  "accepted": true
+}

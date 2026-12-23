@@ -72,7 +72,8 @@
     </tbody>
   </table>
   {% else %}
-  <div class="empty"><p>暂无 {{ kind_labels.get(active_kind, active_kind) }} 周期记录。</p></div>
+  {% from "empty_state.html" import empty_state %}
+  {{ empty_state('暂无 ' ~ kind_labels.get(active_kind, active_kind) ~ ' 周期记录', '选择上方周并打开周复盘，或在上方切换周期类型查看其他层级。', '/periods', '返回本周期', '/periods/catchup', '查看补课列表') }}
   {% endif %}
 </section>
 

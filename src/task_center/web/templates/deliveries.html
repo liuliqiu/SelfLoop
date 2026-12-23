@@ -31,7 +31,10 @@
     {% endfor %}
     </tbody>
   </table>
-  {% else %}<p class="muted small">还没有收到副本。</p>{% endif %}
+  {% else %}
+  {% from "empty_state.html" import empty_state %}
+  {{ empty_state('还没有收到副本', '当智能体完成请求或有人向你的空间投递数据时，副本会出现在这里；副本独立可改、原件不动。', '/requests', '去发请求', '/deliveries', '查看投递记录') }}
+  {% endif %}
 </section>
 
 <section class="panel">
@@ -55,7 +58,10 @@
     {% endfor %}
     </tbody>
   </table>
-  {% else %}<p class="muted small">还没有发出投递。</p>{% endif %}
+  {% else %}
+  {% from "empty_state.html" import empty_state %}
+  {{ empty_state('还没有发出投递', '在副本详情页选择目标空间即可投递一份独立副本，每次投递都会留下记录。', '/requests', '查看我的请求', '/agents', '查看智能体') }}
+  {% endif %}
 </section>
 
 <section class="panel">
@@ -78,6 +84,9 @@
     {% endfor %}
     </tbody>
   </table>
-  {% else %}<p class="muted small">还没有收到投递记录。</p>{% endif %}
+  {% else %}
+  {% from "empty_state.html" import empty_state %}
+  {{ empty_state('还没有收到投递记录', '请你的智能体或协作者投递一份副本到你的空间后，这里会显示投递记录与副本入口。', '/requests', '去发请求', '/agents', '查看智能体') }}
+  {% endif %}
 </section>
 {% endblock %}

@@ -6,6 +6,7 @@
 {% endblock %}
 {% block content %}
 {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+{% include "ai_unavailable_hint.html" %}
 {% include "period_tabs.html" %}
 {% set rhythm = home.rhythm if home and home.rhythm is defined else {} %}
 {% if home and home.week is defined and home.week %}
@@ -96,7 +97,12 @@
     <div class="stat-card"><span class="stat-label">交付</span><a href="/deliveries">查看交付</a></div>
     <div class="stat-card"><span class="stat-label">AI 建议</span>
       <span class="muted small">状态 {{ {'disabled': '已关闭', 'ready': '就绪', 'missing_key': '缺 key', 'unconfigured': '未配置'}.get(home.ai_state.state, home.ai_state.state) }}</span>
-      <a href="/ai/audit">AI 审计/反馈</a></div>
+      <span>
+        <a href="/ai/audit">AI 审计/反馈</a>
+        {% if home.ai_state.state != 'ready' and current_user and current_user.is_admin %}
+        · <a href="/settings/models">去配置模型</a>
+        {% endif %}
+      </span></div>
     <div class="stat-card"><span class="stat-label">上卷</span>
       <a href="{{ home.calendar_href }}">周期日历/上卷</a></div>
   </div>
@@ -110,7 +116,8 @@
 </section>
 {% else %}
 <section class="panel">
-  <div class="empty"><p>无法加载本周期数据。</p></div>
+  {% from "empty_state.html" import empty_state %}
+  {{ empty_state('无法加载本周期数据', '请确认当前空间有效，然后重试；也可以打开周期日历或补课列表。', '/periods', '重新加载', '/periods/calendar', '打开时间线') }}
 </section>
 {% endif %}
 {% endblock %}

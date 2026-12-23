@@ -1,0 +1,17 @@
+{# Reusable empty-state partial (issue #17): title, explanation and 1-2 actions.
+   Usage:
+   {% from "empty_state.html" import empty_state %}
+   {{ empty_state('还没有脚本', '粘贴一条命令即可生成脚本。', '/scripts/import', '导入脚本', '/tasks', '查看任务') }}
+#}
+{% macro empty_state(title, message, primary_href='', primary_label='', secondary_href='', secondary_label='') %}
+<div class="empty empty-state">
+  <h2>{{ title }}</h2>
+  <p>{{ message }}</p>
+  {% if (primary_href and primary_label) or (secondary_href and secondary_label) %}
+  <div class="row empty-actions" style="justify-content:center">
+    {% if primary_href and primary_label %}<a class="btn primary" href="{{ primary_href }}">{{ primary_label }}</a>{% endif %}
+    {% if secondary_href and secondary_label %}<a class="btn ghost" href="{{ secondary_href }}">{{ secondary_label }}</a>{% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endmacro %}

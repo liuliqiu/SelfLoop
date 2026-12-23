@@ -15,7 +15,7 @@
     <span class="muted small">只能发给自己创建的智能体；请求会作为副本快照写入该智能体空间</span>
   </div>
   {% if agents %}
-  <form method="post" action="/requests" class="stack">
+  <form method="post" action="/requests" class="stack" id="request-form">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <label>目标智能体
       <select name="target_agent_id" required>
@@ -36,7 +36,8 @@
     <button class="btn primary" type="submit">发送请求</button>
   </form>
   {% else %}
-  <p class="muted small">你还没有智能体。先在 <a href="/agents">智能体</a> 创建一个。</p>
+  {% from "empty_state.html" import empty_state %}
+  {{ empty_state('还没有可请求的智能体', '先创建一个智能体（AI 账号），然后就可以在这里向它发送请求并查看投递结果。', '/agents#create-agent', '去创建智能体', '/requests', '我的请求') }}
   {% endif %}
 </section>
 {% endif %}
@@ -62,7 +63,14 @@
     {% endfor %}
     </tbody>
   </table>
-  {% else %}<p class="muted small">还没有发出请求。</p>{% endif %}
+  {% else %}
+  {% from "empty_state.html" import empty_state %}
+  {% if agents %}
+  {{ empty_state('还没有发出请求', '上方向智能体发送第一条请求后，这里会显示它的状态与投递结果。', '#request-form', '去发送请求', '/deliveries', '查看收到的投递') }}
+  {% else %}
+  {{ empty_state('还没有发出请求', '创建智能体并发送请求后，这里会显示它的状态与投递结果。', '/agents#create-agent', '去创建智能体', '/requests', '我的请求') }}
+  {% endif %}
+  {% endif %}
 </section>
 
 {% if received %}

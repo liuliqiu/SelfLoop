@@ -48,10 +48,8 @@
     </tbody>
   </table>
   {% else %}
-  <div class="empty">
-    <p>这个目录还没有可查看的文件。</p>
-    <p class="muted small">支持 Markdown、文档（txt/docx/xlsx/pptx/pdf/csv/json/html/xml）与结果目录内的文本预览；原始数据库和二进制文件不展示。</p>
-  </div>
+  {% from "empty_state.html" import empty_state %}
+  {{ empty_state('这个目录还没有可查看的文件', '支持 Markdown、文档（txt/docx/xlsx/pptx/pdf/csv/json/html/xml）与结果目录内的文本预览；原始数据库和二进制文件不展示。', '/uploads', '上传文档', '/artifacts', '返回根目录') }}
   {% endif %}
 </section>
 {% endblock %}

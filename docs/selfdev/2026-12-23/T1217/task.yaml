@@ -1,0 +1,49 @@
+id: selfdev-20261224-t1217-onboarding-empty-states
+kind: feature
+difficulty: 4
+input: |
+  在 SelfLoop 实现 GitHub issue #12（剩余部分：首次运行 onboarding；默认禁用已由 #3 落地）+ issue #17（空态与首运行体验）。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $3.2。
+
+  前置：HEAD 4954375（#7/#9/#10/#11/#14/#19 已完成，997 tests 全绿；插件默认全部禁用、设置中心插件/账号/配置/模型 + 热启停已有；visuals 已通用化+weekly-visuals；home/dashboard/各页面模板）。先读 `src/task_center/api/app.py`（首页 dashboard、settings routes、/settings/plugins）、`api/pages.py`、`config.py`（plugins-state helpers）、`plugin_runtime.py`（enable_plugin/disable_plugin 可批量热启停）、`cli/main.py`（init 输出提示/plugin list）、`web/templates/base.html`、`home.html`、`dashboard.html`、`scripts.html`、`tasks.html`、`runs.html`、`links.html`、`visuals.html`、`visuals_generic.html`、`agents.html`、`settings_plugins.html`、`api/settings_*`、`plugins/*/plugin.toml`（默认 enabled=false）、`tests/api/test_settings_plugins.py`、`tests/api/test_api.py`、`tests/api/test_period_pages.py`、`tests/unit/test_plugins.py` 等。
+
+  需求：
+  1. **首次运行引导（#12 剩余）**：
+     - 新增 `GET/POST /welcome`（或等效首运行引导页；仅登录用户/admin? 建议登录 admin 可操作，非 admin 403 或只读提示；未登录跳登录）：检测当前是否属于“首次/空壳”状态（无任何内置插件 enabled/loaded 或 plugins-state 未显式配置；引导不强制跳转，可跳过）。
+     - 页面展示可选功能勾选（按内置插件，中文说明）：周期复盘（review）、自动化（automation）、捕获收件箱（capture）、AI 助手（assistant）、个人集成：Garmin 健康（garmin/health-review 说明）、雷达（radar）、可视化（visuals）、周可视化（weekly-visuals）、链接代理（link-proxy）等；勾选后 POST 一键写入 `<data_dir>/plugins-state.json` 并**热启用**（复用 runtime.enable_plugin，依赖顺序/失败隔离；只启用勾选的；不提供“全部启用”除非勾选全部；已有显式 true/false 保留；未勾选不强行禁用已有？首次场景一般无状态；如已有显式状态，只处理提交勾选/可说明）。
+     - 引导入口/连贯：
+       * 首页/概览：当 admin 且当前无任何插件启用（或 loaded 为空）时，显示明显首运行引导卡片/横幅，链接 `/welcome`（并说明默认插件全部禁用，可去设置→插件或引导启用）；有插件后不显示/可关闭（记录跳过/完成状态在 plugins-state 或 config，如 `onboarding_done` 不破坏旧格式；或简单用是否启用插件判断）。
+       * 设置→插件页显示“默认禁用”策略说明与 `/welcome` 入口；`task-center init` 输出提示（初始化后提示插件默认禁用，运行后打开 `/welcome` 或设置→插件启用；以及 `task-center plugin enable <id>`）；`doctor` 已有默认禁用提示保持一致。
+       * `/welcome` POST 后成功 303 回 `/welcome?done=1` 或 `/` 带 notice，显示已启用列表与下一步入口；非 admin 403；CSRF 全局；重复提交幂等；无复选框/全部取消不报错。
+       * 如果已有显式 plugins-state.json 老用户：不自动改；首页引导仅在无插件启用时为 admin 显示（不要强制 redirect 打断已有用户）。
+     - 测试：全新 config/空 state（内置插件全 disabled）admin 首页出现首运行引导链接 `/welcome`；`/welcome` GET 200 列出插件；POST 勾选 review+capture 后：plugins-state.json 对应 true（未勾选保持默认/不写入 false 破坏？明确实现），runtime 热加载 review/capture，`/periods` 200/侧边栏出现周期/捕获入口；再次 GET `/welcome`/首页不再显示首次引导或显示完成；member 403/无 admin 链接；无勾选提交正常；init 命令行输出包含提示（CliRunner）；显式 false/true 不被覆盖；现有测试适配（首页内容/设置页文案）。
+  2. **统一空态与下一步引导（#17）**：
+     - 新增可复用 Jinja partial（如 `empty_state.html`：标题、说明、1-2 个主次操作按钮）并应用到主要页面空态：
+       * `runs.html` 空 → 说明 + 「去导入脚本」(`/scripts/import`) /「查看任务」(`/tasks`)；
+       * `links.html` 空 → 说明链接代理用途 + 生成/添加提示（如 API `/api/v1/links` 说明/去 `radar` 结果页或 `/results` 视可用；若 link-proxy 启用且 radar 启用可用按钮；至少说明下一步）；
+       * `agents.html` 空 → 「创建第一个智能体」锚点/说明 + 去 `/requests`；
+       * `requests.html` / `deliveries.html` 空 → 说明 + 「去智能体/发请求」合理按钮；
+       * `visuals_generic.html`/`visuals.html` 空/无缓存 → 粘贴示例 JSON/渲染入口说明；
+       * `weekly_visuals`（如模板）空态 → 选择周/生成说明；`runs.html`、`links.html`、`agents.html`、`requests.html`、`deliveries.html`、`artifacts.html/uploads.html`、`periods/capture` 等主要空态检查统一；确保不破坏现有测试对空态文案/按钮的断言（必要时更新测试）。
+     - 失败提示可操作：visuals 无 imagekit/node 时提示可改用 svg 引擎/配置 imagekit（#9 已通用化，检查现有错误提示是否清晰并补链接/说明）；缺 AI key/未配置时首页/周期/AI 页提示去 `/settings/models`（如合理）；
+     - 首页首次引导与空态衔接：dashboard/home 无数据时提供「导入脚本 / 打开设置启用功能」按钮；admin 无插件时欢迎引导。
+     - 测试：主要页面空态含标题/说明/操作链接（runs/links/agents/requests/deliveries/visuals 等）；首运行导流路径（home → welcome → 启用 → 首页/对应页可用）；现有 997 tests 适配后全绿。
+  3. 文档：README（首次启动/默认插件禁用 → `/welcome` 或设置启用；空态/引导说明）、docs/plugins.md（默认禁用策略已写则补 onboarding 说明）、docs/flows.md/plugin-dev-guide 如涉及。不要改 #8/#13 范围。
+  4. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 3.2
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

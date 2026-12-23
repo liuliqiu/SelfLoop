@@ -2,6 +2,8 @@
 {% block title %}概览 · Task Center{% endblock %}
 {% block heading %}概览{% endblock %}
 {% block content %}
+{% include "onboarding_banner.html" %}
+{% include "ai_unavailable_hint.html" %}
 {% include "period_week_card.html" %}
 <section class="panel">
   <div class="panel-head">
@@ -19,6 +21,16 @@
     <div class="stat-card"><span class="stat-label">链接</span><a href="/links">查看</a></div>
     {% endif %}
     <div class="stat-card"><span class="stat-label">本周期</span><a href="/periods">查看</a></div>
+  </div>
+  <div class="row">
+    {% if 'automation' in loaded_plugins %}
+    <a class="btn primary" href="/scripts/import">导入脚本</a>
+    {% elif current_user and current_user.is_admin %}
+    <a class="btn primary" href="/welcome">打开首次运行引导</a>
+    <a class="btn ghost" href="/settings/plugins">打开设置启用功能</a>
+    {% else %}
+    <a class="btn ghost" href="/artifacts">查看文件中心</a>
+    {% endif %}
   </div>
 </section>
 {% endblock %}

@@ -8,7 +8,7 @@
   <div class="panel-head"><h2>上传文档</h2></div>
   <p class="muted small">支持文档格式：<code>.md</code> / <code>.markdown</code>（渲染预览）、<code>.txt</code> / <code>.csv</code> / <code>.json</code> / <code>.html</code> / <code>.htm</code> / <code>.xml</code>（只读预览），以及 <code>.docx</code> / <code>.xlsx</code> / <code>.pptx</code> / <code>.pdf</code>（保存与下载）；上传后可以在“文件中心”中查看。</p>
   {% if uploaded %}<div class="alert">已上传：{{ uploaded }}</div>{% endif %}
-  <form class="upload-form" method="post" action="/uploads" enctype="multipart/form-data">
+  <form class="upload-form" method="post" action="/uploads" enctype="multipart/form-data" id="upload-form">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <input type="file" name="file" accept=".md,.markdown,.txt,.docx,.xlsx,.pptx,.pdf,.csv,.json,.html,.htm,.xml,text/markdown,text/plain,application/pdf" required>
     <button class="btn primary" type="submit">上传</button>
@@ -37,7 +37,8 @@
     </tbody>
   </table>
   {% else %}
-  <div class="empty"><p>还没有上传的文件。</p></div>
+  {% from "empty_state.html" import empty_state %}
+  {{ empty_state('还没有上传的文件', '在上方选择文档并点击「上传」，上传后即可在文件中心预览或下载。', '#upload-form', '去上传文档', '/artifacts', '查看文件中心') }}
   {% endif %}
 </section>
 {% endblock %}

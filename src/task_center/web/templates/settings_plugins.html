@@ -11,9 +11,14 @@
   <div class="panel-head">
     <div>
       <h2>插件管理</h2>
-      <span class="muted small">所有插件默认禁用；在此启用/禁用会立即热生效（无需重启服务）。不提供批量开启。</span>
+      <span class="muted small">默认禁用策略：所有内置插件清单均为 <code>enabled = false</code>，需要管理员显式启用；在此启用/禁用会立即热生效（无需重启服务）。</span>
     </div>
+    <a class="btn small primary" href="/welcome">首次运行引导</a>
   </div>
+  <p class="muted small">
+    第一次使用？打开 <a href="/welcome">首次运行引导</a> 按功能勾选并一键热启用（只处理勾选项，已有启用/禁用状态保留）。
+    命令行：<code>task-center plugin list</code> / <code>task-center plugin enable &lt;id&gt;</code>。
+  </p>
   {% if plugin_issues %}
   <div class="alert warn" data-plugin-issues>
     <strong>依赖/加载问题</strong>
@@ -97,6 +102,7 @@
   <div class="empty">
     <h2>未发现插件</h2>
     <p class="muted">plugins/ 目录或 task_center.plugins entry points 为空。</p>
+    <a class="btn ghost" href="/welcome">打开首次运行引导</a>
   </div>
   {% endif %}
 </section>

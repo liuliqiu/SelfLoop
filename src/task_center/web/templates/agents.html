@@ -16,7 +16,7 @@
 </section>
 {% endif %}
 {% if current_user and current_user.type == 'human' %}
-<section class="panel">
+<section class="panel" id="create-agent">
   <div class="panel-head">
     <h2>创建智能体</h2>
     <span class="muted small">AI 账号（agent）以 API token 访问，只能读写自己的空间</span>
@@ -56,10 +56,8 @@
     </tbody>
   </table>
   {% else %}
-  <div class="empty">
-    <h2>还没有智能体</h2>
-    <p>创建智能体（AI 账号）后，你可以向它发送请求，并只读查看它的每周活动与产出。</p>
-  </div>
+  {% from "empty_state.html" import empty_state %}
+  {{ empty_state('还没有智能体', '创建智能体（AI 账号）后，你可以向它发送请求，并只读查看它的每周活动与产出。', '#create-agent', '创建第一个智能体', '/requests', '查看我的请求') }}
   {% endif %}
 </section>
 {% endblock %}

@@ -5,6 +5,8 @@
   <a class="btn primary" href="/scripts/import">导入脚本</a>
 {% endblock %}
 {% block content %}
+{% include "onboarding_banner.html" %}
+{% include "ai_unavailable_hint.html" %}
 {% include "period_week_card.html" %}
 <div class="stat-grid">
   <div class="stat-card"><span class="stat-label">脚本</span><strong>{{ data.script_count }}</strong><a href="/scripts">查看</a></div>
@@ -35,10 +37,8 @@
     </tbody>
   </table>
   {% else %}
-  <div class="empty">
-    <p>还没有运行记录。</p>
-    <a class="btn primary" href="/scripts/import">导入第一条命令</a>
-  </div>
+  {% from "empty_state.html" import empty_state %}
+  {{ empty_state('还没有运行记录', '导入一条已经跑通的命令，创建任务后即可在这里看到每次运行的结果与日志。', '/scripts/import', '导入脚本', '/tasks', '查看任务') }}
   {% endif %}
 </section>
 {% endblock %}

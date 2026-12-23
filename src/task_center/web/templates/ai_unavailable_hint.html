@@ -1,0 +1,10 @@
+{% if ai_state and ai_state.state in ['unconfigured', 'missing_key'] %}
+<div class="alert warn" data-ai-config-hint>
+  AI 尚未就绪（{{ {'unconfigured': '未配置模型', 'missing_key': '缺少 API Key'}.get(ai_state.state, ai_state.state) }}），AI 功能会降级/不可用，人工流程不受影响。
+  {% if current_user and current_user.is_admin %}<a href="/settings/models">前往 设置 → 模型 配置</a>。{% else %}请联系管理员在 设置 → 模型 配置。{% endif %}
+</div>
+{% elif ai_state and ai_state.state == 'disabled' and current_user and current_user.is_admin %}
+<div class="alert warn" data-ai-config-hint>
+  AI 已通过应急开关关闭；如需启用请前往 <a href="/settings/models">设置 → 模型</a>。
+</div>
+{% endif %}
