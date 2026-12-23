@@ -8,6 +8,22 @@ Task Center 是一个本地优先的任务中心：v0.1.0 已实现「一条 she
 
 ## 2. 阅读顺序
 
+### 2.1 SelfLoop 当前文档（先读这些）
+
+| 顺序 | 文档 | 内容 | 主要读者 |
+| --- | --- | --- | --- |
+| 0 | [flows.md](flows.md) | 主线一句话 + Mermaid 全景图；六条流程（启动与插件加载 / 周期与上卷 / 捕获→证据→周复盘 / 请求与投递 / AI Gateway 与工作流 / 定时 Job）的触发者、入口、service、表、插件、失败降级；3 张时序图；场景 → 贡献点决策表；流程术语 ↔ 代码符号对照表 | 用户、插件开发者、架构 |
+| 0 | [plugin-dev-guide.md](plugin-dev-guide.md) | 插件开发者路径（flows → plugins → ADR-002 → template）；从模板到上线、清单字段现状、`config_schema`/`ctx.config`/`settings_section`、钩子对照表、降级与协作约定、测试示例 | 插件开发者 |
+| 0 | [plugins.md](plugins.md) | 插件运行时事实来源：发现/清单/生命周期/贡献点/事件总线/`plugin_migrations`/配置与启停/失败隔离/内置插件与模板 | 插件开发者、架构 |
+| 0 | [ai-gateway.md](ai-gateway.md) | AI Gateway 配置、profile、prompt/tool、审计/预算/限流与 AI 工作流（预备/陪练/上卷/分类/计划/维护/反馈） | 用户、运维、插件开发者 |
+| 0 | [adr/ADR-001](adr/ADR-001-domain-boundaries.md) ~ [ADR-007](adr/ADR-007-ai-gateway-and-workflows.md) | 架构决策：领域边界、插件 SPI 与贡献点、BoundaryDecision 与上卷、空间/归属/隔离、认证与智能体空间、投递副本与请求、AI Gateway 与工作流 | 架构、开发者 |
+| 0 | [migration-strategy.md](migration-strategy.md)、[glossary.md](glossary.md)、[open-source-scope.md](open-source-scope.md) | 旧 Task Center → SelfLoop 迁移策略、领域词典、开源范围 | 所有人 |
+| 0 | [task-center-overview.md](task-center-overview.md) | 入口概览（旧结构 + 新模型指针） | 所有人 |
+
+> 说明：`docs/flows.md`、`docs/plugin-dev-guide.md`、`docs/plugins.md`、`docs/ai-gateway.md` 与 ADR-001~007 是当前已实现行为的文档；`#10/#11/#9/#14` 等后续 issue 的能力尚未实现，不在这些文档中写成已完成。`docs/planning/` 为规划输入，`docs/selfdev/` 为历史归档。
+
+### 2.2 旧 Task Center 历史设计（`docs/01`–`docs/21`，冲突时以新 ADR 为准）
+
 | 顺序 | 文档 | 内容 | 主要读者 |
 | --- | --- | --- | --- |
 | 1 | [01-requirements.md](01-requirements.md) | 长期背景、目标、范围、用户故事、非功能需求 | 所有人 |
@@ -32,7 +48,7 @@ Task Center 是一个本地优先的任务中心：v0.1.0 已实现「一条 she
 | 20 | [20-garmin-health.md](20-garmin-health.md) | Garmin 健康数据取数脚本：睡眠/身体电量/训练状态/HRV、token、fixture、按天 JSON | 所有人 |
 | 21 | [21-garmin-runs.md](21-garmin-runs.md) | Garmin 跑步 FIT 动态：活动列表、FIT 解析、按公里分段、周聚合、周计划卡片回写 | 所有人 |
 
-刚接触项目时至少阅读 01、10、02、08、09；修命令导入时读 11，修定时时读 14，改链接代理/文件中心时读 15，改技术雷达周报时读 13/16，改默认阅读模式时读 17，改周计划/周总结时读 18，改周数据可视化时读 19，改 Garmin 健康取数时读 20，改 Garmin 跑步动态/卡片回写时读 21。**实现 v0.1.0 时以文档 10 为准，v0.2.0 定时以文档 14 为准，v0.2.1 链接代理以文档 15 为准，v0.2.2 安全阅读模式以文档 17 为准，v0.4.0 周计划/周总结以文档 18 为准，技术雷达周报以文档 16 为准**；文档 03–07 描述的是长期方向，与当前版本的差异已在各文档开头标注。
+刚接触 SelfLoop 时先读 2.1 的当前文档（flows → plugin-dev-guide/plugins → ADR-001~007 → ai-gateway）；需要追旧 Task Center 背景时再读 01、10、02、08、09；修命令导入时读 11，修定时时读 14，改链接代理/文件中心时读 15，改技术雷达周报时读 13/16，改默认阅读模式时读 17，改周计划/周总结时读 18，改周数据可视化时读 19，改 Garmin 健康取数时读 20，改 Garmin 跑步动态/卡片回写时读 21。**实现 v0.1.0 时以文档 10 为准，v0.2.0 定时以文档 14 为准，v0.2.1 链接代理以文档 15 为准，v0.2.2 安全阅读模式以文档 17 为准，v0.4.0 周计划/周总结以文档 18 为准，技术雷达周报以文档 16 为准**；文档 03–07 描述的是长期方向，与当前版本的差异已在各文档开头标注。
 
 ## 3. 设计先行规则
 
@@ -90,5 +106,6 @@ Task Center 是一个本地优先的任务中心：v0.1.0 已实现「一条 she
 | 技术雷达周报 v2 | ✅ | 文件输入、进展过滤、周期标注、分节、点击反馈、分类分册、内容型抓取 Markdown 链接；见 [16](16-report-generation-v2.md) |
 | Garmin 健康取数脚本 | ✅ | 睡眠/身体电量（7 天窗口切片）/训练状态/HRV 按天 JSON、ISO 周聚合、missing/空数据标记、周总结健康行、历史追加、每周日定时；见 [20](20-garmin-health.md) |
 | Garmin 跑步 FIT 动态 | ✅ | 跑步活动列表、FIT 下载解析、概要/跑步动态/按公里分段、weekly `runs` 聚合、`life/运动` 卡片机器块回写、周总结「本周数据」跑步动态两行；见 [21](21-garmin-runs.md)（当前 613 tests） |
+| P2 插件运行时 + 设置中心（#1–#6 已落地） | ✅ | 插件发现/清单/依赖/生命周期/贡献点/事件/`plugin_migrations`/默认禁用+设置页热启停与配置/账号/模型；周期 Period/Review/Capture/Evidence/PlanItem/BoundaryDecision/rollup；U4 请求与投递副本；AI Gateway + AI 工作流；个人插件 garmin/health-review/visuals/tech-radar/automation/review/capture/assistant。流程见 [flows.md](flows.md)，开发者路径见 [plugin-dev-guide.md](plugin-dev-guide.md)，运行时见 [plugins.md](plugins.md)，AI 见 [ai-gateway.md](ai-gateway.md)，ADR 见 [adr/](adr/)（当前 904 tests） |
 
 实现进度以 [09-roadmap.md](09-roadmap.md) 与文档 10 的工作计划为准。README 只做入口介绍，不重复设计细节。

@@ -1,6 +1,8 @@
 # 插件开发指南（P2 插件运行时）
 
-本页说明 Task Center 的插件运行时：发现 → 校验清单 → 依赖排序 → 真实加载 Python 入口 → 注册贡献点 → 迁移登记 → 启停 → 卸载撤销 → 失败隔离。
+本页说明 SelfLoop 的插件运行时：发现 → 校验清单 → 依赖排序 → 真实加载 Python 入口 → 注册贡献点 → 迁移登记 → 启停 → 卸载撤销 → 失败隔离。
+
+> 相关文档：[docs/flows.md](flows.md)（六条主流程、Mermaid 全景/时序图、场景 → 贡献点决策表、流程术语 ↔ 代码符号对照表）；[docs/plugin-dev-guide.md](plugin-dev-guide.md)（从模板到上线的开发者路径、钩子对照表、降级与协作约定、`config_schema`/`settings_section` 实操）。本页是插件运行时与清单/贡献点的事实来源。
 
 > **不宣称沙箱**：进程内 Python 插件是受信任代码。清单中的 `capabilities` 仅用于展示/审计，不构成权限边界；插件可以访问进程内一切资源。不受信任的扩展应走子进程/独立服务（不在当前范围）。Web 端**不提供**任意插件安装，所有插件必须显式放置/启用。
 
@@ -25,7 +27,7 @@ description = "..."             # 可选
 entrypoint = "plugin.py:Plugin" # 可选；module:attr、module 或 plugin.py[:attr]
 module = "pkg.mod"              # 可选；点分模块路径（等价入口写法）
 requires = ["base>=1.0"]        # 可选；依赖声明
-enabled = false                 # 可选；清单默认启停（默认 true）
+enabled = false                 # 可选；清单默认启停（字段缺省为 true，但仓库内置/示例/模板清单均显式 false；实际启停受 plugins-state.json 等覆盖，见 §7）
 
 [plugin.capabilities]           # 可选；仅展示/审计，不是沙箱
 ui = true
@@ -203,18 +205,20 @@ task-center doctor                   # 展示已加载/错误/禁用插件与提
 
 | 插件 id | 目录 | 默认 | 贡献点 | 说明 |
 | --- | --- | --- | --- | --- |
-| `automation` | `plugins/automation/` | 启用 | API `/api/v1/scripts|tasks|runs`、页面 `/` `/scripts*` `/tasks*` `/runs*`、JobHandler `automation.argv`、UI nav | 脚本/任务/运行/调度领域入口 |
-| `review` | `plugins/review/` | 启用 | 页面 `/periods*`（周期中心：本周期/时间线/补课；周期中心 Tab 含周计划/周总结）与旧 `/planner*` `/summaries*`、设置页 `/settings/periods`（多年块/边界归属/复盘节奏，admin only）、CLI `review` / `metrics`（`metrics set`）`/ `verify-week`、UI nav（周期）、UI `settings_section`（周期） | 周期复盘领域入口；领域服务仍在 `task_center.services.planner*`/`periods`/`reviews` 等 |
-| `capture` | `plugins/capture/` | 启用 | 真实收件箱页面 `/capture`、API `/api/v1/plugins/capture/info`、JobHandler `capture.poll`、UI nav（收件箱） | 捕获/收件箱领域插件：捕获 CRUD/归档/关联周期/转证据，AI 分类建议由 P4B 工作流提供（不自动改写）；捕获/证据领域服务仍在内核 `services.captures` 等 |
-| `assistant` | `plugins/assistant/` | 启用 | 页面 `/assistant`（说明页）、`/ai/audit`（AI 状态/审计/反馈页）、API `/api/v1/plugins/assistant/info`、UI nav（助手） | AI 助手插件：AI Gateway 与工作流由内核 `task_center.ai_gateway` + `services/ai_workflows.py` 提供，插件不直接调用真实 AI |
-| `garmin` | `plugins/garmin/` | 启用 | CLI `health`（`append`/`clean-markers`/`runs`/`register-fetch-task`）、`ReviewSectionProvider` (`garmin.health`) | 个人/集成插件：Garmin 健康/跑步 CLI 与周总结健康区块；禁用后 CLI 消失、周总结无健康行 |
-| `health-review` | `plugins/health-review/` | 启用 | `ReviewSectionProvider` (`garmin.health`) | 独立旧布局/兼容区块；当发现 `garmin` 插件（启用或禁用）时让位不注册，仅在仅有该插件的旧布局/测试中注册 |
-| `visuals` | `plugins/visuals/` | 启用 | 页面/路由 `/visuals`、`POST /visuals/refresh`、`/visuals/image/{path}`、UI nav（可视化） | 个人插件：周数据可视化（可选 imagekit 外部工具） |
-| `tech-radar` | `plugins/tech-radar/` | 启用 | 页面 `/results` `/links` `/l/{id}`、API `POST|GET /api/v1/links`、CLI `tech-radar`、UI nav（最新结果/链接） | 个人/集成插件：技术雷达结果与链接代理；抓取脚本仍在 `scripts/` 独立运行 |
-| `example` | `plugins/example/` | 禁用 | JobHandler / ReviewSectionProvider / CLI / API / UI nav / Event | 可加载示例 |
-| `template` | `plugins/template/` | 禁用 | JobHandler / ReviewSectionProvider / CLI | 可复制的最小插件模板 |
+| `automation` | `plugins/automation/` | 默认禁用（清单 `enabled=false`，需显式启用） | API `/api/v1/scripts|tasks|runs`、页面 `/` `/scripts*` `/tasks*` `/runs*`、JobHandler `automation.argv`、UI nav | 脚本/任务/运行/调度领域入口 |
+| `review` | `plugins/review/` | 默认禁用（需显式启用） | 页面 `/periods*`（周期中心：本周期/时间线/补课；周期中心 Tab 含周计划/周总结）与旧 `/planner*` `/summaries*`、设置页 `/settings/periods`（多年块/边界归属/复盘节奏，admin only）、CLI `review` / `metrics`（`metrics set`）`/ `verify-week`、UI nav（周期）、UI `settings_section`（周期） | 周期复盘领域入口；领域服务仍在 `task_center.services.planner*`/`periods`/`reviews` 等 |
+| `capture` | `plugins/capture/` | 默认禁用（需显式启用） | 真实收件箱页面 `/capture`、API `/api/v1/plugins/capture/info`、JobHandler `capture.poll`、UI nav（收件箱） | 捕获/收件箱领域插件：捕获 CRUD/归档/关联周期/转证据，AI 分类建议由 P4B 工作流提供（不自动改写）；捕获/证据领域服务仍在内核 `services.captures` 等 |
+| `assistant` | `plugins/assistant/` | 默认禁用（需显式启用） | 页面 `/assistant`（说明页）、`/ai/audit`（AI 状态/审计/反馈页）、API `/api/v1/plugins/assistant/info`、UI nav（助手） | AI 助手插件：AI Gateway 与工作流由内核 `task_center.ai_gateway` + `services/ai_workflows.py` 提供，插件不直接调用真实 AI |
+| `garmin` | `plugins/garmin/` | 默认禁用（需显式启用） | CLI `health`（`append`/`clean-markers`/`runs`/`register-fetch-task`）、`ReviewSectionProvider` (`garmin.health`) | 个人/集成插件：Garmin 健康/跑步 CLI 与周总结健康区块；禁用后 CLI 消失、周总结无健康行 |
+| `health-review` | `plugins/health-review/` | 默认禁用（需显式启用） | `ReviewSectionProvider` (`garmin.health`) | 独立旧布局/兼容区块；当发现 `garmin` 插件（启用或禁用）时让位不注册，仅在仅有该插件的旧布局/测试中注册 |
+| `visuals` | `plugins/visuals/` | 默认禁用（需显式启用） | 页面/路由 `/visuals`、`POST /visuals/refresh`、`/visuals/image/{path}`、UI nav（可视化） | 个人插件：周数据可视化（可选 imagekit 外部工具） |
+| `tech-radar` | `plugins/tech-radar/` | 默认禁用（需显式启用） | 页面 `/results` `/links` `/l/{id}`、API `POST|GET /api/v1/links`、CLI `tech-radar`、UI nav（最新结果/链接） | 个人/集成插件：技术雷达结果与链接代理；抓取脚本仍在 `scripts/` 独立运行 |
+| `example` | `plugins/example/` | 默认禁用 | JobHandler / ReviewSectionProvider / CLI / API / UI nav / Event | 可加载示例 |
+| `template` | `plugins/template/` | 默认禁用 | JobHandler / ReviewSectionProvider / CLI | 可复制的最小插件模板 |
 
-`automation` / `review` / `capture` / `assistant`（core 仓库默认启用的一方通用插件）与 `garmin` / `health-review` / `visuals` / `tech-radar`（个人/集成插件，可禁用/卸载）均由项目根 `plugins/` 发现并加载：
+**默认禁用策略（issue #3 起）**：仓库内全部内置/示例/模板插件清单均为 `enabled = false`；首次安装默认全部禁用，由管理员在设置页 `/settings/plugins` 热启用或 `task-center plugin enable <id>` 显式启用（无批量开启）。`plugins-state.json` 的 `plugins` 布尔状态优先级最高（见 §7）。README 中「一方通用插件 / 内置个人插件」描述的是**仓库随附、可由管理员启用的默认推荐集合**，不是首次安装即启用。
+
+`automation` / `review` / `capture` / `assistant`（仓库随附的一方通用插件，默认禁用、需显式启用）与 `garmin` / `health-review` / `visuals` / `tech-radar`（个人/集成插件，可启用/禁用/卸载）均由项目根 `plugins/` 发现并加载：
 
 - **`automation`**：`/scripts*` `/tasks*` `/runs*` 页面、`/api/v1/scripts|tasks|runs`、`automation.argv` JobHandler 与导航（脚本/任务/运行记录）。禁用后这些页面/API 404，但核心登录/health/links/requests/deliveries 等仍正常；automation 的 Task/周计划链接与导航在 review 禁用时仍工作。
 - **`review`**：`/periods*` 周期中心（`/periods` 本周期、`/periods?tab=timeline|catchup|planner|summaries` 303 跳转、`/periods/calendar` 时间线、`/periods/catchup` 补课、`/periods/{kind}/{key}` 复盘、收件箱入口）与旧 `/planner*` `/summaries*` 页面（周计划/周总结作为周期中心 Tab 复用旧 URL）、设置页 `/settings/periods`（多年块/边界归属/复盘节奏，admin only）、单一导航入口（周期）与设置 Tab（周期）、CLI `review`（`prepare`/`status`/`confirm`/`skip`）与 `metrics set`、`verify-week`。核心 `api/app.py` 不再定义或导入这些路由，`cli/main.py` 不再硬编码这些命令；启用时 URL/行为/owner 隔离与旧测试完全不变。禁用后核心启动、登录、health、plugins、requests、deliveries、automation 正常，`/periods*` `/planner*` `/summaries*` `/settings/periods` 返回 404，导航不显示「周期」、设置页无「周期」Tab（`/settings` 仍可访问并显示空态），`review`/`metrics`/`verify-week` CLI 命令消失；重新启用即恢复。领域服务 `task_center.services.planner*` 保留在 core 供兼容导入与 `planner_summaries` 使用（`ReviewSectionProvider` 聚合仍由 kernel SPI `task_center.review_sections` 提供，健康区块仍参与周总结）。
@@ -237,6 +241,8 @@ task-center plugin enable review        # 恢复
 **核心无 review/capture/assistant/个人插件也可启动**：去掉这些插件目录或禁用后，核心仍能启动并完成登录/health/plugins/requests/deliveries/automation；相应页面 404、导航与 CLI 命令消失。
 
 ### 示例与模板
+
+> 从模板到上线的完整步骤（清单字段现状、`ctx.config` 注意点、钩子对照表、降级/协作约定、测试示例）见 [docs/plugin-dev-guide.md](plugin-dev-guide.md)；流程视角见 [docs/flows.md](flows.md)。
 
 仓库 `plugins/example/` 是可加载示例（默认禁用）：`plugin.toml` + `plugin.py`，演示注册 JobHandler、ReviewSectionProvider、CLI 命令、API 路由、UI nav slot 与事件订阅。
 
@@ -298,8 +304,8 @@ class Plugin:
 
 ## 10. 边界（当前不做）
 
-- 当前三方分类：内核（SPI/运行时/调度/DB/AI Gateway/审计等）；core 仓库默认启用的一方通用插件（`automation` / `review` / `capture` / `assistant`）；个人/集成插件（`garmin` / `health-review` / `visuals` / `tech-radar`，可禁用/卸载，不影响核心启动）。不存在尚未迁出的个人运行时模块（`scripts/` 下的外部抓取工具仍可独立运行，不由服务核心导入）；
-- 不提供 Web 插件安装/上传，不宣称沙箱或权限隔离；
+- 当前三方分类：内核（SPI/运行时/调度/DB/AI Gateway/审计等）；core 仓库随附的一方通用插件（`automation` / `review` / `capture` / `assistant`，默认禁用、由管理员显式启用）；个人/集成插件（`garmin` / `health-review` / `visuals` / `tech-radar`，可启用/禁用/卸载，不影响核心启动）。不存在尚未迁出的个人运行时模块（`scripts/` 下的外部抓取工具仍可独立运行，不由服务核心导入）；
+- 不提供 Web 插件安装/上传，不宣称沙箱或权限隔离；插件间协作的 `provides`/`consumes` 字段尚未实现（当前靠 id 约定、事件与公开服务）；
 - 文件中心（内核，非插件）：侧边栏单一「文件中心」入口（`/artifacts` 文件 Tab + `/uploads` 上传 Tab），上传支持文档格式 `.md/.markdown/.txt/.docx/.xlsx/.pptx/.pdf/.csv/.json/.html/.htm/.xml`（Markdown 渲染，其他文本只读预览，二进制仅保存/下载）；
 - `async register` 仅 best-effort 调度，推荐同步注册；复杂初始化应在首次使用或事件回调中完成；
 - 发现/加载失败只禁用并记录，在 `doctor` 提示。

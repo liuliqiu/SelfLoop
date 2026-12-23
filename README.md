@@ -5,7 +5,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 - **当前版本**：`v0.5.0`（包发行名 `task-center`、Python 模块 `task_center`、CLI `task-center`、URL 路径与配置键保持兼容，**不重命名**）。
 - **测试**：当前 **904 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
 - **许可证**：MIT（见 [LICENSE](LICENSE) 与 [docs/open-source-scope.md](docs/open-source-scope.md)）。
-- **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-007`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)），插件见 [docs/plugins.md](docs/plugins.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
+- **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-007`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)），插件见 [docs/plugins.md](docs/plugins.md)，流程见 [docs/flows.md](docs/flows.md)，开发者路径见 [docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
 - **旧名兼容**：旧 Task Center 的包名/CLI `task-center`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
 
 ## 当前功能总览
@@ -22,10 +22,11 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 ### 插件运行时与内置插件（P2A–P2D, P5A）
 
 - 运行时 `task_center.plugin_runtime`：从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现、校验清单、依赖排序、加载、启停、失败隔离；贡献点含 `JobHandler`、`ReviewSectionProvider`、`AITool`、`PromptProvider`、`APIRoute`、`CLICommand`、`UISlot`、事件订阅、迁移登记（`plugin_migrations`）。CLI：`task-center plugin list|info|enable|disable`；`doctor` 提示插件状态。
-- **一方通用插件（core 仓库、默认启用）**：`automation`（脚本/任务/运行/调度页面与 API、`automation.argv` JobHandler）、`review`（`/periods*` 周期首页/复盘/收件箱/日历/补课页面、`/planner*` `/summaries*`、`review` / `metrics` / `verify-week` CLI、导航）、`capture`（收件箱 `/capture` 与捕获/归档/转证据入口、`capture.poll` JobHandler）、`assistant`（`/assistant` 说明页、`/ai/audit` 审计与反馈页、info API）。
-- **内置个人/集成插件（默认启用、完全可选）**：`garmin`（`health` CLI：`append` / `clean-markers` / `runs` / `register-fetch-task`，并贡献周总结健康区块）、`health-review`（独立健康区块插件；当 `garmin` 存在时让位，仅保留旧布局/测试兼容）、`visuals`（`/visuals*` 页面与图片路由、导航）、`tech-radar`（`/results` `/links` `/l/{id}`、`/api/v1/links`、`tech-radar` CLI、导航）。
+- **默认禁用策略**：仓库随附的全部内置/示例/模板插件清单 `enabled = false`，首次安装默认全部禁用；由管理员在 `/settings/plugins` 热启用或 `task-center plugin enable <id>` 显式启用（无批量开启；`<data_dir>/plugins-state.json` 优先级最高，见 [docs/plugins.md](docs/plugins.md)）。下列「一方通用」/「个人/集成」是仓库随附、可由管理员启用的默认推荐集合。
+- **一方通用插件（core 仓库随附、默认禁用、可显式启用）**：`automation`（脚本/任务/运行/调度页面与 API、`automation.argv` JobHandler）、`review`（`/periods*` 周期首页/复盘/收件箱/日历/补课页面、`/planner*` `/summaries*`、`review` / `metrics` / `verify-week` CLI、导航）、`capture`（收件箱 `/capture` 与捕获/归档/转证据入口、`capture.poll` JobHandler）、`assistant`（`/assistant` 说明页、`/ai/audit` 审计与反馈页、info API）。
+- **内置个人/集成插件（随附、默认禁用、完全可选）**：`garmin`（`health` CLI：`append` / `clean-markers` / `runs` / `register-fetch-task`，并贡献周总结健康区块）、`health-review`（独立健康区块插件；当 `garmin` 存在时让位，仅保留旧布局/测试兼容）、`visuals`（`/visuals*` 页面与图片路由、导航）、`tech-radar`（`/results` `/links` `/l/{id}`、`/api/v1/links`、`tech-radar` CLI、导航）。
 - **示例与模板（默认禁用）**：`plugins/example/`（JobHandler/ReviewSectionProvider/CLI/API/UI/Event 全量演示）、`plugins/template/`（可复制最小模板）。
-- 禁用：`[plugins] disabled = [...]` 或 `task-center plugin disable <id>`（写入 `<data_dir>/plugins-state.json`，重启生效）；禁用后相关页面 404、导航/CLI/API 撤销，核心仍可启动。
+- 启停：`/settings/plugins`（仅 admin，热生效）；或 `task-center plugin enable|disable <id>`（写入 `<data_dir>/plugins-state.json`，重启/下次创建 app 生效）；或 `[plugins] enabled/disabled` 配置。禁用后相关页面 404、导航/CLI/API 撤销，核心仍可启动。
 - **插件非沙箱**：进程内插件是受信任代码，`capabilities` 仅用于展示/审计；Web 不提供任意安装，只安装可信插件。
 
 ### 周期复盘与捕获（P3A/P3B）
@@ -283,12 +284,13 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 
 ## 插件开发
 
-见 [docs/plugins.md](docs/plugins.md)（事实来源）。
-
+- 入门路径：[docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)（从模板到上线：清单字段现状、`register(ctx)`、`config_schema`/`ctx.config`、`settings_section`、钩子对照表、降级与协作约定、测试示例）。
+- 流程视角：[docs/flows.md](docs/flows.md)（六条主流程、Mermaid 全景/时序图、场景 → 贡献点决策表、流程术语 ↔ 代码符号对照表）。
+- 运行时与清单/贡献点/启停/失败隔离事实来源：[docs/plugins.md](docs/plugins.md)。
 - 最小可复制模板：[plugins/template/](plugins/template/)（默认禁用；复制到 `plugins/<my-plugin>/`、改 `plugin.toml` 后 `task-center plugin enable <my-plugin>`）。
-- 可加载示例：[plugins/example/](plugins/example/)（JobHandler / ReviewSectionProvider / CLI / API / UI / Event）。
+- 可加载示例：[plugins/example/](plugins/example/)（JobHandler / ReviewSectionProvider / CLI / API / UI / Event / `config_schema`）。
 - 内置插件清单与贡献点见 [docs/plugins.md](docs/plugins.md)；插件之间通过事件/贡献点/公开服务交互，不互相 import。
-- 进程内插件是受信任代码，**不宣称沙箱**，不要运行不受信任的插件。
+- 插件默认禁用（需管理员显式启用）；设置页仅 admin 可访问；进程内插件是受信任代码，**不宣称沙箱**，不要运行不受信任的插件。
 
 ## 测试与静态检查
 
@@ -307,9 +309,12 @@ CI（`.github/workflows/ci.yml`）在 Python 3.11 与 3.13 上执行相同命令
 - [CONTRIBUTING.md](CONTRIBUTING.md)：开发环境、测试/静态检查、插件开发、架构约束、PR 规范。
 - [PRIVACY.md](PRIVACY.md)：本地/自托管数据、AI 外发范围、密钥管理、审计与删除、备份。
 - [SECURITY.md](SECURITY.md)：漏洞报告、HTTPS 反向代理、session/CSRF/token、插件非沙箱、prompt 注入边界。
-- [docs/plugins.md](docs/plugins.md)：插件运行时、贡献点、内置插件、示例与模板。
+- [docs/flows.md](docs/flows.md)：六条主流程（启动与插件加载、周期与上卷、捕获→证据→周复盘、请求与投递、AI Gateway 与工作流、定时/Job）、Mermaid 全景/时序图、贡献点决策表与术语↔代码符号对照表。
+- [docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)：插件开发者从模板到上线、钩子对照表、配置/设置 Tab、降级与插件间协作约定。
+- [docs/plugins.md](docs/plugins.md)：插件运行时、清单字段、贡献点、内置插件、示例与模板（事实来源）。
 - [docs/ai-gateway.md](docs/ai-gateway.md)：AI Gateway 配置、profile、prompt/tool、审计/预算与 AI 工作流。
 - [docs/adr/](docs/adr/)：ADR-001 ~ ADR-007（领域边界、插件 SPI、边界决定与上卷、空间与隔离、认证与智能体、投递副本与请求、AI Gateway 与工作流）。
+- [docs/README.md](docs/README.md)：设计文档总索引（含新文档与旧 `docs/01`–`docs/21` 历史设计）。
 - [docs/migration-strategy.md](docs/migration-strategy.md)、[docs/open-source-scope.md](docs/open-source-scope.md)、[docs/glossary.md](docs/glossary.md)。
 - [examples/README.md](examples/README.md)：**全部虚构**的样例配置、捕获项与复盘 JSON（不含真实个人/健康/Garmin 数据）。
 - 历史设计（旧 Task Center）：[docs/README.md](docs/README.md) 索引 `docs/01`–`docs/21`；`docs/selfdev/` 为归档。
@@ -334,7 +339,7 @@ uv run task-center serve --no-open                   # 启用链接代理后重�
 ├── CONTRIBUTING.md / PRIVACY.md / SECURITY.md / LICENSE (MIT)
 ├── pyproject.toml / uv.lock
 ├── .github/workflows/ci.yml        # CI：ruff/mypy/pytest，Python 3.11 + 3.13
-├── docs/                           # ADR(001-007)、ai-gateway、plugins、迁移、术语、历史设计（selfdev 为归档）
+├── docs/                           # ADR(001-007)、flows、plugin-dev-guide、plugins、ai-gateway、迁移、术语、历史设计（selfdev 为归档）
 ├── plugins/                        # automation/review/capture/assistant + garmin/visuals/tech-radar/health-review + example/template
 ├── examples/                       # 虚构样例（配置、captures/review JSON）
 ├── scripts/                        # 技术雷达/健康等独立辅助工具

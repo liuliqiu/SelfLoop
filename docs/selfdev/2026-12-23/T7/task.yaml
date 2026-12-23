@@ -1,0 +1,53 @@
+id: selfdev-20261223-t7b-docs-flows-guide
+kind: docs
+difficulty: 3
+input: |
+  在 SelfLoop 实现 GitHub issue #7：新增 docs/flows.md、docs/plugin-dev-guide.md，并更新文档索引。最多 60 轮；读必要文件后尽快动手；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $1.8。**不要花大量轮次读文件：先快速读取必要结构后直接写文件，写完再跑验证。**
+
+  前置：当前 HEAD 4c6481a，已完成 #1-#6（用户/空间/Request-Delivery、插件运行时默认禁用+设置页热启停/账号/配置/模型、周期 Period/Review/Capture/Evidence/PlanItem/BoundaryDecision/rollup、AI Gateway+工作流、个人插件 garmin/health-review/visuals/tech-radar/automation/review/capture/assistant；测试 904+）。先读 README.md、docs/README.md、docs/plugins.md、docs/adr/ADR-001..007、docs/ai-gateway.md、docs/migration-strategy.md、plugins/*/plugin.toml、src/task_center/plugin_runtime.py、services/{periods,reviews,captures,rollup,requests,delivery,ai_workflows}.py、jobs.py、api/app.py 的必要片段，确保文档符号/流程/表名/URL 与实际实现一致，不编造未实现功能。**注意：#10/#11/#9/#14 等是后续 issue 尚未实现，不要写成已完成。**
+
+  需求（issue #7）：
+  1. 新增 `docs/flows.md`：
+     - 主线一句话 + 全景图（Mermaid）：周期(周/月/季/年/多年块) → 意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷。
+     - 每条流程固定格式：触发者 / 入口 URL 或事件/CLI / 调用的 service / 写哪些表 / 涉及插件 / 失败降级：
+       1. 启动与插件加载：create_app → PluginRuntime.load_all → lifespan apply_migrations → unload_all；设置页热启停与默认禁用策略（含 plugins-state.json/迁移）。
+       2. 周期生成与上卷：ensure_period_chain、rollup、BoundaryDecision、multi_year 完整覆盖。
+       3. 捕获 → 证据 → 周复盘：captures → reviews → ReviewSectionProvider 聚合 → 周总结/上卷；plan_items。
+       4. 请求与投递：Request pending→running→done/failed → Deliverable → Delivery 副本（独立单向/无写回/无需确认）。
+       5. AI Gateway 与 AI 工作流：预备/陪练/上卷/整理/计划建议/维护提醒 + 降级规则 + ai_invocations/预算/人工确认。
+       6. 定时/Job：JobHandler 调度、错过宽限、失败隔离（automation.argv、capture.poll 等）。
+     - 至少 3 张 Mermaid 时序图：插件加载/卸载、周总结聚合、请求→交付。
+     - 「场景 → 该用什么贡献点」决策表（给插件开发者）。
+     - 「流程术语 ↔ 代码符号」对照表：Period/Review/Evidence/PlanItem/BoundaryDecision/Delivery/Request ↔ service 函数 / 表名 / URL。
+  2. 新增 `docs/plugin-dev-guide.md`：
+     - 阅读路径：docs/flows.md → docs/plugins.md → ADR-002 → plugins/template。
+     - 插件如何挂到流程上：流程步骤 × 贡献点 × 示例插件（review/garmin/capture/assistant/automation/tech-radar/visuals）。
+     - 从模板到上线：复制 plugins/template → 改 plugin.toml → plugin.py register(ctx) → plugin enable → plugin info → doctor → 测试 → 禁用/卸载验证；含 manifest 字段（entrypoint/config_schema/requires/provides/consumes 尚未实现要标明现状）/设置 Tab（settings_section）/配置（ctx.config）说明。
+     - 钩子对照表：register_job_handler / register_review_section_provider / register_api_router / register_api_route / register_cli_command / register_ui_slot / register_ai_tool / register_prompt / subscribe_event / migrations → 生效流程环节与测试示例文件。
+     - 降级与失败：提供方被禁用后消费方看到什么（无 section/无路由/无命令/无 nav）；订阅 plugin.loaded/unloaded 示例；失败隔离/错误诊断（plugin list/info/doctor/设置页）。
+     - 插件间协作约定：靠 id 约定（garmin.health、automation.argv）、requires、不要 import 其他插件模块；health-review 与 garmin 的兼容说明（现状）。
+     - 注意设置页仅 admin、插件非沙箱（仅可信代码）、默认禁用策略。
+  3. 更新现有文档：
+     - `docs/README.md`：阅读顺序加入 flows.md、plugin-dev-guide.md（放在合适位置，说明对象：用户/插件开发者/架构）。
+     - `README.md`「插件开发」/文档链接区引用两份新文档；检查 README 相关链接不重复/正确。
+     - `docs/plugins.md` 导语/相关章节指向 plugin-dev-guide.md 与 flows.md，避免内容矛盾。
+     - 如 docs 索引/测试有链接检查，确保所有相对链接文件存在；不需要改代码行为。
+  4. 验证：`uv run pytest -q`（至少相关 repo hygiene/docs 测试与全量，测试 904+ 全绿）、`uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 1.8
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

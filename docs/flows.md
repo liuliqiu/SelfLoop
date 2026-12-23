@@ -1,0 +1,401 @@
+# SelfLoop 流程总览（flows）
+
+> 适用范围：当前 HEAD 已实现的能力（P2 插件运行时、P3 周期/复盘/捕获/上卷、U4 请求与投递、P4 AI Gateway 与 AI 工作流、P5 个人插件抽离、设置中心热启停/配置/模型）。
+> 后续 issue 中规划的 `provides`/`consumes`、自动 AI 工具循环、跨空间显式授权、Web 插件安装、interval/condition 调度、通知/GC 等**尚未实现**，本页不把它们写成已完成能力。
+> 插件开发落地步骤见 [plugin-dev-guide.md](plugin-dev-guide.md)；插件运行时/清单/贡献点事实来源见 [plugins.md](plugins.md)；架构决策见 [adr/ADR-001](adr/ADR-001-domain-boundaries.md) ~ [adr/ADR-007](adr/ADR-007-ai-gateway-and-workflows.md)。
+
+## 0. 主线一句话与全景
+
+**主线一句话**：SelfLoop 以 `Period` 为聚合根，把「周期（周/月/季/年/多年块）→ 意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」串成闭环；插件通过贡献点接入各环节，AI Gateway 默认开启但未配置/关闭时结构化降级，个人/集成功能可禁用而不影响内核启动。
+
+```mermaid
+flowchart LR
+    P["周期 Period<br/>week / month / quarter / year / multi_year"] --> I["意图 Intent<br/>Review.intent"]
+    I --> C["捕获 Capture<br/>captures 收件箱"]
+    C --> PL["计划 PlanItem<br/>plan_items"]
+    PL --> E["执行 Execute<br/>自动化 Task → Run / 人工推进"]
+    E --> O["产出 Output / Artifact<br/>runs 结果 / uploads / links / 外部数据"]
+    O --> R["复盘 Review<br/>四栏 + Evidence + 周总结"]
+    R --> RU["上卷 Rollup<br/>rollup_plan / AI 草稿"]
+    RU --> P
+
+    subgraph K["内核（Kernel）"]
+        PG["AI Gateway<br/>profiles / prompts / tools / 预算 / ai_invocations"]
+        PR["PluginRuntime<br/>discover → load → register → unload"]
+        SCH["Scheduler + JobHandler<br/>task_schedules"]
+        REQ["Request → Deliverable → Delivery<br/>请求与投递副本"]
+    end
+
+    subgraph PL2["插件贡献点"]
+        RV["review：/periods* /planner* /summaries* + settings_section"]
+        CP["capture：/capture + capture.poll"]
+        GM["garmin：health CLI + garmin.health section"]
+        AU["assistant：/assistant /ai/audit"]
+        TR["tech-radar：/results /links /l/{id}"]
+        VS["visuals：/visuals*"]
+        AT["automation：/ /scripts /tasks /runs + automation.argv"]
+    end
+
+    PR --> PL2
+    RV -. 页面/CLI .-> R
+    CP -. 收件箱 .-> C
+    GM -. ReviewSectionProvider .-> R
+    PL -. 计划项 .-> PL
+    AT -. Job 执行 .-> E
+    PG -. AI 草稿/建议（人工采纳才写人写字段） .-> R
+    PG -. 分类建议 .-> C
+    PG -. 上卷草稿 .-> RU
+    REQ -. 交付副本 .-> O
+```
+
+> 读图说明：箭头表示**数据/流程方向**，虚线表示插件或内核能力对该环节的贡献；AI 永不静默改写人写字段（`intent`/`input_summary`/`output_text`/`change_did`/`change_self`/`next_steps`）。
+
+---
+
+## 1. 启动与插件加载
+
+**触发者**：进程启动（`task-center serve` / ASGI `create_app`）、CLI 命令（`task-center plugin ...`、`doctor`、`review ...` 等惰性加载启用插件）、管理员在设置页热启停。
+**入口**：`create_app(config)`（`src/task_center/api/app.py`）、`PluginRuntime.load_all()`、lifespan、`/settings/plugins`、`/settings/plugins/{plugin_id}/{enable|disable}`、CLI `task-center plugin list|info|enable|disable`。
+**调用的 service/模块**：
+- `task_center.config.load_config`（读取 `task-center.toml`，合并 `<data_dir>/plugins-state.json` 的 `configs` 与 `plugins` 状态覆盖）；
+- `task_center.api.app.create_app` → `PluginRuntime(config, app=app)` → `load_all()`；
+- `task_center.plugins.PluginRegistry.discover/recompute`、`is_plugin_enabled`、`set_plugin_enabled`；
+- `task_center.plugin_runtime.PluginRuntime._load_record / enable_plugin / disable_plugin / unload_all / apply_migrations`；
+- `task_center.jobs`、`task_center.review_sections`、`task_center.tool_registry`、`task_center.prompt_registry`、`task_center.services.events`。
+
+**写哪些表/文件**：
+- 启动迁移登记：`plugin_migrations(plugin_id, version, applied_at, note)`（`apply_migrations` 幂等写入；`create_all` 自动建表，不提升 `schema_version`）；
+- 启停/配置持久化：`<data_dir>/plugins-state.json`（`{"plugins": {"<id>": true|false}, "configs": {"<id>": {...}}}`；旧格式 `{"plugins": {...}}` 或裸 `{id: bool}` 兼容读取，原子替换写入；**不重写 `task-center.toml`**）；
+- 其它初始化：DB 打开、执行器/调度器启动、设置中心账号/模型写入 `users`/`api_tokens`/`sessions`（账号 Tab）与 `<data_dir>/ai-config.json`（模型 Tab）。
+
+**涉及插件**：全部发现到的插件（项目根 `plugins/<id>/plugin.toml`、`plugins/*.toml`、entry points `task_center.plugins`）；内置 `automation`/`review`/`capture`/`assistant` 与个人/集成 `garmin`/`health-review`/`visuals`/`tech-radar`，示例/模板 `example`/`template`。
+
+**默认禁用策略（现状）**：
+- 所有内置插件清单均为 `enabled = false`，**首次安装默认全部禁用**，需管理员显式启用（`task-center plugin enable <id>` 写 `plugins-state.json`，或在 `/settings/plugins` 热启用；CLI `plugin list` 输出 `default_disabled_policy: true`）。
+- 启用判定优先级（`plugins.is_plugin_enabled`）：`plugins-state.json` 的 `state_overrides`（最高） > `[plugins.<id>].enabled` > `[plugins] disabled` 黑名单 > `[plugins] enabled` 白名单 > 清单 `enabled` 默认值。
+- 热启停（设置页 `/settings/plugins`，仅 admin + CSRF）：`POST /settings/plugins/{id}/enable` → `runtime.enable_plugin` 持久化并热加载（含启用的依赖方、刷新周卡片/首页）；`POST /settings/plugins/{id}/disable` → `runtime.disable_plugin` 先卸载已加载的依赖方再卸载自身，返回受影响 id 列表；失败隔离（加载失败置 `error` 并记录 `error`，可重试；不拖垮核心）。
+- CLI `task-center plugin enable|disable` 写同一状态文件，对新进程/下次创建 app 生效；运行中的服务用设置页热启停（或重启）。
+
+**失败降级**：
+- 清单非法/TOML 语法错误/模块导入失败/`register` 抛错/依赖缺失、被禁用、版本不满足或成环：记录到 `runtime.errors()`，该插件置 `error` 并被禁用，其它插件与核心照常启动；
+- `apply_migrations` 单插件失败：记录错误、回滚该插件贡献并置 `error`，保留旧数据；
+- 重复贡献（JobHandler/CLI/ReviewSectionProvider/UI slot/AITool/Prompt 冲突）：记录贡献错误并跳过，不抛异常拖垮插件；
+- 启动期间发现但被禁用/失败插件声明的 `job_handlers`（如 `automation.argv`）会移除内核兼容 fallback handler（`_suppress_disabled_defaults`）；
+- 事件订阅回调异常：捕获记录到 `EventBus.errors()`，继续通知其余订阅者。
+
+**时序图：插件加载/卸载**
+
+```mermaid
+sequenceDiagram
+    participant Caller as 进程/测试
+    participant App as create_app(app.py)
+    participant RT as PluginRuntime
+    participant Reg as PluginRegistry
+    participant Plugin as plugins/<id>/plugin.py
+    participant Bus as EventBus
+    participant DB as Database(plugin_migrations)
+
+    Caller->>App: create_app(config)
+    App->>RT: PluginRuntime(config, app=app)
+    RT->>RT: 合并 plugins-state.json 的 state/configs
+    App->>RT: load_all()
+    RT->>Reg: discover()（plugins/ 目录 + entry points）
+    Reg-->>RT: 校验清单/依赖排序/启用状态（失败隔离）
+    loop 每个 status=enabled 的插件（依赖优先）
+        RT->>RT: declare_migration(manifest.version, "manifest version")
+        RT->>Plugin: 导入入口并实例化
+        RT->>Plugin: register(ctx)
+        Plugin->>RT: register_job_handler / review_section_provider / api_router / cli / ui_slot / ai_tool / prompt / subscribe_event / migration
+        RT->>Bus: emit plugin.loaded {plugin_id, version}
+    end
+    App->>App: 安装内核 fallback dashboard（无插件拥有 GET / 时）+ week card 装配
+
+    Caller->>App: lifespan 进入
+    App->>DB: Database.open(config)
+    App->>RT: database = db
+    RT->>DB: apply_migrations(db)（幂等 insert plugin_migrations）
+    App->>App: SchedulerManager.start()（若 scheduler.enabled）
+    App-->>Caller: yield（服务就绪；/health 等可用）
+
+    Note over App,Plugin: 运行中管理员热启停（/settings/plugins/{id}/enable|disable）
+    App->>RT: enable_plugin/disable_plugin
+    RT->>Plugin: register(ctx) / unload()/shutdown()
+    RT->>RT: 撤销/重建 API 路由、CLI、UI slot、JobHandler、review provider、AI 工具/prompt、事件订阅
+    RT->>Bus: emit plugin.loaded / plugin.unloaded
+
+    Caller->>App: 关闭（lifespan finally）
+    App->>RT: unload_all()
+    RT->>Plugin: unload()/shutdown()（逐个）
+    RT->>Bus: emit plugin.unloaded
+    App->>App: scheduler.stop() → executor.stop() → database.close()
+```
+
+---
+
+## 2. 周期生成与上卷
+
+**触发者**：用户访问周期中心/时间线/复盘页/补课页、管理员在 `/settings/periods` 新建/删除多年块或设置边界归属；CLI `review prepare|confirm|skip`、`review status`；AI 调用准备/上卷；适配旧数据。
+**入口**：
+- 页面（`review` 插件，默认需启用）：`/periods`（本周期）、`/periods/calendar`（时间线与周期列表）、`/periods/catchup`（补课）、`/periods/{kind}/{key}`（复盘/上卷页）、`/settings/periods`（多年块/边界归属/复盘节奏，admin only）、旧 `/planner*` `/summaries*`；
+- JSON API（内核 `period_routes.py`，前缀 `/api/v1`）：`POST /periods`、`GET /periods`、`GET /periods/{period_id}`、`POST /periods/{period_id}/close`、`PUT|POST /boundary-decisions`、`GET /boundary-decisions`、`DELETE /boundary-decisions/{decision_id}`、`POST /boundary-decisions/reset`、`GET /rollups/{period_id}`、`POST /rollups/{period_id}/regenerate`、`POST /periods/adapt-legacy`；
+- CLI：`task-center review prepare|status|confirm|skip`（`review` 插件）。
+
+**调用的 service**：
+- `services/review_cadence.ensure_period_chain(db, kind, key)`：按 `multi_year → year → quarter → month → week` 链幂等补全父周期，逐个调用 `services/periods.ensure_period`；
+- `services/periods.ensure_period`（周/月/季/年/多年块 key 解析、默认父子关系；`year` 完整落在某个 `multi_year` 块内时挂到该块）、`list_periods`、`get_period_by_key`、`set_period_status/close_period/archive_period`、`delete_multi_year_period`（有复盘/关联数据时拒绝并提示）、`period_breadcrumb`；
+- `services/periods.set_boundary_decision / get_boundary_decision / list_boundary_decisions / delete_boundary_decision / delete_boundary_decision_by_id`（`history` 追加保留旧决定，删除即回到默认）；
+- `services/rollup.rollup_plan(db, parent_period_id)`：枚举子周期槽位并按 `BoundaryDecision`/默认归属唯一归属（不做 50/50 拆分）；计算覆盖率、缺口、`incomplete`（多年块边界年份）与 `stale`（父复盘记录的子复盘 `updated_at/status` 与当前不一致）；
+- `services/rollup.generate_rollup_draft / regenerate_rollup`（P3A 规则拼接，`source="rollup_rules"`）与 `services/ai_workflows.generate_rollup_draft`（AI 草稿 + 规则回退，见 §5）；
+- `services/period_migration.adapt_legacy`（只读 `planner_*` → 写 `periods`/`reviews`/`plan_items`，幂等；`apply=False` 为 dry-run）。
+
+**写哪些表**：`periods`（周期容器与父子关系，`config` 存多年块 `length`/`anchor_date`）、`reviews`（父复盘草稿/人工确认内容与 `ai_meta.rollup`）、`boundary_decisions`（归属决定与 `history`）；适配旧数据还会写 `plan_items`/`reviews`（旧表只读不改）。
+
+**涉及插件**：`review`（`/periods*`、`/periods/calendar`、`/periods/catchup`、`/settings/periods` 与 `review`/`metrics`/`verify-week` CLI）；领域服务在 kernel `task_center.services.{periods,reviews,rollup,review_cadence,planner*}`；`ai_workflows` 经内核 AI Gateway（`assistant` 页面只读展示）。
+
+**关键规则与失败降级**：
+- 周期 kind：`week`（ISO 周 `2026-W51`）、`month`（`2026-12`）、`quarter`（`2026-Q4`）、`year`（`2026`）、`multi_year`（`2026-2030`，长度 3/4/5，默认 5，锚点可非 1 月 1 日，结束 = 锚点 + n 年 - 1 天）；
+- 默认归属：`week→month` 周一所在月（`prev`/`next` 可覆盖）；`month→quarter` 起始月所在季；`quarter→year` 起始年；`multi_year` 只汇总**完整包含**的年份，边界年份进入 `incomplete`（不静默计入/丢弃）；
+- 覆盖率：分母 = 归属到父周期且**已存在**的子周期数；分子 = 其中复盘状态 `confirmed` 的数量；`skipped` 计入分母不计入分子；缺失槽位为 `gaps`（`missing_period`/`missing_review`/`unconfirmed`/`skipped`）；
+- 只汇总已确认子复盘；父复盘已 `confirmed` 时 AI/规则上卷不自动改写（返回 `reason=parent_confirmed`，标记可能过期）；人写字段不被静默覆盖（AI 只写空字段并记 `ai_meta`）；
+- 输入非法/越权：`ValidationError`/`NotFoundError`/`ForbiddenError`（页面渲染错误页或 303 回带错误信息；API 返回对应 4xx）；
+- `review` 插件被禁用/加载失败：`/periods*`、`/settings/periods` 路由撤销（404）、导航/设置 Tab/CLI 消失，周期领域服务与内核 API 仍在，核心启动不受影响；重新启用恢复。
+
+---
+
+## 3. 捕获 → 证据 → 周复盘（含 plan_items 与周总结）
+
+**触发者**：用户在 `/periods` 快速捕获或 `/capture` 收件箱录入/编辑/归档/关联周期/转证据；在复盘页添加证据、填写四栏并确认/跳过；在补课页批量预备/确认/跳过；在旧 `/planner*` 维护计划项/周计划，在旧 `/summaries` 生成周总结；CLI `review ...`；AI 分类/预备/计划建议（人工采纳）。
+**入口**：
+- 页面：`/periods`（快速捕获表单 `POST /periods/captures`）、`/capture`（`capture` 插件：创建/编辑/归档/关联周期/转证据/AI 分类建议）、`/periods/{kind}/{key}`（保存/确认/跳过/证据/计划项/AI 按钮/上卷）、`/periods/catchup`（批量预备/确认/跳过）、`/planner*` `/summaries*`（`review` 插件，旧版周计划/周总结）、`/capture/{id}/evidence`；
+- JSON API（`/api/v1`）：`POST|GET /captures`、`GET /captures/inbox`、`GET|PUT|DELETE /captures/{id}`、`POST|GET /plan-items`、`GET|PUT|DELETE /plan-items/{id}`、`GET|POST /periods/{period_id}/review`、`GET|PUT /reviews/{review_id}`、`POST /reviews/{review_id}/confirm|skip`、`GET|POST /reviews/{review_id}/evidence`、`DELETE /evidence/{evidence_id}`、`POST /periods/{period_id}/close`；
+- CLI：`task-center review prepare|status|confirm|skip`（`review` 插件）。
+
+**调用的 service**：
+- `services/captures.create_capture / update_capture / archive_capture / link_capture / list_captures / inbox / delete_capture`（`source ∈ manual/link/text/file/run/upload/health/other`；状态 `inbox/linked/archived`）；
+- `services/period_actions.create_capture_from_form / assert_write_space / resolve_target / review_items_for_capture`；
+- `services/captures.create_plan_item / update_plan_item / list_plan_items / delete_plan_item`（状态 `open/done/partial/dropped`，可关联 `period_id`）；
+- `services/reviews.get_or_create_review / save_review / confirm_review / skip_review`（四栏 + `intent` + `next_steps`；状态 `draft/confirmed/skipped`；确认时把 capture 来源证据的 `text_snapshot` 冻结为最新文本）；
+- `services/reviews.add_evidence / list_evidence / delete_evidence`（角色 `input/output/change`；来源类型 `capture/artifact/run/link/upload/health/other`；保存 `text_snapshot`，capture 来源可自动快照）；
+- `services/review_cadence.prepare_week_review / prepare_weeks / week_catchup_entries / confirm_weeks / skip_weeks / week_rhythm`（`skipped` 不惩罚、不断签；`GRACE_DAYS=3`）；
+- `services/planner_summaries.generate_weekly_summary`（旧 `/summaries` 周总结：通过 `review_sections.collect_review_sections(ReviewContext)` 聚合插件贡献区块，再渲染为周总结内容；`strip_review_sections` 用于父总结/追加时剥离插件管理区块）；`services/planner` / `planner_metrics` 仍供旧 `/planner*`/`/summaries*` 与兼容导入使用；
+- `task_center.review_sections`：`ReviewSection(id, title, content, order, source_refs, allow_ai_rewrite)`、`ReviewContext(week, start, end, config, data_dir, payload, entries, metrics)`、`collect_review_sections`（按 `order` 排序、异常隔离跳过）。
+
+**写哪些表**：`captures`、`evidence`、`reviews`、`plan_items`、`periods`（`ensure_period`/链）；旧 `/planner` `/summaries` 写旧 `planner_entries`/`planner_summaries`/`planner_meta`（保留兼容，不迁移新表，除非显式 `POST /api/v1/periods/adapt-legacy`）。
+
+**涉及插件**：`capture`（`/capture`、`/api/v1/plugins/capture/info`、`capture.poll`、导航）；`review`（`/periods*`、`/planner*`、`/summaries*`、`review`/`metrics`/`verify-week` CLI、导航、设置 Tab）；`garmin`（`health` CLI + `garmin.health` `ReviewSectionProvider`，参与旧周总结「本周数据」区块）；`health-review`（当 `garmin` 被发现时让位不注册，仅在无 `garmin` 的旧布局/测试中注册同一 provider）；`assistant`（`/ai/audit` 展示 AI 调用/反馈）。
+
+**失败降级**：
+- 捕获校验/越权/未找到返回 4xx，页面回显错误；无写权限的只读空间（如创建者查看 AI 空间）拒绝写入；
+- 补课/跳过：已确认或跳过不重复改写，跳过不计惩罚；
+- ReviewSectionProvider 抛异常：`collect_review_sections` 记录并跳过该 provider，周总结仍生成；无 provider 时 `## 本周数据` 仍在但无健康/跑步区块；
+- `garmin` 或 `health-review` 均禁用/卸载：`/summaries` 周总结无健康/跑步行，`health` CLI 消失，核心与复盘/捕获流程正常；
+- `capture` 插件禁用：`/capture` 404、导航隐藏、`capture.poll` 撤销；`POST /periods/captures`（review 插件贡献）与内核 API 仍在（领域服务在 core）；
+- `review` 插件禁用：周期/复盘页面与 CLI 消失，但内核 `reviews`/`captures`/`plan_items` API 仍在。
+
+**时序图：周总结聚合（旧 `/summaries` + 插件区块）**
+
+```mermaid
+sequenceDiagram
+    participant U as 用户/页面
+    participant RV as review 插件(/summaries)
+    participant PS as services.planner_summaries
+    participant RS as kernel review_sections
+    participant GM as garmin/health-review provider
+    participant DB as SQLite
+    participant AI as AI Gateway(可选)
+
+    U->>RV: GET /summaries 或 POST /summaries/generate-week
+    RV->>PS: ensure_previous_week_summary / generate_weekly_summary(db, config, start)
+    PS->>DB: list_week_entries / resolve_week_metrics（旧 planner_*）
+    PS->>RS: collect_review_sections(ReviewContext{week,start,end,data_dir,entries,metrics})
+    RS->>GM: await provider.section(ctx)
+    GM->>DB: 读取 owner 健康数据目录 weekly/<ISO周>.json
+    GM-->>RS: ReviewSection(id="garmin.health", content, order)
+    alt provider 抛异常
+        RS-->>PS: 记录日志并跳过该 provider（其余继续）
+    end
+    PS->>AI: 可选 AI 汇总（旧父总结/追加；失败则规则内容）
+    PS->>DB: 写 planner_summaries（source=cards 等）
+    PS-->>RV: summary dict
+    RV-->>U: 渲染 /summaries/{id}
+
+    Note over PS: 新周期模型：周复盘确认后由 rollup_plan / generate_rollup_draft 上卷到月/季/年/多年块
+```
+
+---
+
+## 4. 请求与投递（Request → Deliverable → Delivery）
+
+**触发者**：人类账号（向自己创建的智能体发请求、查看请求/投递、编辑/再次投递副本）；智能体通过 API token（或创建者页面操作）接单/交付/标记失败；人类之间可投递副本。
+**入口**：
+- 页面（内核 `api/app.py`）：`/agents`（智能体）、`/requests`（请求）、`/deliveries`（投递/副本），三页共用顶部三 Tab；`/deliveries/copy/{copy_id}/edit`、`POST /deliveries/copy/{copy_id}/redeliver`；创建/接收/交付/失败页面表单；
+- JSON API（`/api/v1`）：`POST|GET /agents`、`GET /agents/{id}`、`POST /agents/{id}/tokens`、`GET /agents/{id}/activity`、`POST|GET /requests`、`GET /requests/{id}`、`GET /me/requests`、`GET /me/requests/{id}`、`POST /me/requests/{id}/accept`、`POST /me/requests/{id}/deliver`、`POST /me/requests/{id}/fail`、`GET /me/deliverables`、`GET /me/activity`、`GET /deliverables`、`GET /deliverables/{id}`、`GET|POST /deliveries`、`GET /deliveries/{id}`、`GET /copies`、`GET|PUT /copies/{id}`；
+- CLI：`task-center agent create|list`、`task-center request send|list|deliveries`、`task-center token create|list|revoke`；
+- 事件：`request.created`、`request.status_changed`、`request.delivered`、`delivery.created`（供插件订阅）。
+
+**调用的 service**：
+- `services/requests.create_agent/list_agents/get_agent/agent_activity/agent_overview`；
+- `services/requests.create_request`（仅 `type=human` 可发起；目标必须是该人类创建的活跃智能体；附件做快照存入 `requests.attachments`；状态 `pending`；发 `request.created`）；
+- `services/requests.accept_request`（`pending → running`，幂等；发 `request.status_changed`）、`fail_request`（`pending/running → failed`，`done` 不可再失败；发 `request.status_changed`）；
+- `services/requests.deliver_request`（要求请求处于 `pending/running`：写一条 `Deliverable` → 调 `delivery.deliver(actor=agent, source_owner=agent, target_owner=请求者, kind="request_result", source_ref={table: deliverables, id, request_id, owner_id})` → 把请求状态置 `done` 并写 `result_ref`（mask=`copy`，指向 `delivery_copies`）→ 发 `request.delivered`）；
+- `services/delivery.deliver`（`_check_target`：只能从自己的空间投递、目标活跃、不允许同空间；允许 人→自己的智能体、智能体→其创建者、人→人；写 `delivery_copies` 副本与 `deliveries` 记录，`origin` 保留来源/投递人/时间；发 `delivery.created`）、`deliver_upload`、`list_deliveries`、`list_copies`、`update_copy`（副本独立可改，不回流原件）。
+
+**写哪些表**：`users`（智能体账号/负责人 `created_by`）、`sessions`、`api_tokens`、`requests`、`deliverables`、`delivery_copies`、`deliveries`；文件类投递按目标空间复制文件（`deliver_upload`）。
+
+**涉及插件**：无插件贡献点；属于内核 U4 能力。插件可订阅 `request.*`/`delivery.created` 事件做扩展（如 `example` 插件示例订阅 `request.created`）；页面不依赖 `review`/`capture` 等插件。
+
+**关键约定与失败降级**：
+- 请求状态机：`pending → running → done / failed`；非法转换返回 409 `ConflictError`；已完成不能改失败；交付要求标题/内容非空、长度限制、无 NUL；
+- 投递副本**独立单向**：副本归接收者，修改不回流原件，原件更新不自动同步；无写回标记；**无需接收确认**；再次投递会新增 `delivery_copies` + `deliveries` 记录；`origin` 自带来源信息；
+- 可见性：人类只能看自己的空间与自己创建的智能体空间（只读）；其他人类（含 admin）不可读，越权返回 403/404；同空间投递被拒；目标非活跃被拒；AI 不能向人类/其他 AI 发起请求或写别人空间；
+- 失败隔离：请求/交付失败不自动回滚已写数据；`deliver_request` 校验失败不会把请求置 `done`；页面表单错误回显错误信息；API 统一 `{"error": {"code", "message"}}`；
+- 说明：当前没有后台自动执行/自动交付请求的守护逻辑，`accept`/`deliver`/`fail` 由智能体账号通过 API/页面/CLI 显式触发（自动工具循环等属于后续 issue，未实现）。
+
+**时序图：请求 → 交付（Request → Deliverable → Delivery 副本）**
+
+```mermaid
+sequenceDiagram
+    participant H as 人类账号(请求者)
+    participant API as 内核 API/页面
+    participant RQ as services.requests
+    participant DL as services.delivery
+    participant AG as 智能体账号(API token/页面)
+    participant DB as SQLite
+    participant Bus as EventBus
+
+    H->>API: POST /api/v1/requests {target_agent_id, instruction, attachments}
+    API->>RQ: create_request(db, config, actor=human, ...)
+    RQ->>DB: INSERT requests(status=pending, attachments=快照)
+    RQ->>Bus: emit request.created
+    RQ-->>H: request pending
+
+    AG->>API: POST /api/v1/me/requests/{id}/accept
+    API->>RQ: accept_request(...)
+    RQ->>DB: UPDATE requests status=running
+    RQ->>Bus: emit request.status_changed
+    AG-->>API: running
+
+    AG->>API: POST /api/v1/me/requests/{id}/deliver {title, body, type, data}
+    API->>RQ: deliver_request(db, actor=agent, ...)
+    RQ->>DB: INSERT deliverables(request_id, owner_id=agent, ai_generated=true, source=ai_request)
+    RQ->>DL: deliver(source_owner=agent, target_owner=human, source_ref=deliverable, kind=request_result)
+    DL->>DB: INSERT delivery_copies(owner_id=human, origin, source_ref) + deliveries(记录)
+    DL->>Bus: emit delivery.created
+    RQ->>DB: UPDATE requests status=done, result_ref={mask:copy, copy_id, delivery_id}
+    RQ->>Bus: emit request.delivered
+    RQ-->>H: request done + copy（/deliveries 可读可改，不回流原件）
+
+    opt 副本再次投递 / 人类之间投递
+        H->>API: POST /api/v1/deliveries {source_type: copy|upload|deliverable, target_owner, ...}
+        API->>DL: deliver / deliver_upload
+        DL->>DB: 新增 delivery_copies + deliveries（多条记录）
+    end
+
+    opt 失败分支
+        AG->>API: POST /api/v1/me/requests/{id}/fail
+        API->>RQ: fail_request(...)
+        RQ->>DB: UPDATE requests status=failed, message
+        RQ->>Bus: emit request.status_changed
+    end
+```
+
+---
+
+## 5. AI Gateway 与 AI 工作流
+
+**触发者**：用户在周期页/复盘页/收件箱页点击 AI 按钮（预备、陪练、上卷、分类、计划建议、维护扫描）；管理员在 `/settings/models` 配置模型；（周期首页在进入准备阶段时可惰性确保周草稿）；CLI `task-center ai ...` 与 `task-center review prepare`。
+**入口**：
+- AI Gateway 核心：`task_center.ai_gateway.AIGateway(config.ai, db=...)` 的 `invoke(prompt_id, variables, *, context, profile, response_schema, owner_id, actor_id, ...)`、`status()`、`list_ai_invocations`/`delete_ai_invocations`；
+- 工作流 API（`/api/v1`，`ai_workflow_routes.py`）：`POST /periods/{id}/ai/prepare`、`POST /reviews/{ref}/ai/prepare`、`POST /periods/{id}/ai/weekly-draft`、`POST /reviews/{id}/ai/coach`、`POST /reviews/{id}/ai/draft`（adopt/ignore）、`POST /periods/{id}/ai/rollup`、`POST /periods/{id}/ai/plan-suggest`、`GET /ai/suggestions`、`POST /ai/suggestions/{id}/adopt|ignore`、`POST /captures/ai/classify`、`POST /captures/{id}/ai/suggestion`、`POST /ai/maintenance/scan`、`GET|POST /ai/feedback`；以及 `GET /api/v1/ai/status|profiles|invocations`、`DELETE /api/v1/ai/invocations`；
+- 页面：`/periods`、`/periods/{kind}/{key}`、`/capture` 内 AI 按钮；`/ai/audit`（`assistant` 插件，AI 状态/审计/反馈）、`/assistant`（说明页）、`/settings/models`（admin，模型/预算/限流，保存 `<data_dir>/ai-config.json` 热生效）；
+- CLI：`task-center ai status|prompts|tools|invocations|purge`、`task-center review prepare`；`task-center doctor` 汇总 AI 状态。
+
+**调用的 service**：
+- `services/ai_workflows.prepare_review_draft` / `prepare_weekly_review` / `ensure_weekly_draft`（`review.draft`；生成独立 `review.ai_meta.ai_draft`，状态 `pending/accepted/ignored`；AI 不可用/关闭/失败回退规则草稿 `fallback=true`；人工 `adopt`（`reviews.decide_ai_draft`）才写入人写字段）；
+- `services/ai_workflows.coach`（`review.coach`；对话存 `review.ai_meta.coach_messages`，**从不写 `output_text`**；不可用返回结构化 `disabled/unavailable`，不阻塞人工复盘）；
+- `services/ai_workflows.generate_rollup_draft`（`rollup.draft`；只汇总已确认子复盘，覆盖率/缺口/来源写入 `ai_meta.rollup`；父复盘已确认不自动覆盖（需 `force`）；不可用回退规则草稿）与 `services/rollup.generate_rollup_draft`（纯规则 `rollup_rules`）；
+- `services/ai_workflows.classify_captures` / `decide_capture_suggestion`（`capture.classify`；只写建议到 `capture.meta.ai_suggestions`/`ai_suggestions`，不自动归档/删除/合并；人工 accept/ignore）；
+- `services/ai_workflows.suggest_plan` / `list_suggestions` / `adopt_plan_suggestions` / `ignore_suggestion`（`plan.suggest`；建议存 `ai_suggestions(kind=plan)`，只有显式人工 `adopt` 才调用 `captures.create_plan_item` 创建 `PlanItem`）；
+- `services/ai_workflows.maintenance_scan`（`maintenance.scan`；只读规则 + 可选 AI 摘要，结果存 `ai_suggestions(kind=maintenance)`，不改删业务数据：缺复盘/草稿未确认/陈旧捕获/重复链接/陈旧上卷等）；
+- `services/ai_workflows.record_feedback` / `list_feedback`（`ai_feedback`，`useful/not_useful`，关联 invocation/目标）；
+- `ai_gateway` + `ai_provider`（`openai` OpenAI-compatible / `mock`）+ `prompt_registry`（6 个内置版本化提示词：`review.draft`、`review.coach`、`rollup.draft`、`capture.classify`、`plan.suggest`、`maintenance.scan`；插件可 `register_prompt`）+ `tool_registry`（JSON schema/读写权限/写确认/审计；内置只读 `list_periods`、`get_review`、`get_captures`；插件可 `register_ai_tool`）+ `context_builder`（最小必要、来源引用、信任分级 `facts/user_text/ai_generated/untrusted`、untrusted 清洗、密钥脱敏、显式截断）。
+
+**写哪些表**：`ai_invocations`（每次调用审计：prompt/version、profile/provider/model、status/error_kind、tokens/cost、latency、source_refs、actor_id；**不存原始 prompt/response 文本**）、`ai_suggestions`（计划/维护/捕获建议，`kind/status/items/ai_meta`）、`ai_feedback`；工作流还会更新 `reviews`（`ai_meta.ai_draft/coach_messages/rollup`，人工采纳时写人写字段）、`captures.meta`（捕获分类建议）、`plan_items`（仅人工采纳计划建议时）；配置写 `<data_dir>/ai-config.json`（不含密钥）。
+
+**涉及插件**：`assistant`（`/assistant`、`/ai/audit`、`/ai/feedback`、info API、导航；不直接调用真实 AI）；`review`/`capture` 提供 AI 按钮页面与相关路由；插件可通过 `ctx.register_ai_tool` / `ctx.register_prompt` 贡献 AI 能力（禁用/卸载撤销，冲突隔离）；AI Gateway 本身是内核能力，不依赖任何插件启用。
+
+**降级规则（现状）**：
+- 默认开启（`[ai].enabled` 默认 `true`），但**未配置 `model` 或缺少对应 key 时不外发**：状态 `unconfigured`/`missing_key`，调用返回 `status=unavailable`；
+- 应急关闭：`[ai].enabled=false` 或 `TASK_CENTER_AI_ENABLED=false` → `status=disabled`（仍记审计、不产生费用）；
+- 预算（`budget_usd`，按 owner 累计，0=不限）超限 `error_kind=budget_exceeded`；限流（`rate_limit_per_minute`）超限 `error_kind=rate_limited`；超时/网络/解析/结构化校验失败均结构化返回，可回退；
+- 工作流降级：周复盘预备与上卷草稿回退规则草稿（`fallback=true`）；陪练/分类/计划建议/维护扫描返回结构化 `disabled/unavailable`（计划建议/维护扫描仍有规则建议写入 `ai_suggestions`）；人工流程（编辑/确认/跳过/补课/计划项/手动分类）始终可用；
+- 人写字段保护：所有 AI 输出带 `ai_generated` 元数据；AI 只写独立 `ai_meta` 或建议表，人工显式采纳才写人写字段；
+- 配置优先级：环境变量（应急开关/覆盖）> `<data_dir>/ai-config.json`（设置页模型 Tab 保存并热生效）> `task-center.toml [ai]`/`[ai.profiles.*]` > 默认值；密钥只从环境变量读取（`api_key_env` 只存变量名，不落盘/不回显）。
+
+---
+
+## 6. 定时 / Job（Scheduler + JobHandler）
+
+**触发者**：`task-center serve` 运行中的进程内调度器（`scheduler.enabled=true`，默认 tick 5 秒、`batch_size=50`、`missed_grace_seconds=60`）；`automation` 插件负责脚本/任务/运行入口，Task 定时写入 `task_schedules`。
+**入口**：
+- 页面/API（`automation` 插件）：`/`（仪表盘）、`/scripts*`、`/tasks*`、`/runs*`；`/api/v1/scripts*`、`/api/v1/tasks*`、`/api/v1/runs*`、`POST /api/v1/commands/parse`；
+- 调度器内部：`SchedulerManager`（`src/task_center/scheduler/manager.py`）定时 tick；`task_center.jobs.JobHandlerRegistry`；`schedules.claim_due/advance_missed/record_success/record_error/disable_with_error/record_scheduled_success`；
+- 插件贡献：`ctx.register_job_handler(handler_id, handler)`（内置 `automation.argv` 由 `automation` 插件注册；`capture.poll` 由 `capture` 插件注册，当前为占位返回 `skipped`）。
+
+**调用的 service**：
+- `services.schedules.list_due / claim_due`（并发安全领取到期调度）；`handler_id_for_schedule(schedule)` 取 handler id（schedule 可选 `handler_id` 属性，缺省 `automation.argv`）；
+- `AutomationArgvJobHandler`（`services/automation_jobs.py`）：若任务已有排队/运行中的 Run 则返回 `skipped`（`active_run`）；否则调用 `runs.create_run(..., requested_from="schedule", confirm_dangerous=ctx.allow_dangerous)` 创建 Run；执行器/调度器按现有运行生命周期执行；
+- `JobResult(status ∈ success/skipped/error, outcome, run_id, message, disable_schedule)`；
+- `schedules.record_scheduled_success`（成功策略：任务成功后暂停到次月第一次触发，`success_policy=keep` 保持）；
+- 失败隔离路径：未知 handler / cron 计算失败 / 任务或脚本不存在或已归档 → `disable_with_error` 停用调度；`QueueFullError` → `record_error`（保留调度）；`ConflictError/ValidationError` → `disable_with_error`；`skipped` → 记 `last_error` 不计数成功；`error` → 按 `disable_schedule` 停用或仅记录；handler 抛任意异常由 tick 捕获，记录「调度内部错误，本次运行未创建」，不拖垮其它调度。
+
+**写哪些表**：`task_schedules`（`next_run_at`/`last_fire_at`/`last_error`/`enabled`/`success_policy`）、`runs`（由 `automation.argv` 创建，`requested_from="schedule"`）、`scripts`/`tasks`（只读校验）、`logs`（运行日志文件，非 DB）；`plugin_migrations`/`plugins-state.json` 不参与调度 tick。
+
+**错过宽限**：tick 计算 `late_seconds = now - next_run_at`；超过 `missed_grace_seconds` 时调用 `advance_missed` 把 `next_run_at` 推进到下一次并在 `last_error` 记录「错过计划时间…本次未运行」，**不补跑**（`result.skipped += 1`）；同任务运行中跳过（`automation.argv` 返回 `skipped`）。
+
+**涉及插件**：`automation`（注册 `automation.argv`、页面/API/导航；禁用/卸载时其声明的 job handler 被内核移除，调度器遇到引用它的 schedule 会因未知 handler 停用并记录，不崩溃）；`capture`（注册 `capture.poll` 占位 handler；禁用/卸载后撤销；当前内核不会自动为 `capture.poll` 创建定时任务，尚无内置来源轮询实现）；插件自定义 handler 只需 `ctx.register_job_handler` 并在 `task_schedules` 中有对应触发（当前无 `handler_id` 列，schedule 对象可暴露 `handler_id` 属性；数据库 schema 未改）。
+
+**失败降级**：调度器 tick 内逐条隔离；单条异常/禁用不改写其它调度；`scheduler.enabled=false` 时调度器不启动（手动运行/页面仍可用，`automation` 插件提供）；`automation` 插件禁用时核心启动、登录、其它插件正常，`/scripts*` `/tasks*` `/runs*` 404、导航消失。
+
+---
+
+## 7. 「场景 → 该用什么贡献点」决策表（给插件开发者）
+
+| 你想做的事 / 场景 | 首选贡献点 | 注册 API | 参考实现与测试 |
+| --- | --- | --- | --- |
+| 给周期/复盘加页面或 JSON API | `APIRoute` / `APIRouter` | `ctx.register_api_router(router, prefix=...)` 或 `ctx.register_api_route(path, endpoint, methods=...)` | `plugins/review/plugin.py`、`plugins/capture/plugin.py`；`tests/unit/test_plugin_runtime.py`、`tests/api/test_settings_plugins.py` |
+| 增加侧边栏入口 | `UISlot("nav")` | `ctx.register_ui_slot("nav", {"title": "...", "href": "..."})` | `plugins/automation/plugin.py`、`plugins/visuals/plugin.py`；`tests/api/test_navigation.py` |
+| 增加管理员设置 Tab（多年块/边界/自定义设置） | `UISlot("settings_section")` + 自己的 admin 路由 | `ctx.register_ui_slot("settings_section", {"title": "周期", "href": "/settings/periods", "widget": "tab"})` | `plugins/review/plugin.py` + `plugins/review/settings_pages.py`；`tests/api/test_settings_pages.py` |
+| 给旧周总结「本周数据」等区块加一行/多行内容 | `ReviewSectionProvider` | `ctx.register_review_section_provider(provider)`（实现 `async def section(ctx) -> ReviewSection \| list[...] \| None`） | `plugins/garmin/plugin.py`、`plugins/health-review/plugin.py`；`tests/unit/test_review_sections.py`、`tests/unit/test_personal_plugins.py` |
+| 定时执行自己的逻辑（轮询/抓取/提醒） | `JobHandler` | `ctx.register_job_handler("my.handler", handler)`（`async def run(ctx) -> JobResult`） | `plugins/automation/plugin.py`、`plugins/capture/plugin.py`；`tests/unit/test_job_handlers.py`、`tests/unit/test_review_plugins.py` |
+| 增加 `task-center` 子命令或子命令组 | `CLICommand` | `ctx.register_cli_command("my-cli", callback_or_typer, help="...")` | `plugins/garmin/plugin.py`、`plugins/tech-radar/plugin.py`、`plugins/review/plugin.py`；`tests/unit/test_plugin_runtime.py`、`tests/unit/test_personal_plugins.py` |
+| 让 AI 可调用自己的只读/写工具 | `AITool` | `ctx.register_ai_tool(ToolDefinition(...) 或 dict)`（写工具需 `requires_confirmation`/权限） | `tests/api/test_ai_api.py`（插件贡献工具/prompt 与冲突隔离）；内置见 `src/task_center/tool_registry.py` |
+| 增加版本化提示词模板 | `PromptProvider` | `ctx.register_prompt(PromptTemplate(...) 或 dict)` | `tests/api/test_ai_api.py`；`src/task_center/prompt_registry.py` |
+| 对请求/投递/插件生命周期做联动 | 事件订阅 | `ctx.subscribe_event("request.created", cb)`（可订阅 `plugin.loaded`/`plugin.unloaded`/`request.status_changed`/`request.delivered`/`delivery.created`；卸载自动取消） | `plugins/example/plugin.py`；`tests/unit/test_plugin_runtime.py`（事件隔离/取消/requests 事件） |
+| 声明插件配置并在设置中心「配置」Tab 可编辑 | `config_schema` + `ctx.config` | `[plugin.config_schema.<key>]` + 在 `register` 读取 `ctx.config`（`register_migration(version, note)` 登记插件迁移） | `plugins/garmin/plugin.toml`、`plugins/example/plugin.toml`；`tests/api/test_settings_config.py`、`tests/unit/test_plugin_runtime.py`（迁移幂等） |
+| 声明依赖另一个插件 | 无新贡献点，用清单 `requires` | `requires = ["other-plugin>=0.1.0"]`（缺失/禁用/版本不满足/环则拒绝加载；禁用被依赖插件会连带卸载依赖方） | `tests/unit/test_plugins.py`、`tests/api/test_settings_plugins.py`（依赖卸载） |
+
+> 尚无贡献点：`CaptureSource` 目前只有 `plugins/capture/plugin.py` 内的占位 dataclass，并未接入运行时注册；插件间协作的 `provides`/`consumes`、Web 插件安装、沙箱均未实现。
+
+---
+
+## 8. 流程术语 ↔ 代码符号对照表
+
+| 流程术语 | 领域对象 / 表名 | 主要 service 函数（模块） | 主要 URL / CLI |
+| --- | --- | --- | --- |
+| 周期 Period | `Period`（表 `periods`：`kind` ∈ `week/month/quarter/year/multi_year`，`key`，`start_date/end_date`，`parent_kind/parent_key/parent_id`，`status` ∈ `open/closed/archived`，`config`） | `periods.ensure_period`、`review_cadence.ensure_period_chain`、`periods.list_periods/get_period_by_key/set_period_status/close_period/archive_period/delete_multi_year_period/period_breadcrumb`、`period_home.build_home_context/resolve_period_view`、`period_migration.adapt_legacy` | 页面：`/periods`、`/periods/calendar`、`/periods/catchup`、`/periods/{kind}/{key}`、`/settings/periods`；API：`/api/v1/periods*`、`POST /api/v1/periods/{id}/close`、`POST /api/v1/periods/adapt-legacy` |
+| 意图 Intent | `Review.intent`（`reviews` 表人写字段） | `reviews.save_review`、`reviews.get_or_create_review` | 周期首页/复盘页 `POST /periods/{kind}/{key}/review/save`；API `PUT /api/v1/reviews/{id}` |
+| 捕获 Capture | `Capture`（表 `captures`：`source`、`title/body/link`、`status` ∈ `inbox/linked/archived`、`meta`、`occurred_at`） | `captures.create_capture/update_capture/archive_capture/link_capture/list_captures/inbox/delete_capture`、`period_actions.create_capture_from_form` | 页面：`/capture`、`POST /periods/captures`、`/capture/{id}/edit|archive|link`；API：`/api/v1/captures*`、`GET /api/v1/captures/inbox` |
+| 证据 Evidence | `Evidence`（表 `evidence`：`review_id`、`role` ∈ `input/output/change`、`source_type`、`source_ref`、`text_snapshot`、`capture_id`） | `reviews.add_evidence/list_evidence/delete_evidence`、`reviews.confirm_review`（冻结 capture 快照） | 页面：`POST /periods/{kind}/{key}/evidence`、`POST /periods/{kind}/{key}/evidence/capture`、`POST /capture/{id}/evidence`；API：`/api/v1/reviews/{id}/evidence`、`DELETE /api/v1/evidence/{id}` |
+| 计划项 PlanItem | `PlanItem`（表 `plan_items`：`period_id`、`title/detail`、`status` ∈ `open/done/partial/dropped`） | `captures.create_plan_item/update_plan_item/list_plan_items/delete_plan_item`、`ai_workflows.suggest_plan/adopt_plan_suggestions/ignore_suggestion`（人工采纳才创建） | 页面：`POST /periods/{kind}/{key}/plan-items`、`/planner*`；API：`/api/v1/plan-items*`、`/api/v1/periods/{id}/ai/plan-suggest`、`/api/v1/ai/suggestions/{id}/adopt|ignore` |
+| 复盘 Review | `Review`（表 `reviews`：`period_id` 唯一、`status` ∈ `draft/confirmed/skipped`、人写字段 `intent/input_summary/output_text/change_did/change_self/next_steps`、`ai_meta`、`confirmed_at`） | `reviews.get_or_create_review/get_review_for_period/save_review/confirm_review/skip_review`、`review_cadence.prepare_week_review/prepare_weeks/confirm_weeks/skip_weeks/week_catchup_entries/week_rhythm`、`planner_summaries.generate_weekly_summary`（旧周总结聚合 `review_sections.collect_review_sections`） | 页面：`/periods/{kind}/{key}`、`/periods/catchup`、`/summaries*`、`/planner*`；API：`/api/v1/periods/{id}/review`、`/api/v1/reviews/{id}`、`POST .../confirm|skip`；CLI：`task-center review prepare|status|confirm|skip`、`metrics set`、`verify-week` |
+| 上卷 Rollup | `reviews.ai_meta.rollup`（覆盖率/缺口/来源/未完整覆盖）、`reviews` 父草稿 | `rollup.rollup_plan`、`rollup.generate_rollup_draft/regenerate_rollup`、`ai_workflows.generate_rollup_draft` | 页面：`POST /periods/{kind}/{key}/rollup`、`POST /periods/{kind}/{key}/ai/rollup`；API：`GET /api/v1/rollups/{period_id}`、`POST /api/v1/rollups/{period_id}/regenerate`、`POST /api/v1/periods/{id}/ai/rollup` |
+| 边界决定 BoundaryDecision | `BoundaryDecision`（表 `boundary_decisions`：`child_kind/child_key/parent_kind/parent_key/decision`、`decided_by/decided_at/note/history`；唯一键 `(owner_id, child_kind, child_key, parent_kind)`） | `periods.set_boundary_decision/get_boundary_decision/list_boundary_decisions/delete_boundary_decision/delete_boundary_decision_by_id`、`rollup._resolve_children`（按决定/默认归属） | 页面：`POST /settings/periods/boundary`、`POST /settings/periods/boundary/reset`（兼容旧 `POST /periods/calendar/boundary*`）；API：`/api/v1/boundary-decisions*` |
+| 多年块 MultiYear | `Period(kind="multi_year")`，`config={"length": 3|4|5, "anchor_date": "YYYY-MM-DD"}` | `periods.ensure_period`（`_resolve_multi_year_input`）、`periods.delete_multi_year_period`、`rollup.rollup_plan`（`incomplete` 边界年份） | 页面：`/settings/periods/multi-year*`；API：`POST /api/v1/periods`（`kind=multi_year`） |
+| 请求 Request | `AgentRequest`（表 `requests`：`from_user_id/to_user_id/instruction/attachments/status` ∈ `pending/running/done/failed`、`result_ref/message/created_at/finished_at`） | `requests.create_request/accept_request/fail_request/deliver_request/list_requests/agent_activity/agent_overview` | 页面：`/requests`；API：`POST|GET /api/v1/requests*`、`POST /api/v1/me/requests/{id}/accept|deliver|fail`；CLI：`task-center request send|list|deliveries` |
+| 交付物 Deliverable | `Deliverable`（表 `deliverables`：`request_id`、`owner_id`（产出者）`type/title/body/data/ai_generated/source`） | `requests.deliver_request`（创建）、`requests.list_deliverables/get_deliverable` | 页面：`/requests/{id}`、`/deliveries`；API：`GET /api/v1/deliverables*`、`GET /api/v1/me/deliverables` |
+| 投递与副本 Delivery | `Delivery`（表 `deliveries`：`source_owner/target_owner/source_ref/copy_ref/kind/origin/delivered_by`）+ `DeliveryCopy`（表 `delivery_copies`：副本内容、`owner_id=target`、`origin`、`source_ref`；`kind` ∈ `summary/report/code/request_result/note` 等） | `delivery.deliver/deliver_upload/list_deliveries/list_copies/get_copy/update_copy`、`requests.deliver_request`（请求结果投回） | 页面：`/deliveries`、`/deliveries/copy/{id}/edit|redeliver`；API：`GET|POST /api/v1/deliveries*`、`GET|PUT /api/v1/copies*` |
+| 插件迁移 PluginMigration | `PluginMigration`（表 `plugin_migrations`：主键 `plugin_id+version`、`applied_at/note`） | `PluginRuntime.declare_migration/apply_migrations`、`PluginContext.register_migration` | 启动 lifespan 自动执行；`task-center plugin info <id>` 查看 |
+| 插件状态 PluginsState | 文件 `<data_dir>/plugins-state.json`（`plugins` 布尔、`configs` 配置） | `plugins.set_plugin_enabled/set_plugins_enabled/set_plugin_config`、`config.read_plugin_state/read_plugin_configs`、`plugin_runtime.PluginRuntime.enable_plugin/disable_plugin/apply_plugin_config` | 页面：`/settings/plugins*`、`/settings/config*`；CLI：`task-center plugin list|info|enable|disable` |
+| AI 调用与建议 | 表 `ai_invocations`、`ai_suggestions`、`ai_feedback`；配置 `<data_dir>/ai-config.json` | `AIGateway.invoke/status`、`ai_gateway.list_ai_invocations/delete_ai_invocations/ai_status`、`ai_workflows.*`（见 §5） | 页面：`/ai/audit`、`/assistant`、`/settings/models*`；API：`/api/v1/ai/*`、`/api/v1/periods|reviews|captures/*/ai/*`；CLI：`task-center ai status|prompts|tools|invocations|purge` |
+| 定时 Job | `TaskSchedule`（表 `task_schedules`）、`JobHandler` 注册表、`JobResult` | `SchedulerManager.tick/handle_run_finished`、`schedules.list_due/claim_due/advance_missed/record_success/record_error/disable_with_error/record_scheduled_success`、`jobs.register_job_handler/get_job_handler/handler_id_for_schedule`、`automation_jobs.AutomationArgvJobHandler` | 页面：`/`、`/scripts*`、`/tasks*`、`/runs*`；API：`/api/v1/scripts|tasks|runs*`；调度仅在 `task-center serve` 运行时生效 |
