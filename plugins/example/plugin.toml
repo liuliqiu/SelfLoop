@@ -24,3 +24,16 @@ cli_commands = ["example-hello"]
 api_routes = ["/api/v1/plugins/example/ping"]
 ui_slots = ["nav"]
 events = ["request.created", "plugin.loaded"]
+
+[plugin.config_schema.greeting]
+label = "问候语"
+type = "string"
+default = "hello"
+placeholder = "hello"
+help = "示例插件在 register 中通过 ctx.config 读取的问候语"
+
+[plugin.config_schema.verbose]
+label = "详细日志"
+type = "boolean"
+default = false
+help = "演示布尔开关字段（勾选表示 true）"

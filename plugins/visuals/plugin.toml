@@ -21,3 +21,15 @@ ai = false
 [plugin.contributions]
 api_routes = ["/visuals", "/visuals/refresh", "/visuals/image/{path}"]
 ui_slots = ["nav"]
+
+[plugin.config_schema.imagekit_path]
+label = "Imagekit 路径"
+type = "path"
+help = "可选的外部出图工具路径；不配置也能启动，只是无法生成图片"
+restart_required = true
+
+[plugin.config_schema.output_dir]
+label = "输出目录"
+type = "path"
+default = "output/visuals"
+help = "场景 JSON 与 PNG 图片的输出目录"

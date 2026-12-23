@@ -38,6 +38,8 @@ ui_slots = ["nav.review", "review.sections"]
 api_routes = []
 cli_commands = ["review"]
 config_schema = "review"
+  # 落地：P2 的 PluginManifest.config_schema 为声明式表（[plugin.config_schema.<key>]），
+  # 设置中心「配置」Tab 按其渲染/校验并保存到 plugins-state.json configs（热应用）。
 ```
 
 - `id` 全局唯一；`version` 使用 semver；`api_version` 为内核 SPI 版本（最小版为 `"1"`）。

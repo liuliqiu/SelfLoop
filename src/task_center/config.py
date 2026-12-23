@@ -297,6 +297,32 @@ def read_plugin_state(data_dir: Path) -> dict[str, bool]:
     return state
 
 
+def read_plugin_configs(data_dir: Path) -> dict[str, dict[str, Any]]:
+    """Read persisted per-plugin configs from ``<data_dir>/plugins-state.json``.
+
+    Tolerant of missing/broken files and of the legacy ``{"plugins": ...}``
+    shape (which has no ``configs`` key).
+    """
+
+    path = data_dir / PLUGIN_STATE_FILENAME
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+    entries = raw.get("configs", {})
+    if not isinstance(entries, dict):
+        return {}
+    configs: dict[str, dict[str, Any]] = {}
+    for plugin_id, values in entries.items():
+        if isinstance(plugin_id, str) and isinstance(values, dict):
+            configs[plugin_id] = dict(values)
+    return configs
+
+
 def _load_plugins_config(section: dict[str, Any], data_dir: Path | None = None) -> PluginsConfig:
     enabled = _plugin_id_list(section.get("enabled", []), "plugins.enabled")
     disabled = _plugin_id_list(section.get("disabled", []), "plugins.disabled")
@@ -322,6 +348,13 @@ def _load_plugins_config(section: dict[str, Any], data_dir: Path | None = None) 
     if env_disabled is not None:
         extra = [item.strip() for item in env_disabled.split(",") if item.strip()]
         disabled = tuple(dict.fromkeys([*disabled, *extra]))
+    if data_dir is not None:
+        # State configs (saved from the settings center) override TOML
+        # ``[plugins.<id>]`` keys while preserving unrelated TOML keys.
+        for plugin_id, state_values in read_plugin_configs(data_dir).items():
+            merged = dict(configs.get(plugin_id, {}))
+            merged.update(state_values)
+            configs[plugin_id] = merged
     state_overrides = read_plugin_state(data_dir) if data_dir is not None else {}
     return PluginsConfig(
         enabled=enabled,

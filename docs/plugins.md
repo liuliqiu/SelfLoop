@@ -37,7 +37,26 @@ review_sections = ["example.weekly"]
 cli_commands = ["example-hello"]
 api_routes = ["/api/v1/plugins/example/ping"]
 ui_slots = ["nav", "settings_section"]
+
+# 可选：设置中心「配置」Tab 的键值表单声明（每个 key 一张表）
+[plugin.config_schema.data_dir]
+label = "健康数据目录"       # 显示名，默认 key
+type = "path"                # string(默认) | text | boolean | integer | number | path | select
+default = "var/health"       # 与 type 匹配的默认值（可选）
+required = true              # 默认 false
+restart_required = true      # 默认 false；页面显示「需重启生效」徽标
+help = "数据根目录"           # 说明文字（可选）
+placeholder = "var/health"   # 可选
+
+[plugin.config_schema.mode]
+type = "select"
+options = ["fast", "slow"]   # select 必填的非空字符串数组
+default = "fast"
 ```
+
+`config_schema` 也可写在顶层扁平清单中；旧清单不含该字段时默认为空 dict（兼容）。`type` 非法、
+`default` 与 type 不匹配、`select` 缺少 `options` 或其默认值不在 `options` 中、值不是表等都会在清单
+校验时抛 `PluginManifestError`（被隔离记录为该插件 `error`）。
 
 也接受字段直接在顶层的扁平写法（无 `[plugin]` 段）。未知字段忽略。
 
@@ -94,7 +113,7 @@ def register(self, ctx):
 - CLI 命令回调为普通可调用对象（Typer 会按函数签名解析选项）；`register_api_route` 的 `endpoint` 可直接是 async 函数。
 - `register_api_router`/`register_api_route` 在无 FastAPI app 的上下文（如 `plugin list`/`doctor`）中是空操作（不报错）。
 - UI slot `"nav"` 的条目会出现在 `base.html` 侧边导航；核心「设置」入口（`/settings`）与侧边栏渲染仅对 admin 可见，非 admin 访问 `/settings` 返回 403。
-- 核心设置中心自带「设置」`/settings`、「插件」`/settings/plugins`（插件管理/热启停）、「账号」`/settings/accounts`（仅 admin：人类与智能体账号、密码重置、API token 创建/撤销；token 明文只显示一次，密码重置使该账号旧 session 失效）三个 Tab；模型/插件配置 Tab 尚未实现。
+- 核心设置中心自带「设置」`/settings`、「插件」`/settings/plugins`（插件管理/热启停）、「账号」`/settings/accounts`（仅 admin：人类与智能体账号、密码重置、API token 创建/撤销；token 明文只显示一次，密码重置使该账号旧 session 失效）、「配置」`/settings/config`（仅 admin：按插件清单 `[plugin.config_schema.<key>]` 渲染键值表单，见 §7.1）四个 Tab；模型配置 Tab 尚未实现。
 - UI slot `"settings_section"` 的条目作为插件贡献的「设置 Tab」出现在核心设置页 `GET /settings`（`plugin_settings_entries` 上下文来自 `runtime.ui_slot_entries("settings_section")`，热生效随插件加载/卸载增删）；条目的 `title`/`href` 用于 Tab 导航，`widget: "tab"` 为默认形态（其它形态预留）。插件贡献的设置页面/路由需自行校验 admin（非 admin 403），禁用/卸载后其路由撤销（404）且 Tab 消失，`/settings` 仍可访问（空态）。
 - 其它 slot（如 `"dashboard"`）可通过 `runtime.ui_slot_entries(slot)` 查询。
 - 卸载/禁用：调用 `unload()`/`shutdown()`，撤销 job handler、review provider、CLI 命令、API 路由、UI slot、事件订阅，并更新运行态记录。
@@ -143,6 +162,32 @@ task-center doctor                   # 展示已加载/错误/禁用插件与提
 ```
 
 `enable`/`disable` 不重写 `task-center.toml`（保留注释/格式），使用 JSON sidecar；状态为 `error` 的插件不能直接 enable。禁用后的插件在下次创建 app/CLI 时不再加载，其 API 路由 404、CLI 命令不存在、UI/nav 条目不显示、事件订阅不再触发。
+
+### 7.1 插件配置：manifest schema、plugins-state.json 与「配置」Tab
+
+- **声明**：`[plugin.config_schema.<key>]`（`label`/`type`/`default`/`required`/`options`/`help`/`restart_required`/`placeholder`，
+  字段见 §2）。插件在 `register(ctx)` 中通过 `ctx.config` 读取配置（dict）。
+- **持久化**：设置中心保存写入 `<data_dir>/plugins-state.json` 的 `configs`：
+  `{"plugins": {"garmin": true}, "configs": {"garmin": {"data_dir": "var/health"}}}`。
+  旧格式 `{"plugins": {...}}`（无 `configs`）仍可读取；写 `plugins` 布尔状态时保留 `configs`，
+  写某个插件的 `configs` 时保留 `plugins` 布尔与其他插件配置（原子替换）。
+- **优先级**：`configs` 保存值 > `task-center.toml [plugins.<id>]`（保留其中其他 key） > schema `default`；
+  `plugins-state.json` 的 `plugins` 布尔状态在启用判定中仍为最高优先级（见 §7）。
+  `PluginRuntime` 构造时也会就地合入 state configs（直接构造 `Config` 也生效），并同步
+  `runtime.config.plugins.configs` 与 `app.state.tc.config.plugins.configs`。
+- **配置 Tab**：`GET /settings/config`（仅 admin，非 admin 403，未登录跳转登录）列出所有带
+  `config_schema` 的插件卡片（名称/id/状态/描述/来源；`?plugin=<id>` 可聚焦），按字段类型渲染
+  控件（string/path→input、text→textarea、boolean→checkbox、integer/number→number、select→select），
+  显示 label/help/默认值/当前值/来源、required 标记与「需重启生效」徽标；无可配置插件时显示空态。
+- **校验与保存**：`POST /settings/config/{plugin_id}`（仅 admin + CSRF）按 schema 解析表单：
+  required 缺失/空字符串报错；boolean 缺省为 false，支持 `true/false/on/off/1/0`；integer 必须整数、
+  number 必须有限数字；select 必须在 `options` 中；string/path 不允许控制字符并限长；未知表单字段忽略。
+  校验失败不落盘（303 回 `/settings/config?plugin=...&error=...`）；成功写入 state `configs` 并
+  **热应用**：已启用（已加载）插件安全 unload 后重新加载（不修改持久化启用状态，刷新 week card/dashboard），
+  禁用插件只保存不加载，error 插件若持久化为启用会重试加载、仍失败则记录/显示 error 且不写回禁用状态；
+  未知插件或未声明 schema 返回 404。
+- **restart_required**：仅作提示徽标（如 `garmin.data_dir`「健康数据目录」）；保存总会尽量热重载，
+  但插件若自行依赖进程级资源（如已打开的数据库/外部工具），该字段提醒管理员重启以完全生效。
 
 ## 8. 失败隔离
 

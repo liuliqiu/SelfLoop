@@ -22,3 +22,11 @@ ai = false
 [plugin.contributions]
 cli_commands = ["health"]
 review_sections = ["garmin.health"]
+
+[plugin.config_schema.data_dir]
+label = "健康数据目录"
+type = "path"
+default = "var/health"
+required = true
+restart_required = true
+help = "Garmin 健康数据根目录（fetch_garmin.py --out 与 weekly/<ISO周>.json 所在位置）"

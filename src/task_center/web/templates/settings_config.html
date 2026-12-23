@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% block title %}设置 · 配置 · Task Center{% endblock %}
+{% block heading %}设置 · 配置{% endblock %}
+{% block content %}
+{% include "settings_tabs.html" %}
+{% if error %}<div class="alert error" data-config-error>{{ error }}</div>{% endif %}
+{% if warn %}<div class="alert warn">{{ warn }}</div>{% endif %}
+{% if notice %}<div class="alert warn" data-config-notice>{{ notice }}</div>{% endif %}
+
+<section class="panel" id="plugin-config">
+  <div class="panel-head">
+    <div>
+      <h2>插件配置</h2>
+      <span class="muted small">按插件清单 <code>[plugin.config_schema.&lt;key&gt;]</code> 渲染；保存写入 <code>&lt;data_dir&gt;/plugins-state.json</code> 的 <code>configs</code>，已启用插件立即热重载，禁用插件仅保存不启用。优先级：设置保存值 &gt; <code>task-center.toml [plugins.&lt;id&gt;]</code> &gt; 默认值。</span>
+    </div>
+  </div>
+  {% if config_cards %}
+    {% for card in config_cards %}
+    <div class="panel config-card {{ 'focused' if card.focused else '' }}" id="config-{{ card.id }}" data-config-plugin="{{ card.id }}" data-config-schema="1">
+      <div class="panel-head">
+        <div>
+          <h3>
+            {{ card.name }} <code>{{ card.id }}</code>
+            <span class="badge {{ 'status-failed' if card.status == 'error' else ('status-success' if card.loaded else ('status-warn' if card.status == 'enabled' else 'status-muted')) }}" data-config-status>{{ card.status_label }}</span>
+          </h3>
+          {% if card.description %}<div class="muted small">{{ card.description }}</div>{% endif %}
+          {% if card.error %}<div class="alert error small">{{ card.error }}</div>{% endif %}
+          <div class="muted small">来源: {{ card.source }}{% if card.path %} · {{ card.path }}{% endif %}</div>
+        </div>
+        <div class="row">
+          <a class="btn small ghost" href="/settings/plugins/{{ card.id }}">插件详情</a>
+        </div>
+      </div>
+      <form method="post" action="/settings/config/{{ card.id }}" class="form-grid config-form">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        {% for field in card.fields %}
+        <div class="field" data-config-field="{{ field.key }}" data-config-type="{{ field.type }}">
+          <label for="cfg-{{ card.id }}-{{ field.key }}">
+            {{ field.label }}
+            {% if field.required %}<span class="badge status-warn" data-required>必填</span>{% endif %}
+            {% if field.restart_required %}<span class="badge status-warn" data-restart-required>需重启生效</span>{% endif %}
+          </label>
+          {% if field.type == 'text' %}
+          <textarea id="cfg-{{ card.id }}-{{ field.key }}" name="{{ field.key }}"
+                    placeholder="{{ field.placeholder }}"
+                    {{ 'required' if field.required else '' }}>{{ field.value_text }}</textarea>
+          {% elif field.type == 'boolean' %}
+          <input id="cfg-{{ card.id }}-{{ field.key }}" type="checkbox" name="{{ field.key }}" value="on"
+                 {{ 'checked' if field.value_bool else '' }}>
+          {% elif field.type == 'integer' %}
+          <input id="cfg-{{ card.id }}-{{ field.key }}" type="number" step="1" name="{{ field.key }}"
+                 value="{{ field.value_text }}" placeholder="{{ field.placeholder or field.default_text }}"
+                 {{ 'required' if field.required else '' }}>
+          {% elif field.type == 'number' %}
+          <input id="cfg-{{ card.id }}-{{ field.key }}" type="number" step="any" name="{{ field.key }}"
+                 value="{{ field.value_text }}" placeholder="{{ field.placeholder or field.default_text }}"
+                 {{ 'required' if field.required else '' }}>
+          {% elif field.type == 'select' %}
+          <select id="cfg-{{ card.id }}-{{ field.key }}" name="{{ field.key }}" {{ 'required' if field.required else '' }}>
+            {% if not field.required %}<option value="" {{ 'selected' if not field.value_text else '' }}>（未设置）</option>{% endif %}
+            {% for option in field.options %}
+            <option value="{{ option }}" {{ 'selected' if option == field.value_text else '' }}>{{ option }}</option>
+            {% endfor %}
+          </select>
+          {% else %}
+          <input id="cfg-{{ card.id }}-{{ field.key }}" type="text" name="{{ field.key }}"
+                 value="{{ field.value_text }}" placeholder="{{ field.placeholder or field.default_text }}"
+                 {{ 'required' if field.required else '' }}>
+          {% endif %}
+          {% if field.help %}<div class="muted small">{{ field.help }}</div>{% endif %}
+          <div class="muted small">
+            默认值: <code>{{ field.default_text or '（无）' }}</code>
+            · 当前生效: <code>{{ field.effective_text or '（空）' }}</code>
+            · 来源: {{ field.source_label }}
+          </div>
+        </div>
+        {% endfor %}
+        <div class="field">
+          <label>&nbsp;</label>
+          <button class="btn primary" type="submit">保存配置</button>
+        </div>
+      </form>
+    </div>
+    {% endfor %}
+  {% else %}
+  <div class="empty" data-config-empty>
+    <h2>暂无可配置插件</h2>
+    <p class="muted">当前没有插件在清单中声明 <code>[plugin.config_schema.&lt;key&gt;]</code>。</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}
