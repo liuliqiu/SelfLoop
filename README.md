@@ -5,7 +5,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 - **当前版本**：`v0.5.0`（包发行名 `task-center`、Python 模块 `task_center`、CLI `task-center`、URL 路径与配置键保持兼容，**不重命名**）。
 - **测试**：当前 **942 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
 - **许可证**：MIT（见 [LICENSE](LICENSE) 与 [docs/open-source-scope.md](docs/open-source-scope.md)）。
-- **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-007`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)），插件见 [docs/plugins.md](docs/plugins.md)，流程见 [docs/flows.md](docs/flows.md)，开发者路径见 [docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
+- **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-008`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)，插件所有权/冲突让位见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)），插件见 [docs/plugins.md](docs/plugins.md)，流程见 [docs/flows.md](docs/flows.md)，开发者路径见 [docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
 - **旧名兼容**：旧 Task Center 的包名/CLI `task-center`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
 
 ## 当前功能总览
@@ -21,7 +21,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 
 ### 插件运行时与内置插件（P2A–P2D, P5A）
 
-- 运行时 `task_center.plugin_runtime`：从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现、校验清单、依赖排序、加载、启停、失败隔离；贡献点含 `JobHandler`、`ReviewSectionProvider`、`AITool`、`PromptProvider`、`APIRoute`、`CLICommand`、`UISlot`、事件订阅、迁移登记（`plugin_migrations`）。CLI：`task-center plugin list|info|enable|disable`；`doctor` 提示插件状态。
+- 运行时 `task_center.plugin_runtime`：从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现、校验清单、依赖排序、加载、启停、失败隔离；贡献点含 `JobHandler`、`ReviewSectionProvider`、`AITool`、`PromptProvider`、`APIRoute`、`CLICommand`、`UISlot`、事件订阅、迁移登记（`plugin_migrations`）。清单可选声明 `provides`/`consumes`/`conflicts_with`（artifact id 约定 `kind:id`；重复提供与 `conflicts_with` 声明式让位在 `plugin list`/`plugin info`/`doctor`/设置页可见；owner 表见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)）。CLI：`task-center plugin list|info|enable|disable`（`plugin info <id> --graph` 输出依赖/被依赖/提供/消费/冲突 ASCII 图）；`doctor` 提示插件状态与关系诊断。
 - **默认禁用策略**：仓库随附的全部内置/示例/模板插件清单 `enabled = false`，首次安装默认全部禁用；由管理员在 `/settings/plugins` 热启用或 `task-center plugin enable <id>` 显式启用（无批量开启；`<data_dir>/plugins-state.json` 优先级最高，见 [docs/plugins.md](docs/plugins.md)）。下列「一方通用」/「个人/集成」是仓库随附、可由管理员启用的默认推荐集合。
 - **一方通用插件（core 仓库随附、默认禁用、可显式启用）**：`automation`（脚本/任务/运行/调度页面与 API、`automation.argv` JobHandler）、`review`（`/periods*` 周期首页/复盘/收件箱/日历/补课页面、`/planner*` `/summaries*`、`review` / `metrics` / `verify-week` CLI、导航）、`capture`（收件箱 `/capture` 与捕获/归档/转证据入口、`capture.poll` JobHandler）、`assistant`（`/assistant` 说明页、`/ai/audit` 审计与反馈页、info API）。
 - **内置个人/集成插件（随附、默认禁用、完全可选）**：`garmin`（`health` CLI：`append` / `clean-markers` / `runs` / `register-fetch-task`，并贡献周总结健康区块）、`health-review`（独立健康区块插件；当 `garmin` 存在时让位，仅保留旧布局/测试兼容）、`visuals`（`/visuals*` 页面与图片路由、导航）、`radar`（原 `tech-radar`，`/results`、`radar` CLI（兼容别名 `tech-radar`）、导航；分类/规则由仓库根 `radar.toml` 配置）、`link-proxy`（`/links` `/l/{id}` `/api/v1/links` 链接代理与点击统计、导航；已从 `tech-radar` 拆出，二者互不依赖）。
@@ -117,6 +117,7 @@ uv run task-center token create|list|revoke
 uv run task-center agent create|list
 uv run task-center request send|list|deliveries
 uv run task-center plugin list|info|enable|disable
+uv run task-center plugin info example --graph
 uv run task-center ai status|prompts|tools|invocations|purge
 uv run task-center review prepare|status|confirm|skip   # 依赖 review 插件
 uv run task-center metrics set / verify-week            # 依赖 review 插件
@@ -339,7 +340,7 @@ uv run task-center serve --no-open                   # 启用链接代理后重�
 ├── CONTRIBUTING.md / PRIVACY.md / SECURITY.md / LICENSE (MIT)
 ├── pyproject.toml / uv.lock
 ├── .github/workflows/ci.yml        # CI：ruff/mypy/pytest，Python 3.11 + 3.13
-├── docs/                           # ADR(001-007)、flows、plugin-dev-guide、plugins、ai-gateway、迁移、术语、历史设计（selfdev 为归档）
+├── docs/                           # ADR(001-008)、flows、plugin-dev-guide、plugins、ai-gateway、迁移、术语、历史设计（selfdev 为归档）
 ├── plugins/                        # automation/review/capture/assistant + garmin/visuals/radar/link-proxy/health-review + example/template
 ├── examples/                       # 虚构样例（配置、captures/review JSON）
 ├── scripts/                        # 技术雷达/健康等独立辅助工具

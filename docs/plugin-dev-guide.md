@@ -2,14 +2,15 @@
 
 > 本页面向**插件开发者**：把「模板 → 配置 → 钩子 → 测试 → 启停/卸载」串成一条可执行路径。
 > 事实来源：插件运行时/清单/生命周期/贡献点细节见 [docs/plugins.md](plugins.md)；流程与代码符号对照见 [docs/flows.md](flows.md)；架构决策见 [ADR-002](adr/ADR-002-plugin-spi-and-contributions.md)。
-> 当前尚未实现、不要当成已有能力：清单 `provides`/`consumes`、`CaptureSource` 进入运行时注册、Web 端插件安装/上传、插件沙箱/权限隔离、自动 AI 工具循环、`interval`/`condition` 调度。
+> 当前尚未实现、不要当成已有能力：`CaptureSource` 进入运行时注册、Web 端插件安装/上传、插件沙箱/权限隔离、自动 AI 工具循环、`interval`/`condition` 调度。清单 `provides`/`consumes`/`conflicts_with` 已实现（见 [ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md) 与 [docs/plugins.md](plugins.md) §2）。
 
 ## 0. 推荐阅读路径
 
 1. [docs/flows.md](flows.md)：先看「全景图」和「流程术语 ↔ 代码符号对照表」，确定你的功能属于哪条流程（启动/周期与上卷/捕获与复盘/请求投递/AI 工作流/定时 Job）。
 2. [docs/plugins.md](plugins.md)：运行时如何发现/校验/加载/卸载插件，清单字段、`PluginContext`、事件总线、`plugin_migrations`、配置与启停优先级。
 3. [docs/adr/ADR-002-plugin-spi-and-contributions.md](adr/ADR-002-plugin-spi-and-contributions.md)：内核与插件依赖方向（插件只 import 内核公开接口 + 自己的代码，插件间不互相 import）、贡献点契约、失败隔离、非沙箱边界。
-4. [plugins/template/](../plugins/template/)：最小可复制模板（`plugin.toml` + `plugin.py`），演示 JobHandler / ReviewSectionProvider / CLI 三类贡献。
+4. [plugins/template/](../plugins/template/)：最小可复制模板（`plugin.toml` + `plugin.py`），演示 JobHandler / ReviewSectionProvider / CLI 三类贡献与 `provides`/`consumes`/`conflicts_with` 声明示例。
+   - 自描述声明：`provides = ["kind:id", ...]` 声明你拥有的 artifact（如 `job_handler:my-plugin.echo`、`review_section:my-plugin.weekly`、`cli:my-plugin`），`consumes = [...]` 声明期望别人提供的 artifact（仅展示/诊断，缺失不阻止加载；硬依赖用 `requires`），`conflicts_with = ["other-plugin"]` 声明互斥（对方启用时你的插件声明式让位，不加载/不注册，`plugin info` 会显示 `conflict_reason`）。内置 owner 表见 [ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md)；改完用 `task-center plugin info <id> --graph` 查看依赖/被依赖/冲突关系。
 5. 需要更全示例时看 [plugins/example/](../plugins/example/)（JobHandler / ReviewSectionProvider / CLI / API / UI nav / Event / `config_schema`）。
 
 > 安全与策略提醒（贯穿全文）：
@@ -81,7 +82,8 @@ ui_slots = ["nav", "settings_section"]
 | `capabilities` | ✅ 已实现（仅元数据） | 展示/审计用途，不是权限边界 |
 | `contributions` | ✅ 已实现（仅元数据） | 表或数组，原样保留供审计/文档；**注册贡献点是 `plugin.py` 里调用 `ctx.register_*` 完成的，不是靠清单声明** |
 | `config_schema` | ✅ 已实现 | `[plugin.config_schema.<key>]`，驱动设置中心「配置」Tab 渲染/校验/保存；详见 §2.6 |
-| `provides` / `consumes` | ❌ 尚未实现 | 当前清单解析会忽略未知字段；不要在清单里依赖它们。插件能力约定目前靠 id 约定、事件与公开服务（见 §5） |
+| `provides` / `consumes` | ✅ 已实现（展示/诊断） | `kind:id` 字符串数组（非空、无重复）：`provides` 声明你拥有的 artifact（注册表据此算 owner 表并诊断重复提供冲突）；`consumes` 声明期望别人提供的 artifact（仅展示/诊断/影响分析，缺失不阻止加载；硬依赖用 `requires`）。见 [ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md) |
+| `conflicts_with` | ✅ 已实现 | kebab-case 插件 id 数组（不含自身/无重复）；对方已发现且启用时本插件声明式让位（`disabled`，`conflict_reason = "conflict_with:<id>"`，不加载/不注册）；对方禁用/不存在时正常加载。`plugin info`/`--graph`、`/settings/plugins` 可见 |
 
 > 入口解析与发现：`PluginRegistry.discover()` 扫描项目根 `plugins/<id>/plugin.toml`（相邻 `plugin.py`）、`plugins/*.toml` 单文件清单，以及 Python entry points group `task_center.plugins`。同一个 id 只加载一次。
 

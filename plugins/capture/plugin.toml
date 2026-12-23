@@ -11,6 +11,9 @@ description = "捕获/收件箱领域插件壳：占位页面与 capture.poll �
 entrypoint = "plugin.py:Plugin"
 enabled = false
 requires = []
+provides = ["job_handler:capture.poll", "api:capture", "nav:capture"]
+consumes = []
+conflicts_with = []
 
 [plugin.capabilities]
 storage = false

@@ -11,6 +11,11 @@ description = "为周总结的「本周数据」贡献 Garmin 健康与跑步动
 entrypoint = "plugin.py:Plugin"
 enabled = false
 requires = []
+# 声明式让位：garmin 插件已发现且启用时不加载本插件（由 garmin 拥有健康区块）；
+# garmin 禁用或不存在时本插件正常加载并注册 garmin.health 区块。
+provides = ["review_section:garmin.health"]
+consumes = []
+conflicts_with = ["garmin"]
 
 [plugin.capabilities]
 storage = false

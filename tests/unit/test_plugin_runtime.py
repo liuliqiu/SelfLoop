@@ -741,6 +741,93 @@ def test_template_plugin_loads_and_contributes(tmp_path: Path) -> None:
     assert "template.echo" not in runtime.job_handlers()
 
 
+def _copy_garmin_and_health_review(tmp_path: Path) -> Path:
+    plugins_dir = tmp_path / "plugins"
+    copy_bundled_plugin(tmp_path, "garmin")
+    copy_bundled_plugin(tmp_path, "health-review")
+    return plugins_dir
+
+
+def test_garmin_shadows_health_review_declaratively(tmp_path: Path) -> None:
+    plugins_dir = _copy_garmin_and_health_review(tmp_path)
+    enable_bundled_plugins(tmp_path, "garmin", "health-review")
+    config, _ = _config(tmp_path)
+    runtime = PluginRuntime(config, plugins_dir=plugins_dir)
+    runtime.load_all()
+    try:
+        assert runtime.is_loaded("garmin")
+        assert runtime.is_loaded("health-review") is False
+        record = runtime.get("health-review")
+        assert record is not None
+        assert record.status == "disabled"
+        assert record.conflict_reason == "conflict_with:garmin"
+        providers = runtime.review_providers()
+        assert "garmin" in providers
+        assert "health-review" not in providers
+        assert any(
+            item["kind"] == "conflict_shadowed" and item["plugin"] == "health-review"
+            for item in runtime.conflicts()
+        )
+    finally:
+        runtime.unload_all()
+
+
+def test_garmin_disable_hot_switches_to_health_review_and_back(tmp_path: Path) -> None:
+    plugins_dir = _copy_garmin_and_health_review(tmp_path)
+    enable_bundled_plugins(tmp_path, "garmin", "health-review")
+    config, _ = _config(tmp_path)
+    runtime = PluginRuntime(config, plugins_dir=plugins_dir)
+    runtime.load_all()
+    try:
+        assert runtime.is_loaded("garmin")
+        assert runtime.is_loaded("health-review") is False
+
+        affected = runtime.disable_plugin("garmin")
+        assert "garmin" in affected
+        assert runtime.is_loaded("garmin") is False
+        assert runtime.is_loaded("health-review") is True
+        assert runtime.get("health-review").status == "enabled"
+        assert runtime.get("health-review").conflict_reason is None
+        providers = runtime.review_providers()
+        assert "garmin" not in providers
+        assert "health-review" in providers
+        # Still exactly one health provider registered globally.
+        from task_center.review_sections import get_review_section_providers
+
+        assert len(get_review_section_providers()) == 1
+
+        # Re-enabling garmin shadows health-review again hot (no restart).
+        runtime.enable_plugin("garmin")
+        assert runtime.is_loaded("garmin")
+        assert runtime.is_loaded("health-review") is False
+        assert runtime.get("health-review").conflict_reason == "conflict_with:garmin"
+        providers = runtime.review_providers()
+        assert "garmin" in providers
+        assert "health-review" not in providers
+        assert len(get_review_section_providers()) == 1
+    finally:
+        runtime.unload_all()
+
+
+def test_explicitly_enabling_health_review_with_garmin_surrenders(tmp_path: Path) -> None:
+    plugins_dir = _copy_garmin_and_health_review(tmp_path)
+    enable_bundled_plugins(tmp_path, "garmin")
+    config, _ = _config(tmp_path)
+    runtime = PluginRuntime(config, plugins_dir=plugins_dir)
+    runtime.load_all()
+    try:
+        assert runtime.is_loaded("garmin")
+        assert runtime.is_loaded("health-review") is False
+        result = runtime.enable_plugin("health-review")
+        assert result.status == "disabled"
+        assert result.conflict_reason == "conflict_with:garmin"
+        assert runtime.is_loaded("health-review") is False
+        assert "health-review" not in runtime.review_providers()
+        assert "garmin" in runtime.review_providers()
+    finally:
+        runtime.unload_all()
+
+
 def test_cli_plugin_health_review_list_info_disable_enable_and_doctor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

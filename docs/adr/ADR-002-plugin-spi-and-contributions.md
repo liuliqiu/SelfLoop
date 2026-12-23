@@ -2,7 +2,7 @@
 
 - 状态：已接受（P0/P1 最小缝已落地；P2A 插件运行时已落地，见 §2.10）
 - 日期：2026-12-21
-- 相关：[ADR-001](ADR-001-domain-boundaries.md)、[docs/planning/规划输入说明.md](../planning/规划输入说明.md) §4.4–§4.7、§12.2–§12.3
+- 相关：[ADR-001](ADR-001-domain-boundaries.md)、[ADR-008](ADR-008-plugin-ownership-and-dependencies.md)、[docs/planning/规划输入说明.md](../planning/规划输入说明.md) §4.4–§4.7、§12.2–§12.3
 
 ## 1. 背景
 
@@ -162,6 +162,13 @@ config_schema = "review"
 - **内核设置框架**：新增 admin-only `GET /settings`（非 admin 403，未登录走既有登录跳转）与 `settings.html`；`build_context` 增加 `plugin_settings_entries = runtime.ui_slot_entries("settings_section")`（随插件加载/卸载热生效）；侧边栏对 admin 显示「设置」入口。设置页仅提供插件贡献 Tab 与空态，不伪造插件/账号/模型配置（issue #3/#5 另做）。
 - **review 设置 Tab**：review 插件注册 `settings_section`（「周期」→ `/settings/periods`，`widget: "tab"`），新增 `plugins/review/settings_pages.py`（GET/POST，admin only；禁用后路由 404）与 `settings_periods.html`：多年块列表/新建/删除（`periods.delete_multi_year_period` 校验 owner/kind，有 Review/计划项数据时拒绝并提示，删除时清理关联边界决定并解绑子周期）、边界归属决定（复用 `set_boundary_decision`/`delete_boundary_decision`/`list_boundary_decisions`，旧 `/periods/calendar/boundary*` POST 保留兼容）、复盘节奏只读展示（`review_cadence` 常量与本周 rhythm 示例）。设置路由只操作 admin 自己空间，不接受 `owner_id`。
 - 文档：`docs/plugins.md` 补充 `settings_section` 注册示例与 admin 权限说明；README 描述 `/settings` 与设置里的「周期」Tab。
+
+### 2.14 issue #14 + #19 落地：自描述所有权声明与冲突让位（见 ADR-008）
+
+- 清单新增可选字段 `provides` / `consumes` / `conflicts_with`（artifact id 约定 `kind:id`；非空字符串数组、无重复；`conflicts_with` 为 kebab-case 插件 id、不含自身）；旧清单缺省为空，向后兼容。
+- 注册表据此计算 artifact owner 表、报告 `duplicate_artifact`（两个启用插件提供同一 artifact）与 `conflict_shadowed`（`conflicts_with` 声明式让位，`PluginRecord.conflict_reason = "conflict_with:<blocker>"`，不加载/不注册贡献点）；`plugin list`/`plugin info [--graph]`/`doctor`/`/settings/plugins` 展示关系与冲突。
+- `plugins/health-review/plugin.py` 移除 `_garmin_discovered()` 特例，改由 `conflicts_with = ["garmin"]` 驱动；`garmin` 禁用/不存在时 `health-review` 正常加载注册，热启停同步切换 owner。
+- 内置 owner 表与冲突/让位规则见 [ADR-008](ADR-008-plugin-ownership-and-dependencies.md)。
 
 ## 3. 后果
 

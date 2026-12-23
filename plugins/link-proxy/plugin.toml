@@ -14,6 +14,9 @@ description = "链接代理页面、匿名跳转与点击统计 API（个人插�
 entrypoint = "plugin.py:Plugin"
 enabled = false
 requires = []
+provides = ["page:links", "api:links", "nav:links"]
+consumes = []
+conflicts_with = []
 
 [plugin.capabilities]
 storage = false

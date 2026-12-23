@@ -489,3 +489,265 @@ def test_discover_accepts_real_entrypoint_returning_manifest(tmp_path: Path) -> 
     records = registry.discover(entry_points=[_EP()])  # type: ignore[list-item]
     assert [record.id for record in records] == ["ep-direct"]
     assert records[0].source == "entry_point"
+
+
+def test_manifest_provides_consumes_conflicts_roundtrip() -> None:
+    manifest = PluginManifest.from_mapping(
+        {
+            "id": "owner",
+            "name": "Owner",
+            "version": "0.1.0",
+            "api_version": "1",
+            "provides": ["review_section:owner.weekly", "cli:owner"],
+            "consumes": ["artifact:links"],
+            "conflicts_with": ["legacy-plugin"],
+        }
+    )
+    assert manifest.provides == ("review_section:owner.weekly", "cli:owner")
+    assert manifest.consumes == ("artifact:links",)
+    assert manifest.conflicts_with == ("legacy-plugin",)
+    as_dict = manifest.to_dict()
+    assert as_dict["provides"] == ["review_section:owner.weekly", "cli:owner"]
+    assert as_dict["consumes"] == ["artifact:links"]
+    assert as_dict["conflicts_with"] == ["legacy-plugin"]
+
+    # Backwards compatible: old manifests omit these fields.
+    legacy = PluginManifest.from_mapping({"id": "legacy", "name": "Legacy", "version": "0.1.0"})
+    assert legacy.provides == ()
+    assert legacy.consumes == ()
+    assert legacy.conflicts_with == ()
+    assert legacy.to_dict()["provides"] == []
+
+    adr = PluginManifest.from_mapping(
+        {
+            "plugin": {
+                "id": "adr-owner",
+                "name": "Adr",
+                "version": "0.1.0",
+                "provides": ["kind:id"],
+            }
+        }
+    )
+    assert adr.provides == ("kind:id",)
+
+
+@pytest.mark.parametrize(
+    ("field_name", "value"),
+    [
+        ("provides", "cli:x"),
+        ("provides", ["has space"]),
+        ("provides", [""]),
+        ("provides", [123]),
+        ("provides", ["cli:x", "cli:x"]),
+        ("consumes", "artifact:x"),
+        ("consumes", ["Bad Upper"]),
+        ("consumes", ["cli:x", "cli:x"]),
+        ("conflicts_with", "garmin"),
+        ("conflicts_with", ["Bad_Id"]),
+        ("conflicts_with", ["self-plugin"]),
+        ("conflicts_with", ["garmin", "garmin"]),
+    ],
+)
+def test_manifest_rejects_bad_artifact_declarations(field_name: str, value: Any) -> None:
+    data: dict[str, Any] = {
+        "id": "self-plugin",
+        "name": "Self",
+        "version": "0.1.0",
+        "api_version": "1",
+        field_name: value,
+    }
+    with pytest.raises(PluginManifestError):
+        PluginManifest.from_mapping(data)
+
+
+def test_bundled_manifests_declare_artifacts() -> None:
+    from plugin_helpers import REPO_PLUGINS_DIR
+
+    registry = PluginRegistry(plugins_dir=REPO_PLUGINS_DIR)
+    registry.discover(entry_points=[])
+    manifests = registry.manifests()
+    assert "review_section:garmin.health" in manifests["garmin"].provides
+    assert "cli:health" in manifests["garmin"].provides
+    assert "review_section:garmin.health" in manifests["health-review"].provides
+    assert manifests["health-review"].conflicts_with == ("garmin",)
+    for artifact in (
+        "job_handler:automation.argv",
+        "api:scripts",
+        "api:tasks",
+        "api:runs",
+    ):
+        assert artifact in manifests["automation"].provides
+    assert "settings_tab:periods" in manifests["review"].provides
+    for plugin_id in (
+        "capture",
+        "assistant",
+        "link-proxy",
+        "radar",
+        "visuals",
+        "example",
+        "template",
+    ):
+        assert manifests[plugin_id].provides, plugin_id
+        assert manifests[plugin_id].conflicts_with == (), plugin_id
+
+
+def test_duplicate_artifact_providers_reported(tmp_path: Path) -> None:
+    plugins_dir = tmp_path / "plugins"
+    _write_plugin(
+        plugins_dir,
+        "alpha",
+        _manifest_toml("alpha", extra='provides = ["review_section:shared"]\nconsumes = []\n'),
+    )
+    _write_plugin(
+        plugins_dir,
+        "beta",
+        _manifest_toml("beta", extra='provides = ["review_section:shared"]\n'),
+    )
+    registry = PluginRegistry(plugins_dir=plugins_dir)
+    records = {record.id: record for record in registry.discover(entry_points=[])}
+    assert records["alpha"].status == STATUS_ENABLED
+    assert records["beta"].status == STATUS_ENABLED
+    conflicts = registry.conflicts()
+    assert any(
+        item["kind"] == "duplicate_artifact"
+        and item["artifact"] == "review_section:shared"
+        and item["owner"] == "alpha"
+        and item["plugin"] == "beta"
+        for item in conflicts
+    )
+    assert "同时由 alpha 与 beta 提供" in conflicts[0]["message"]
+    assert registry.artifact_owners() == {"review_section:shared": "alpha"}
+    row = records["alpha"].to_dict()
+    assert row["provides"] == ["review_section:shared"]
+    assert row["consumes"] == []
+    assert row["conflicts_with"] == []
+
+
+def test_conflicts_with_shadowing_and_release(tmp_path: Path) -> None:
+    plugins_dir = tmp_path / "plugins"
+    _write_plugin(
+        plugins_dir,
+        "primary",
+        _manifest_toml("primary", extra='provides = ["review_section:shared"]\n'),
+    )
+    _write_plugin(
+        plugins_dir,
+        "fallback",
+        _manifest_toml(
+            "fallback",
+            extra='provides = ["review_section:shared"]\nconflicts_with = ["primary"]\n',
+        ),
+    )
+    # Both enabled: fallback surrenders, no duplicate diagnostic.
+    registry = PluginRegistry(plugins_dir=plugins_dir)
+    records = {record.id: record for record in registry.discover(entry_points=[])}
+    assert records["primary"].status == STATUS_ENABLED
+    assert records["fallback"].status == STATUS_DISABLED
+    assert records["fallback"].conflict_reason == "conflict_with:primary"
+    assert records["fallback"].enabled is False
+    kinds = {item["kind"] for item in registry.conflicts()}
+    assert kinds == {"conflict_shadowed"}
+    assert registry.artifact_owners() == {"review_section:shared": "primary"}
+
+    # Primary disabled: fallback is enabled and becomes the owner.
+    registry.set_config(PluginsConfig(disabled=("primary",)))
+    recomputed = {record.id: record for record in registry.recompute()}
+    assert recomputed["primary"].status == STATUS_DISABLED
+    assert recomputed["fallback"].status == STATUS_ENABLED
+    assert recomputed["fallback"].conflict_reason is None
+    assert registry.conflicts() == []
+    assert registry.artifact_owners() == {"review_section:shared": "fallback"}
+
+    # Primary absent: fallback enabled normally.
+    (plugins_dir / "primary" / "plugin.toml").unlink()
+    absent = PluginRegistry(plugins_dir=plugins_dir)
+    records_absent = {record.id: record for record in absent.discover(entry_points=[])}
+    assert records_absent["fallback"].status == STATUS_ENABLED
+    assert absent.conflicts() == []
+
+
+def test_registry_relationships_and_graph() -> None:
+    from plugin_helpers import REPO_PLUGINS_DIR
+    from task_center.plugins import format_relationship_graph
+
+    registry = PluginRegistry(
+        plugins_dir=REPO_PLUGINS_DIR,
+        config=PluginsConfig(enabled=("garmin", "health-review", "radar", "review")),
+    )
+    registry.discover(entry_points=[])
+    relationships = registry.relationships("garmin")
+    assert "review_section:garmin.health" in relationships["provides"]
+    assert "cli:health" in relationships["provides"]
+    assert relationships["conflicts_with"] == []
+    assert relationships["required_by"] == []
+    assert any(
+        item["kind"] == "conflict_shadowed" and item["plugin"] == "health-review"
+        for item in registry.conflicts()
+    )
+    shadowed = registry.relationships("health-review")
+    assert shadowed["conflict_reason"] == "conflict_with:garmin"
+    assert shadowed["blocker"] == "garmin"
+    assert any("让位" in message for message in shadowed["conflicts"])
+    graph = format_relationship_graph(relationships)
+    assert "plugin garmin" in graph
+    assert "requires" in graph
+    assert "provides" in graph
+    assert "review_section:garmin.health" in graph
+
+
+def test_cli_plugin_info_graph_and_declarations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json
+
+    plugins_dir = tmp_path / "plugins"
+    _write_plugin(
+        plugins_dir,
+        "base",
+        _manifest_toml("base", extra='provides = ["job_handler:base.run"]\n'),
+    )
+    _write_plugin(
+        plugins_dir,
+        "consumer",
+        _manifest_toml(
+            "consumer",
+            requires=["base"],
+            extra=(
+                'provides = ["cli:consumer"]\n'
+                'consumes = ["job_handler:base.run"]\n'
+                'conflicts_with = ["base"]\n'
+            ),
+        ),
+    )
+    init_project(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+
+    graph = runner.invoke(cli.app, ["plugin", "info", "base", "--graph"])
+    assert graph.exit_code == 0, graph.output
+    assert "plugin base" in graph.output
+    assert "required_by" in graph.output
+    assert "consumer" in graph.output
+    assert "job_handler:base.run" in graph.output
+    assert "provides:" in graph.output
+
+    info = runner.invoke(cli.app, ["plugin", "info", "consumer"])
+    assert info.exit_code == 0, info.output
+    assert "provides: cli:consumer" in info.output
+    assert "consumes: job_handler:base.run" in info.output
+    assert "conflicts_with: base" in info.output
+    assert "conflict_reason: conflict_with:base" in info.output
+
+    listing = runner.invoke(cli.app, ["plugin", "list"])
+    assert listing.exit_code == 0, listing.output
+    assert "PROVIDES" in listing.output
+    assert "job_handler:base.run" in listing.output
+    assert "冲突/让位诊断" in listing.output
+    assert "conflict_with:base" in listing.output
+
+    as_json = runner.invoke(cli.app, ["plugin", "list", "--json"])
+    assert as_json.exit_code == 0, as_json.output
+    data = json.loads(as_json.output)
+    assert any(item["provides"] == ["job_handler:base.run"] for item in data["plugins"])
+    assert any(item["kind"] == "conflict_shadowed" for item in data["conflicts"])
+    assert data["artifact_owners"] == {"job_handler:base.run": "base"}

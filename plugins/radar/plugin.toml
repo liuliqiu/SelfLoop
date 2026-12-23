@@ -17,6 +17,9 @@ description = "雷达结果页与 CLI（个人插件；原 tech-radar）"
 entrypoint = "plugin.py:Plugin"
 enabled = false
 requires = []
+provides = ["page:results", "cli:radar", "nav:results"]
+consumes = []
+conflicts_with = []
 
 [plugin.capabilities]
 storage = false

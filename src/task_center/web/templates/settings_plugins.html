@@ -31,7 +31,7 @@
         <th>版本</th>
         <th>API</th>
         <th>状态</th>
-        <th>依赖</th>
+        <th>依赖 / 提供</th>
         <th>来源</th>
         <th>操作</th>
       </tr>
@@ -51,9 +51,14 @@
           <span class="badge {{ 'status-failed' if row.status == 'error' else ('status-success' if row.loaded else ('status-warn' if row.status == 'enabled' else 'status-muted')) }}"
                 data-plugin-status-label>{{ row.status_label }}</span>
           <div class="muted small">{{ row.status }}{% if row.loaded %} · loaded{% endif %}</div>
+          {% if row.conflict_reason %}<div class="muted small">让位: {{ row.conflict_reason }}</div>{% endif %}
         </td>
         <td>
-          {% if row.requires %}{{ row.requires|join(', ') }}{% else %}<span class="muted">—</span>{% endif %}
+          {% if row.requires %}<div><span class="muted small">requires:</span> {{ row.requires|join(', ') }}</div>{% endif %}
+          {% if row.provides %}<div><span class="muted small">provides:</span> {{ row.provides|join(', ') }}</div>{% endif %}
+          {% if row.consumes %}<div><span class="muted small">consumes:</span> {{ row.consumes|join(', ') }}</div>{% endif %}
+          {% if row.conflicts_with %}<div><span class="muted small">conflicts_with:</span> {{ row.conflicts_with|join(', ') }}</div>{% endif %}
+          {% if not row.requires and not row.provides and not row.consumes and not row.conflicts_with %}<span class="muted">—</span>{% endif %}
         </td>
         <td>
           {{ row.source }}

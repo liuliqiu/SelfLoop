@@ -44,10 +44,16 @@ async def database(config):
 
 @pytest.fixture(autouse=True)
 def _health_review_plugin(config):
-    """Load the bundled health-review plugin so weekly summaries include health."""
+    """Load the standalone health-review plugin so weekly summaries include health.
+
+    ``garmin`` is disabled here so the health-review plugin is not shadowed by
+    its manifest ``conflicts_with = ["garmin"]`` declaration (standalone
+    health-review behavior).
+    """
 
     reset_review_section_providers()
-    runtime = PluginRuntime(config, plugins_dir=REPO_PLUGINS_DIR)
+    standalone = replace(config, plugins=replace(config.plugins, disabled=("garmin",)))
+    runtime = PluginRuntime(standalone, plugins_dir=REPO_PLUGINS_DIR)
     runtime.load_all()
     assert runtime.is_loaded("health-review")
     try:

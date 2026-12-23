@@ -71,7 +71,16 @@ def test_builtin_manifests_discovered_and_default_disabled() -> None:
     )
     opted_records = {record.id: record for record in opted_in.discover(entry_points=[])}
     for plugin_id in DEFAULT_PLUGINS:
+        if plugin_id == "health-review":
+            # Conflicts with enabled garmin -> declaratively shadowed.
+            assert opted_records[plugin_id].status == STATUS_DISABLED, plugin_id
+            assert opted_records[plugin_id].conflict_reason == "conflict_with:garmin"
+            continue
         assert opted_records[plugin_id].status == STATUS_ENABLED, plugin_id
+    assert any(
+        item["kind"] == "conflict_shadowed" and item["plugin"] == "health-review"
+        for item in opted_in.conflicts()
+    )
 
 
 def test_review_capture_assistant_load_and_contribute(tmp_path: Path) -> None:
@@ -84,7 +93,15 @@ def test_review_capture_assistant_load_and_contribute(tmp_path: Path) -> None:
     runtime.load_all()
     try:
         for plugin_id in DEFAULT_PLUGINS:
+            if plugin_id == "health-review":
+                # Shadowed by enabled garmin (declarative conflicts_with).
+                assert runtime.is_loaded(plugin_id) is False
+                assert runtime.get(plugin_id).conflict_reason == "conflict_with:garmin"
+                continue
             assert runtime.is_loaded(plugin_id), (plugin_id, runtime.errors())
+        assert runtime.is_loaded("garmin")
+        assert "garmin" in runtime.review_providers()
+        assert "health-review" not in runtime.review_providers()
         assert runtime.get("review").status == "enabled"
         assert runtime.get("capture").status == "enabled"
         assert runtime.get("assistant").status == "enabled"
