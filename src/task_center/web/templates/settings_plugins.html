@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}设置 · 插件 · Task Center{% endblock %}
+{% block heading %}设置 · 插件{% endblock %}
+{% block content %}
+{% include "settings_tabs.html" %}
+{% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+{% if warn %}<div class="alert warn">{{ warn }}</div>{% endif %}
+{% if notice %}<div class="alert warn">{{ notice }}</div>{% endif %}
+
+<section class="panel" id="plugins">
+  <div class="panel-head">
+    <div>
+      <h2>插件管理</h2>
+      <span class="muted small">所有插件默认禁用；在此启用/禁用会立即热生效（无需重启服务）。不提供批量开启。</span>
+    </div>
+  </div>
+  {% if plugin_issues %}
+  <div class="alert warn" data-plugin-issues>
+    <strong>依赖/加载问题</strong>
+    <ul>
+      {% for issue in plugin_issues %}<li>{{ issue }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  {% if plugin_rows %}
+  <table class="table compact plugins-table">
+    <thead>
+      <tr>
+        <th>ID</th>
+        <th>名称</th>
+        <th>版本</th>
+        <th>API</th>
+        <th>状态</th>
+        <th>依赖</th>
+        <th>来源</th>
+        <th>操作</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in plugin_rows %}
+      <tr data-plugin-id="{{ row.id }}" data-plugin-status="{{ row.status }}">
+        <td><a href="/settings/plugins/{{ row.id }}"><code>{{ row.id }}</code></a></td>
+        <td>
+          {{ row.name }}
+          {% if row.description %}<div class="muted small">{{ row.description }}</div>{% endif %}
+          {% if row.error %}<div class="alert error small">{{ row.error }}</div>{% endif %}
+        </td>
+        <td>{{ row.version or '—' }}</td>
+        <td>{{ row.api_version or '—' }}</td>
+        <td>
+          <span class="badge {{ 'status-failed' if row.status == 'error' else ('status-success' if row.loaded else ('status-warn' if row.status == 'enabled' else 'status-muted')) }}"
+                data-plugin-status-label>{{ row.status_label }}</span>
+          <div class="muted small">{{ row.status }}{% if row.loaded %} · loaded{% endif %}</div>
+        </td>
+        <td>
+          {% if row.requires %}{{ row.requires|join(', ') }}{% else %}<span class="muted">—</span>{% endif %}
+        </td>
+        <td>
+          {{ row.source }}
+          {% if row.path %}<div class="muted small">{{ row.path }}</div>{% endif %}
+        </td>
+        <td>
+          <div class="row">
+            {% if row.status == 'error' %}
+            <form method="post" action="/settings/plugins/{{ row.id }}/enable">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="btn small primary" type="submit">重试启用</button>
+            </form>
+            <form method="post" action="/settings/plugins/{{ row.id }}/disable">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="btn small ghost" type="submit">禁用</button>
+            </form>
+            {% elif row.enabled %}
+            <form method="post" action="/settings/plugins/{{ row.id }}/disable">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="btn small ghost" type="submit">禁用</button>
+            </form>
+            {% else %}
+            <form method="post" action="/settings/plugins/{{ row.id }}/enable">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <button class="btn small primary" type="submit">启用</button>
+            </form>
+            {% endif %}
+            <a class="btn small ghost" href="/settings/plugins/{{ row.id }}">详情</a>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty">
+    <h2>未发现插件</h2>
+    <p class="muted">plugins/ 目录或 task_center.plugins entry points 为空。</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

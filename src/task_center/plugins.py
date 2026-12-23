@@ -357,6 +357,25 @@ class PluginManifest:
         }
 
 
+def is_plugin_enabled(manifest: PluginManifest, config: PluginsConfig) -> bool:
+    """Evaluate the plugin enabled-state precedence chain.
+
+    ``plugins-state.json`` state overrides > ``[plugins.<id>] enabled`` /
+    config enabled list > ``[plugins] disabled`` > ``[plugins] enabled``
+    whitelist > manifest ``enabled`` default.
+    """
+
+    if manifest.id in config.state_overrides:
+        return config.state_overrides[manifest.id]
+    if manifest.id in config.overrides:
+        return config.overrides[manifest.id]
+    if manifest.id in config.disabled:
+        return False
+    if config.enabled:
+        return manifest.id in config.enabled
+    return manifest.enabled
+
+
 @dataclass
 class _Candidate:
     manifest: PluginManifest
@@ -384,6 +403,10 @@ class PluginRegistry:
         self._records: dict[str, PluginRecord] = {}
         self._errors: dict[str, str] = {}
         self._order: list[str] = []
+        self._candidates: dict[str, _Candidate] = {}
+        self._base_records: dict[str, PluginRecord] = {}
+        self._base_errors: dict[str, str] = {}
+        self._runtime_failures: dict[str, str] = {}
 
     @classmethod
     def from_config(cls, config: Config) -> PluginRegistry:
@@ -395,6 +418,11 @@ class PluginRegistry:
     def plugins_dir(self) -> Path | None:
         return self._plugins_dir
 
+    def set_config(self, config: PluginsConfig) -> None:
+        """Replace the ``[plugins]`` config used to evaluate enabled state."""
+
+        self._config = config
+
     def discover(
         self,
         *,
@@ -405,6 +433,9 @@ class PluginRegistry:
         self._records.clear()
         self._errors.clear()
         self._order.clear()
+        self._base_records.clear()
+        self._base_errors.clear()
+        self._runtime_failures.clear()
 
         candidates: dict[str, _Candidate] = {}
         for path in self._iter_local_manifest_paths():
@@ -451,8 +482,100 @@ class PluginRegistry:
                 entry_point_name=getattr(entry_point, "name", None),
             )
 
+        self._candidates = candidates
         self._finalize(candidates)
+        self._base_records = {
+            key: record for key, record in self._records.items() if key not in candidates
+        }
+        self._base_errors = {
+            key: message for key, message in self._errors.items() if key not in candidates
+        }
         return self.list()
+
+    def recompute(self) -> list[PluginRecord]:
+        """Re-evaluate statuses from already-discovered manifests/new config.
+
+        Preserves ``loaded`` flags for plugins that remain healthy and enabled
+        so runtime hot enable/disable does not re-import untouched plugins.
+        Runtime load failures (``mark_failed``) are kept and propagated to
+        their dependents until cleared or explicitly disabled.
+        """
+
+        if not self._candidates:
+            return self.list()
+        loaded_ids = {record.id for record in self._records.values() if record.loaded}
+        self._records.clear()
+        self._errors.clear()
+        self._order.clear()
+        self._records.update(self._base_records)
+        self._errors.update(self._base_errors)
+        for key in sorted(self._base_records):
+            if key not in self._order:
+                self._order.append(key)
+        self._finalize(self._candidates)
+        self._apply_runtime_failures()
+        for plugin_id in loaded_ids:
+            current = self._records.get(plugin_id)
+            if current is not None and current.status == STATUS_ENABLED:
+                self.mark_loaded(plugin_id, loaded=True)
+        return self.list()
+
+    def manifests(self) -> dict[str, PluginManifest]:
+        """Return discovered manifests keyed by plugin id (candidate set)."""
+
+        return {plugin_id: cand.manifest for plugin_id, cand in self._candidates.items()}
+
+    def clear_failure(self, plugin_id: str) -> None:
+        """Clear a recorded runtime load failure (used before retry/disable)."""
+
+        self._runtime_failures.pop(plugin_id, None)
+        record = self._records.get(plugin_id)
+        if record is not None and record.status == STATUS_ERROR:
+            self._errors.pop(plugin_id, None)
+
+    def _apply_runtime_failures(self) -> None:
+        if not self._runtime_failures:
+            return
+        manifests = self.manifests()
+        messages: dict[str, str] = {}
+        for plugin_id, error in self._runtime_failures.items():
+            if plugin_id not in manifests:
+                continue
+            record = self._records.get(plugin_id)
+            if record is not None and record.status == STATUS_DISABLED:
+                continue
+            messages[plugin_id] = error
+        changed = True
+        while changed:
+            changed = False
+            for plugin_id, manifest in manifests.items():
+                if plugin_id in messages:
+                    continue
+                record = self._records.get(plugin_id)
+                if record is None or record.status == STATUS_DISABLED:
+                    continue
+                for raw_requirement in manifest.requires:
+                    requirement = parse_requirement(raw_requirement)
+                    if requirement.plugin_id in messages:
+                        messages[plugin_id] = f"依赖插件加载失败: {requirement.plugin_id}"
+                        changed = True
+                        break
+        for plugin_id, message in messages.items():
+            candidate = self._candidates[plugin_id]
+            self._errors[plugin_id] = message
+            self._records[plugin_id] = PluginRecord(
+                id=plugin_id,
+                manifest=candidate.manifest,
+                source=candidate.source,
+                status=STATUS_ERROR,
+                error=message,
+                path=candidate.path,
+                enabled=False,
+                loaded=False,
+                entry_point_name=candidate.entry_point_name,
+            )
+            if plugin_id not in self._order:
+                self._order.append(plugin_id)
 
     def _iter_local_manifest_paths(self) -> list[Path]:
         root = self._plugins_dir
@@ -524,16 +647,7 @@ class PluginRegistry:
         )
 
     def _is_enabled(self, manifest: PluginManifest) -> bool:
-        config = self._config
-        if manifest.id in config.state_overrides:
-            return config.state_overrides[manifest.id]
-        if manifest.id in config.overrides:
-            return config.overrides[manifest.id]
-        if manifest.id in config.disabled:
-            return False
-        if config.enabled:
-            return manifest.id in config.enabled
-        return manifest.enabled
+        return is_plugin_enabled(manifest, self._config)
 
     def _finalize(self, candidates: dict[str, _Candidate]) -> None:
         manifests = {plugin_id: cand.manifest for plugin_id, cand in candidates.items()}
@@ -730,6 +844,7 @@ class PluginRegistry:
             path=record.path,
             enabled=record.enabled,
             loaded=loaded,
+            entry_point_name=record.entry_point_name,
         )
         self._records[plugin_id] = updated
         return updated
@@ -740,6 +855,7 @@ class PluginRegistry:
         record = self._records.get(plugin_id)
         if record is None:
             return None
+        self._runtime_failures[plugin_id] = error
         self._errors[plugin_id] = error
         updated = PluginRecord(
             id=record.id,
@@ -750,6 +866,7 @@ class PluginRegistry:
             path=record.path,
             enabled=False,
             loaded=False,
+            entry_point_name=record.entry_point_name,
         )
         self._records[plugin_id] = updated
         return updated
@@ -780,6 +897,42 @@ class PluginRegistry:
             path=record.path,
             enabled=enabled,
             loaded=False,
+            entry_point_name=record.entry_point_name,
+        )
+        self._records[plugin_id] = updated
+        return updated
+
+    def apply_state(
+        self, plugin_id: str, *, enabled: bool, error: str | None = None
+    ) -> PluginRecord:
+        """Force a discovered plugin's status for runtime hot enable/disable.
+
+        Unlike :meth:`set_enabled` this also clears a previous runtime failure
+        (used when an admin retries loading a failed plugin).
+        """
+
+        record = self._records.get(plugin_id)
+        if record is None:
+            raise KeyError(plugin_id)
+        self._runtime_failures.pop(plugin_id, None)
+        if error is not None:
+            self._runtime_failures[plugin_id] = error
+            self._errors[plugin_id] = error
+            status = STATUS_ERROR
+            enabled = False
+        else:
+            self._errors.pop(plugin_id, None)
+            status = STATUS_ENABLED if enabled else STATUS_DISABLED
+        updated = PluginRecord(
+            id=record.id,
+            manifest=record.manifest,
+            source=record.source,
+            status=status,
+            error=error,
+            path=record.path,
+            enabled=enabled,
+            loaded=False,
+            entry_point_name=record.entry_point_name,
         )
         self._records[plugin_id] = updated
         return updated
@@ -858,6 +1011,34 @@ def plugin_state_path(config: Config) -> Path:
     return config.data_dir / PLUGIN_STATE_FILENAME
 
 
+def _read_state_file(path: Path) -> dict[str, bool]:
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        entries = raw.get("plugins", raw) if isinstance(raw, dict) else {}
+        if isinstance(entries, dict):
+            return {k: v for k, v in entries.items() if isinstance(k, str) and isinstance(v, bool)}
+    except (OSError, ValueError):
+        return {}
+    return {}
+
+
+def set_plugins_enabled(config: Config, states: Mapping[str, bool]) -> Path:
+    """Persist multiple plugin enable/disable states atomically."""
+
+    path = plugin_state_path(config)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    current = _read_state_file(path)
+    for plugin_id, enabled in states.items():
+        current[plugin_id] = bool(enabled)
+    payload = {"plugins": dict(sorted(current.items()))}
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
+    return path
+
+
 def set_plugin_enabled(config: Config, plugin_id: str, enabled: bool) -> Path:
     """Persist ``plugin_id`` enable/disable in ``<data_dir>/plugins-state.json``.
 
@@ -866,22 +1047,4 @@ def set_plugin_enabled(config: Config, plugin_id: str, enabled: bool) -> Path:
     precedence when loading configuration and is compatible with old configs.
     """
 
-    path = plugin_state_path(config)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    current: dict[str, bool] = {}
-    if path.is_file():
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-            entries = raw.get("plugins", raw) if isinstance(raw, dict) else {}
-            if isinstance(entries, dict):
-                current = {
-                    k: v for k, v in entries.items() if isinstance(k, str) and isinstance(v, bool)
-                }
-        except (OSError, ValueError):
-            current = {}
-    current[plugin_id] = bool(enabled)
-    payload = {"plugins": dict(sorted(current.items()))}
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
-    return path
+    return set_plugins_enabled(config, {plugin_id: enabled})

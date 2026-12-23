@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}设置 · 插件 · {{ plugin.id }} · Task Center{% endblock %}
+{% block heading %}设置 · 插件 · {{ plugin.id }}{% endblock %}
+{% block content %}
+{% include "settings_tabs.html" %}
+{% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+
+<section class="panel" id="plugin-detail">
+  <div class="panel-head">
+    <div>
+      <h2>{{ plugin.name }}</h2>
+      <span class="muted small"><code>{{ plugin.id }}</code></span>
+    </div>
+    <div class="row">
+      {% if plugin.status == 'error' %}
+      <form method="post" action="/settings/plugins/{{ plugin.id }}/enable">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="btn primary" type="submit">重试启用</button>
+      </form>
+      {% elif plugin.enabled %}
+      <form method="post" action="/settings/plugins/{{ plugin.id }}/disable">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="btn ghost" type="submit">禁用</button>
+      </form>
+      {% else %}
+      <form method="post" action="/settings/plugins/{{ plugin.id }}/enable">
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <button class="btn primary" type="submit">启用</button>
+      </form>
+      {% endif %}
+      <a class="btn ghost" href="/settings/plugins">返回列表</a>
+    </div>
+  </div>
+  {% if plugin.error %}<div class="alert error">{{ plugin.error }}</div>{% endif %}
+  <table class="table compact">
+    <tbody>
+      <tr><th>ID</th><td><code>{{ plugin.id }}</code></td></tr>
+      <tr><th>名称</th><td>{{ plugin.name }}</td></tr>
+      <tr><th>版本</th><td>{{ plugin.version or '—' }}</td></tr>
+      <tr><th>API 版本</th><td>{{ plugin.api_version or '—' }}</td></tr>
+      <tr><th>状态</th><td>{{ plugin.status_label }}（{{ plugin.status }}{% if plugin.loaded %} · loaded{% endif %}）</td></tr>
+      <tr><th>来源</th><td>{{ plugin.source }}{% if plugin.path %} · {{ plugin.path }}{% endif %}</td></tr>
+      <tr><th>描述</th><td>{{ plugin.description or '—' }}</td></tr>
+      <tr><th>依赖</th><td>{% if plugin.requires %}{{ plugin.requires|join(', ') }}{% else %}—{% endif %}</td></tr>
+      <tr><th>入口</th><td>{{ plugin.entrypoint or '—' }}</td></tr>
+      <tr><th>Manifest 默认 enabled</th><td>{{ manifest.enabled }}</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Manifest 详情</h2></div>
+  <pre class="code-block">{{ manifest|pretty }}</pre>
+</section>
+{% endblock %}

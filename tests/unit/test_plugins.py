@@ -362,19 +362,29 @@ def test_load_plugins_from_config(tmp_path: Path) -> None:
 
 
 def test_bundled_health_review_manifest_discovered() -> None:
-    """The repository's bundled plugins pass manifest validation."""
+    """The repository's bundled plugins pass manifest validation.
+
+    All bundled manifests default to ``enabled = false`` (opt-in policy).
+    """
 
     from plugin_helpers import REPO_PLUGINS_DIR
 
     registry = PluginRegistry(plugins_dir=REPO_PLUGINS_DIR)
     records = {record.id: record for record in registry.discover(entry_points=[])}
     assert registry.errors() == {}
-    assert records["health-review"].status == STATUS_ENABLED
+    assert records["health-review"].status == STATUS_DISABLED
     assert records["health-review"].manifest is not None
     assert records["health-review"].manifest.version == "0.1.0"
     # Example/template are opt-in and disabled by default.
     assert records["example"].status == STATUS_DISABLED
     assert records["template"].status == STATUS_DISABLED
+
+    enabled_registry = PluginRegistry(
+        plugins_dir=REPO_PLUGINS_DIR,
+        config=PluginsConfig(enabled=("health-review",)),
+    )
+    enabled_records = {record.id: record for record in enabled_registry.discover(entry_points=[])}
+    assert enabled_records["health-review"].status == STATUS_ENABLED
 
 
 def test_empty_plugins_dir_does_not_crash(tmp_path: Path) -> None:

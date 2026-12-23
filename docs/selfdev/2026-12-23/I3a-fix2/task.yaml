@@ -1,0 +1,29 @@
+id: selfdev-20261223-i3a-fix2
+kind: code-fix
+difficulty: 3
+input: |
+  修复 issue #3 第一部分剩余 2 个失败测试 + 静态检查（上次修复未改到点）。最多 30 轮；**按下面诊断直接改**；预算上限 $1.2。
+
+  已知根因（可直接参考）：
+  1. `tests/api/test_settings_plugins.py::test_explicit_opt_in_via_state_and_config` 失败在 `runtime.is_loaded("review") is True`。测试写 `<data_dir>/plugins-state.json` 为 `{"plugins": {"review": true}}` 后用 `_fresh_config` 直接构造 `Config(..., plugins=PluginsConfig())`；`config.plugins.state_overrides` 为空，因为直接构造 Config 不经过 `load_config`。修复：`PluginRuntime.__init__` 启动时用 `read_plugin_state(config.data_dir)` 读取持久化状态，并合并/更新到 `config.plugins.state_overrides`（plugins-state.json 优先级最高，就地更新同一 PluginsConfig 对象或 replace 后确保 app.state.tc.config/registry 同步），使 create_app/直接 Config 也尊重 plugins-state.json。注意 `_sync_plugins_config` 会 replace config；确保后续 enable/disable 仍保留其他插件 state 与读取文件。不要破坏白名单 `PluginsConfig(enabled=("capture",))` 测试。
+  2. `tests/api/test_settings_plugins.py::test_hot_enable_disable_automation_owns_dashboard` 失败：启用 automation 后 `/tasks` `/scripts` 200 但 `/` 仍返回 kernel dashboard（没有「最近运行」）。原因：当前 FastAPI 0.162 中插件 `ctx.register_api_router` / `app.include_router` 添加的是 `_IncludedRouter`（其 `.path` 是 None，真实路由在 `.effective_route_contexts()` 的 `ctx.path` 里）。`ensure_kernel_dashboard()` 只用 `getattr(route, "path", None) == "/"` 检查，检测不到 _IncludedRouter 里的 `/`，所以没有移除 kernel dashboard；kernel dashboard 路由在插件 `/` 之前/或最终命中它。修复：写一个 helper 递归扫描 `app.router.routes`（支持普通 route 的 `.path` 和 `_IncludedRouter` 的 `effective_route_contexts()`/`effective_candidates()`/`original_router` 等，兼容当前 FastAPI 版本）判断是否存在非 kernel 的 `/` GET 路由；`create_app` 初始安装 kernel dashboard 的判断与 `ensure_kernel_dashboard` 都用它；启用 automation 后 `ensure_kernel_dashboard` 应移除 kernel dashboard 路由使插件 `/`（automation dashboard，含「最近运行」）生效；禁用 automation 后插件 included router 被 `_remove_routes` 移除，`ensure_kernel_dashboard` 应重新安装 kernel dashboard，`/` 恢复普通首页且不崩溃。注意验证 `week_card` 相关测试（review 启停/`/` 周卡）仍通过；如 week_card 的 install_week_card 也需兼容 _IncludedRouter 路由（review 单独启用时 kernel dashboard 可包裹；automation+review 同时启用时如能处理更好，至少不让测试失败）。
+  3. 清理临时调试文件（.dbg.py 等已删）并修剩余 lint/format/mypy：运行 `uv run ruff check --fix .`（或手工修）、`uv run ruff format .`、`uv run mypy src scripts` 修 `src/task_center/api/app.py:652` 返回 Any 问题（加 cast 或显式 assert isinstance(runtime, PluginRuntime)）。注意 `src/task_center/api/app.py:353` 用 `contextlib.suppress(ValueError)`。
+  最后完整验证 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（866+ passed）；清理临时文件。完成后列出改动文件与测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 1.2
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

@@ -37,18 +37,23 @@ import logging
 import sys
 import uuid
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from task_center import jobs, review_sections
-from task_center.config import Config
+from task_center.config import Config, read_plugin_state
 from task_center.plugins import (
     ENTRY_POINT_GROUP,
+    STATUS_DISABLED,
     STATUS_ENABLED,
+    STATUS_ERROR,
     PluginManifest,
     PluginRecord,
     PluginRegistry,
+    parse_requirement,
+    set_plugin_enabled,
+    set_plugins_enabled,
 )
 from task_center.services.events import EventBus, get_event_bus
 
@@ -63,6 +68,14 @@ class PluginLoadError(RuntimeError):
 
 class PluginRegistrationError(RuntimeError):
     """Raised when a plugin registers a conflicting contribution."""
+
+
+class PluginNotFoundError(KeyError):
+    """Raised when a plugin id is not present in the discovery registry."""
+
+
+class PluginActionError(RuntimeError):
+    """Raised when an enable/disable action cannot be satisfied."""
 
 
 @dataclass
@@ -189,6 +202,14 @@ class PluginRuntime:
         entry_points: Iterable[importlib.metadata.EntryPoint] | None = None,
         plugins_dir: Path | None = None,
     ) -> None:
+        # ``plugins-state.json`` has the highest precedence, including when a
+        # caller constructs ``Config(..., plugins=PluginsConfig())`` directly
+        # without going through ``load_config``.  Update the existing
+        # ``PluginsConfig.state_overrides`` mapping in place so the config
+        # object shared with ``app.state.tc`` observes the persisted state too.
+        persisted_state = read_plugin_state(config.data_dir)
+        if persisted_state:
+            config.plugins.state_overrides.update(persisted_state)
         self.config = config
         self.app = app
         self.database = database
@@ -207,6 +228,7 @@ class PluginRuntime:
         )
         self._loaded: dict[str, LoadedPlugin] = {}
         self._errors: dict[str, str] = {}
+        self._load_failures: dict[str, str] = {}
         self._job_owners: dict[str, str] = {}
         self._review_providers: dict[str, Any] = {}
         self._ai_tools: dict[str, str] = {}
@@ -231,6 +253,124 @@ class PluginRuntime:
         # kernel fallback handler active either.
         self._suppress_disabled_defaults(self.registry.list())
         return self.registry.list()
+
+    # -- hot enable/disable --------------------------------------------
+    def _sync_plugins_config(self, state_overrides: Mapping[str, bool]) -> None:
+        plugins = replace(self.config.plugins, state_overrides=dict(state_overrides))
+        self.config = replace(self.config, plugins=plugins)
+        self.registry.set_config(plugins)
+        state = getattr(self.app.state, "tc", None) if self.app is not None else None
+        if state is not None:
+            state.config = self.config
+
+    def _refresh_week_card(self) -> None:
+        if self.app is None:
+            return
+        ensure = getattr(self.app.state, "ensure_kernel_dashboard", None)
+        if callable(ensure):
+            ensure()
+        from task_center.api.week_card import install_week_card
+
+        install_week_card(self.app)
+
+    def _requires_satisfied(self, manifest: PluginManifest) -> None:
+        manifests = self.registry.manifests()
+        for raw_requirement in manifest.requires:
+            requirement = parse_requirement(raw_requirement)
+            target_manifest = manifests.get(requirement.plugin_id)
+            if target_manifest is None:
+                raise PluginActionError(
+                    f"缺少依赖插件: {requirement.plugin_id}（来自 {raw_requirement}）"
+                )
+            target_record = self.registry.get(requirement.plugin_id)
+            if target_record is None or target_record.status == STATUS_DISABLED:
+                raise PluginActionError(f"依赖插件已被禁用: {requirement.plugin_id}")
+            if target_record.status == STATUS_ERROR:
+                detail = target_record.error or "加载失败"
+                raise PluginActionError(f"依赖插件加载失败: {requirement.plugin_id}（{detail}）")
+            if not requirement.satisfied_by(target_manifest.version):
+                raise PluginActionError(
+                    f"依赖版本不满足: {raw_requirement}（当前 {target_manifest.version}）"
+                )
+
+    def enable_plugin(self, plugin_id: str, *, persist: bool = True) -> PluginRecord:
+        """Persistently enable and hot-load one plugin (no app restart)."""
+
+        record = self.registry.get(plugin_id)
+        if record is None or record.manifest is None:
+            raise PluginNotFoundError(plugin_id)
+        manifest = record.manifest
+        self._requires_satisfied(manifest)
+        state_overrides = dict(self.config.plugins.state_overrides)
+        state_overrides[plugin_id] = True
+        if persist:
+            set_plugin_enabled(self.config, plugin_id, True)
+        self._load_failures.pop(plugin_id, None)
+        self.registry.clear_failure(plugin_id)
+        self._sync_plugins_config(state_overrides)
+        self.registry.recompute()
+        updated = self.registry.get(plugin_id)
+        if updated is None:
+            raise PluginNotFoundError(plugin_id)
+        if updated.status == STATUS_ENABLED and not self.is_loaded(plugin_id):
+            # Load the requested plugin plus any enabled dependents that were
+            # previously blocked (registry order is dependency-first).
+            for current in self.registry.list():
+                if current.status != STATUS_ENABLED:
+                    continue
+                if self.is_loaded(current.id):
+                    continue
+                self._load_record(current)
+        self._suppress_disabled_defaults(self.registry.list())
+        self._refresh_week_card()
+        final = self.registry.get(plugin_id)
+        return final if final is not None else updated
+
+    def _dependent_ids(self, plugin_id: str) -> builtins.list[str]:
+        manifests = self.registry.manifests()
+        dependents: builtins.list[str] = []
+
+        def collect(target: str) -> None:
+            for other_id in sorted(manifests):
+                if other_id == plugin_id or other_id in dependents:
+                    continue
+                manifest = manifests[other_id]
+                if any(parse_requirement(item).plugin_id == target for item in manifest.requires):
+                    dependents.append(other_id)
+                    collect(other_id)
+
+        collect(plugin_id)
+        return dependents
+
+    def disable_plugin(self, plugin_id: str, *, persist: bool = True) -> builtins.list[str]:
+        """Persistently disable and unload one plugin plus active dependents."""
+
+        record = self.registry.get(plugin_id)
+        if record is None:
+            raise PluginNotFoundError(plugin_id)
+        affected: builtins.list[str] = []
+        for dependent_id in self._dependent_ids(plugin_id):
+            dependent_record = self.registry.get(dependent_id)
+            if dependent_record is None:
+                continue
+            if self.is_loaded(dependent_id) or dependent_record.status == STATUS_ENABLED:
+                affected.append(dependent_id)
+        to_disable = [plugin_id, *affected]
+        state_overrides = dict(self.config.plugins.state_overrides)
+        for item in to_disable:
+            state_overrides[item] = False
+        if persist:
+            set_plugins_enabled(self.config, {item: False for item in to_disable})
+        for item in reversed(to_disable):
+            self._load_failures.pop(item, None)
+            self.registry.clear_failure(item)
+            self._rollback(item, call_unload=True)
+            self._errors.pop(item, None)
+        self._sync_plugins_config(state_overrides)
+        self.registry.recompute()
+        self._suppress_disabled_defaults(self.registry.list())
+        self._refresh_week_card()
+        return to_disable
 
     def _suppress_disabled_defaults(self, records: builtins.list[PluginRecord]) -> None:
         """Remove kernel fallback handlers owned by disabled/failed plugins.
@@ -263,6 +403,8 @@ class PluginRuntime:
             return
         plugin_id = record.id
         self._migrations.setdefault(plugin_id, [])
+        self._errors.pop(plugin_id, None)
+        self._load_failures.pop(plugin_id, None)
         # Always record the manifest version as an implicit migration marker.
         self.declare_migration(plugin_id, manifest.version, "manifest version")
         try:
@@ -285,10 +427,12 @@ class PluginRuntime:
                 )
         except Exception as exc:  # isolate per plugin failure
             message = f"{type(exc).__name__}: {exc}"
+            failure = f"加载失败: {message}"
             LOGGER.warning("插件 %s 加载失败: %s", plugin_id, message)
             self._errors[plugin_id] = message
+            self._load_failures[plugin_id] = failure
             self._rollback(plugin_id, call_unload=True)
-            self.registry.mark_failed(plugin_id, f"加载失败: {message}")
+            self.registry.mark_failed(plugin_id, failure)
 
     def _resolve_instance(self, record: PluginRecord) -> Any:
         manifest = record.manifest

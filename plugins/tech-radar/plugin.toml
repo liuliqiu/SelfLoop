@@ -1,4 +1,4 @@
-# 个人/集成内置插件：技术雷达（结果/链接代理，默认启用）。
+# 个人/集成内置插件：技术雷达（结果/链接代理，默认禁用）。
 # 贡献 /results、/links、/l/{id} 页面/代理路由、/api/v1/links API、
 # tech-radar CLI 与导航入口；结果读取来自外部抓取脚本（scripts/tech_radar、
 # scripts/fetch）产出的 Markdown/JSON，脚本不进入服务核心依赖。
@@ -12,7 +12,7 @@ version = "0.1.0"
 api_version = "1"
 description = "技术雷达结果页、链接代理/点击统计 API 与 CLI（个人插件）"
 entrypoint = "plugin.py:Plugin"
-enabled = true
+enabled = false
 requires = []
 
 [plugin.capabilities]

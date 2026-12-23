@@ -1,0 +1,21 @@
+{
+  "task": "I3a-fix2",
+  "traceId": "run-20261223062507-a662ea",
+  "outcome": "aborted",
+  "turns": 51,
+  "tokens": {
+    "input": 4111201,
+    "output": 54323
+  },
+  "costUsd": 1.224909,
+  "latencyMs": 804893,
+  "preEstimate": {
+    "source": "rules",
+    "difficulty": 4,
+    "expectedTurns": 24,
+    "expectedCostUsd": 0.2482,
+    "expectedLatencyMs": 423465
+  },
+  "verification": "uv sync --all-groups && uv run pytest -q (866 passed); ruff check/format; mypy src scripts",
+  "accepted": true
+}

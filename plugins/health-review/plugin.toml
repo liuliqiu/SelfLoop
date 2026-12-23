@@ -1,4 +1,4 @@
-# 内置插件：Garmin 健康 / 跑步动态周总结区块（默认启用）。
+# 内置插件：Garmin 健康 / 跑步动态周总结区块（默认禁用）。
 # 通过插件运行时注册 ReviewSectionProvider；禁用/卸载后周总结不再包含
 # “本周数据”中的健康与跑步动态行，核心服务仍可正常启动。
 # 注意：进程内插件是受信任代码；capabilities 仅用于展示/审计，不是沙箱。
@@ -9,7 +9,7 @@ version = "0.1.0"
 api_version = "1"
 description = "为周总结的「本周数据」贡献 Garmin 健康与跑步动态区块"
 entrypoint = "plugin.py:Plugin"
-enabled = true
+enabled = false
 requires = []
 
 [plugin.capabilities]

@@ -16,7 +16,8 @@ def _automation_project(tmp_path: Path):
     copy_bundled_plugin(tmp_path, "automation")
     config_path = init_project(tmp_path)
     config = load_config(config_path)
-    return replace(config, project_root=tmp_path)
+    config = replace(config, project_root=tmp_path)
+    return replace(config, plugins=replace(config.plugins, enabled=("automation",)))
 
 
 def test_automation_plugin_registers_and_unloads_default_handler(tmp_path: Path) -> None:
