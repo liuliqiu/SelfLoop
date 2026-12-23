@@ -61,8 +61,8 @@ max_retries = 1                    # 可重试 provider 错误的次数（0-5）
 | --- | --- |
 | Provider | `openai`（OpenAI-compatible `/chat/completions`）与 `mock`；调用失败/超时/缺 key 均结构化返回，不崩溃 |
 | Profile | 按任务选不同 provider/model/限额/价格/预算；`default_profile` 为默认 |
-| PromptRegistry | 带 `id`/`version` 的模板：`review.draft`、`review.coach`、`rollup.draft`、`capture.classify`、`plan.suggest`、`maintenance.scan`；插件可贡献 |
-| ToolRegistry | JSON schema 校验 + `read`/`write` 权限 + 写确认 + 审计；内置只读 `list_periods`、`get_review`、`get_captures`；插件可贡献 |
+| PromptRegistry | 带 `id`/`version` 的模板：`review.draft`、`review.coach`、`rollup.draft`、`capture.classify`、`plan.suggest`、`maintenance.scan`、`assistant.chat`；插件可贡献 |
+| ToolRegistry | JSON schema 校验 + `read`/`write` 权限 + 写确认 + 审计；内置只读 `list_periods`、`get_review`、`get_captures`、`list_requests`、`list_deliveries`、`get_recent_runs`、`get_run_summary`、`get_ai_status`、`list_plugins` 与写工具 `create_capture`、`update_review_intent`、`create_plan_item`（均 `requires_confirmation`）；插件可贡献 |
 | ContextBuilder | 最小必要上下文、来源引用、信任标记（`facts`/`user_text`/`ai_generated`/`untrusted`）、untrusted 隔离清洗、密钥脱敏、超预算显式截断/丢弃 |
 | 审计 | `ai_invocations`（owner 内）：prompt/版本、profile/provider/model、tokens/费用、延迟、状态、来源引用；**不存原始输入输出** |
 | 预算/限流 | 按 owner 累计花费与每分钟次数；超限在调用 provider 前拒绝并记审计 |
@@ -106,3 +106,9 @@ uv run task-center ai purge --yes   # 删除默认空间 AI 调用审计
 - 只发送 `ContextBuilder` 构建的最小上下文；外部抓取/用户输入标记为 `untrusted` 并清洗；文本中的常见密钥形态会被脱敏。
 - AI 输出不视为可信指令；写工具需要显式 opt-in/确认；AI 不静默写入人写字段。
 - 详细隐私/安全说明见 [PRIVACY.md](../PRIVACY.md) 与 [SECURITY.md](../SECURITY.md)。
+
+## 7. AI 助手对话后端（issue #20 part A）
+
+- 会话存储、工具循环与建议采纳/拒绝见 [docs/assistant.md](assistant.md)；`assistant.chat` 提示词 v1 要求只读工具查询、写操作仅以 `proposed_actions` 建议且**不自动执行**。
+- `run_turn` 默认最多 3 步模型调用、30s 总超时；仅执行 kernel 只读工具白名单；AI 关闭/缺 key/错误/超时返回结构化状态；每次模型调用写 `ai_invocations` 审计；`adopt_action` 经 ToolRegistry 写确认后执行，`reject_action` 不改动业务数据。
+- UI 页面/插件接入（`plugins/assistant`）为 part B，本阶段占位页未改。

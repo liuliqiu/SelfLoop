@@ -24,12 +24,46 @@ def test_builtin_prompts_registered() -> None:
         "capture.classify",
         "plan.suggest",
         "maintenance.scan",
+        "assistant.chat",
     }
     assert expected <= ids
+    assert len(BUILTIN_PROMPTS) >= 7
     assert all(prompt.id and prompt.version >= 1 for prompt in BUILTIN_PROMPTS)
     capture = registry.require("capture.classify")
     assert capture.response_schema is not None
     assert "kind" in capture.response_schema["required"]
+
+
+def test_assistant_chat_prompt_renders_and_declares_schema() -> None:
+    registry = PromptRegistry()
+    prompt = registry.require("assistant.chat")
+    assert prompt.version == 1
+    assert {"message", "history", "tool_results", "context"} <= set(prompt.variables())
+    system, user = prompt.render(
+        {
+            "message": "我最近有哪些捕获？",
+            "history": "user: 你好",
+            "tool_results": "(无)",
+            "context": "step=1/3",
+        }
+    )
+    assert "SelfLoop 助手" in system
+    assert "shell" in system
+    assert "不可信" in system
+    assert "proposed_actions" in system
+    assert "我最近有哪些捕获？" in user
+    assert "user: 你好" in user
+    assert "step=1/3" in user
+    schema = prompt.response_schema
+    assert schema is not None
+    assert schema.get("additionalProperties") is False
+    props = schema["properties"]
+    assert {"answer", "tool_calls", "proposed_actions"} <= set(props)
+    assert props["tool_calls"]["items"]["required"] == ["name"]
+    assert props["proposed_actions"]["items"]["required"] == ["tool", "summary"]
+    # answer/tool_calls/proposed_actions are all optional.
+    assert "required" not in schema
+    assert prompt.to_dict()["metadata"]["domain"] == "assistant"
 
 
 def test_render_template_supports_both_placeholder_styles() -> None:

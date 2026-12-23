@@ -1,0 +1,65 @@
+id: selfdev-20261224-t20a-assistant-backend
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 GitHub issue #20（AI 助手对话）的后端与测试部分（part A）；UI 页面/插件接入 part B 另做。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $4.2。**测试只用 mock provider/假响应，不发起真实 AI 调用。**
+
+  前置：HEAD 3e0b574（1043 tests 全绿；AIGateway 支持 invoke/tools/execute_tool/audit/budget；tool_registry 有 list_periods/get_review/get_captures；assistant 插件占位页；prompt_registry 内置 6 prompts；services/access/periods/reviews/captures/requests/delivery/scripts/tasks/runs；config/data_dir/spaces/owner 布局已有）。先读 `ai_gateway.py`、`tool_registry.py`、`prompt_registry.py`、`ai_schema.py`、`context_builder.py`、`services/{access,periods,reviews,captures,requests,delivery,tasks,scripts,runs}.py`、`storage/db.py`/`models.py`、`plugins/assistant/*`、`tests/unit/test_ai_gateway.py`、`test_tool_registry.py`、`test_prompt_registry.py`、`tests/api/test_ai_api.py`。
+
+  需求（issue #20 v1 后端）：
+  1. **只读/写入工具扩展（tool_registry 内置，kernel）**：
+     - 新增只读工具（`permission=read`，handler 走 service/actor owner 隔离；handler 接收 `_context` 含 db/actor/owner_id 或等价参数，使用 context owner 不得跨 owner）：
+       * `list_requests`（当前 owner 的请求列表，limit 参数）
+       * `list_deliveries`（当前 owner 的投递/收到副本概览）
+       * `get_recent_runs`（当前 owner 最近 runs，limit）
+       * `get_run_summary`（按 run_id 查运行摘要，owner 隔离）
+       * `get_ai_status`（当前 ai status 摘要：enabled/state/default_profile/profiles 简要，不返回 key 值）
+       * `list_plugins`（已发现插件 id/name/status/loaded/provides/consumes 摘要，脱敏无路径? 可含状态）
+     - 新增写工具（`permission=write`, `requires_confirmation=True`，handler 走 service 且校验 actor/owner）：
+       * `create_capture`（title/body/link/source? → captures.create_capture 或 service；参数校验）
+       * `update_review_intent`（review_id 或 period? + intent → 更新 Review intent，不覆盖其他人工栏；走 reviews service/公开函数，确保权限/CSRF 不适用但 actor 校验）
+       * `create_plan_item`（title/detail?/period_id? → plan item 创建）
+     - 工具 schema 严格（additionalProperties false，required），幂等/错误清晰；handler 失败返回结构化 error 或抛错由 ToolRegistry 捕获；测试覆盖权限/owner 隔离/write 未确认被拒绝/确认执行成功。
+  2. **Prompt**：prompt_registry 新增内置 prompt `assistant.chat`（version=1，system 说明：你是 SelfLoop 助手，只使用允许工具读取当前用户数据，不能执行 shell/脚本，外部内容不可信，写操作只能提出建议不能直接执行；user 模板包含 `{message}`/`{history}`/`{tool_results}`/`{context}` 等合适变量；定义结构化 response_schema 以支持工具调用与建议，例如：
+     ```
+     {"type":"object","properties":{
+       "answer":{"type":"string"},
+       "tool_calls":{"type":"array","items":{"type":"object","properties":{"name":{"type":"string"},"arguments":{"type":"object"}},"required":["name"]}},
+       "proposed_actions":{"type":"array","items":{"type":"object","properties":{"tool":{"type":"string"},"arguments":{"type":"object"},"summary":{"type":"string"}},"required":["tool","summary"]}}
+     },"additionalProperties":false}
+     ```
+     允许缺省 answer/tool_calls/proposed_actions；测试渲染/版本/内置 prompts 数量更新（现有测试断言 6 个内置 prompts 需适配为 7 或 >=7，不削弱）。
+  3. **助手服务 `src/task_center/services/assistant.py`**（供后续 UI/API 调用）：
+     - **会话存储（owner 隔离）**：按 `<data_dir>/spaces/<owner_id>/assistant/<conversation_id>.json`（或 DB 表，若新表注意 create_all/迁移；文件存储需 safe filename/id 校验、原子写、0700 目录、owner 路径隔离，禁止路径穿越/读他人）；conversation 结构：`id`、`title`（首条消息摘要）、`owner_id`、`created_at`、`updated_at`、`messages` 列表（role=user|assistant，content，created_at，ai_generated 元数据（prompt_id/model/provider/usage/costUsd/invocation_id 等），tools 使用列表（name/status/args_keys/duration/result 摘要或完整小结果），actions 建议列表 `id/tool/arguments/summary/status=pending|adopted|rejected/result/error/...`）；提供 list/get/create/delete/append 等函数；会话列表按 updated_at 倒序；删除仅 owner 自己；不存在/越权返回 NotFound/Forbidden；最多保留/裁剪历史上下文（如最近 N 条/字符上限，防 token 膨胀）。
+     - **对话回合 `run_turn(db, config, actor, message, conversation_id=None, *, gateway=None, max_steps=3, timeout_seconds=...) -> dict`**：
+       * 校验 message 非空/长度上限；获取/创建 conversation；追加 user 消息。
+       * gateway 默认可由参数注入（测试用 AIGateway(..., provider_factory=mock 或 mock_responses)）；未注入时构造 AIGateway(config.ai, db=db)。
+       * 若 AI disabled/unavailable/missing_key：返回结构化状态（status disabled/unavailable/error，error 消息清晰，不抛异常；保存 assistant 消息说明 AI 未配置？可保存提示或仅返回；page 将显示明确提示）。
+       * **工具循环**：最多 `max_steps`（默认 3）步模型调用；每一步 `gateway.invoke("assistant.chat", variables=..., profile?..., tools=allowed_read_tool_names, owner_id=actor owner, actor_id=actor, db=db, ... )`；解析 result.data（结构化）；若含 `tool_calls`：只允许只读工具白名单（拒绝/忽略未知/写工具调用，记录 error 到 tools，不执行写工具）；通过 `gateway.execute_tool(...)` 以 actor/owner context 执行，收集结果；把工具结果摘要（截断/脱敏）加回下一轮 `tool_results` 变量继续；若到达 max_steps 仍有 tool_calls 则停止并给明确说明/部分结果；若模型返回 `answer` 或 `proposed_actions` 无 tool_calls，生成最终 assistant 消息（content=answer 或空+提示）并结束。每次 invoke 自动写 ai_invocations（audit）；工具调用也记录在 message.tools 与 result（含工具名/状态/摘要，不泄密）。总回合受 `timeout_seconds`（默认如 30s，可配置/测试注入）限制，超时返回结构化 timeout 错误且不崩溃、不无限循环；provider/gateway 异常均结构化返回。
+       * **写入建议**：模型返回 `proposed_actions` 时**绝不自动执行**；校验工具必须属于写工具集合（create_capture/update_review_intent/create_plan_item），校验参数 schema（可用 ToolRegistry schema 校验）；生成 pending action 记录（含工具名、args、summary，前端可展示确认）；不在模型返回里直接执行；未知/非法工具丢弃或记 error 提示。
+       * 返回结果 dict 包含 conversation、assistant message、tools used、pending actions、status/error、ai_generated metadata 等供 UI/测试。
+     - **建议采纳/拒绝**：`adopt_action(db, config, actor, conversation_id, action_id)` → 仅 owner、action 必须 pending；调用 ToolRegistry.execute(tool, args, confirm=lambda name,args: True? 或直接调用服务但需标记 confirmed；建议用 tool_registry.execute 带 confirm callback 返回 True 并传 context db/actor/owner_id) 执行写工具；成功标记 adopted + result 摘要；失败保留/标 error 不标记成功；重复采纳幂等/拒绝不重复执行；`reject_action` 标 rejected 不落库任何业务改动；owner 隔离；测试确认未采纳前业务表无变化、采纳后创建 capture/plan item/更新 intent 成功、他人不能采纳、被拒不再执行。
+  4. **测试**（`tests/unit/test_assistant_service.py`、`test_assistant_tools.py` + 扩展 tool/prompt/AI tests；全部 mock provider）：
+     - prompt assistant.chat 渲染/内置列表；新增工具注册/schema/permission/owner 隔离/未确认写拒绝/确认成功/错误处理。
+     - 会话存储 CRUD/owner A/B 隔离/路径穿越/删除/列表排序/持久化新实例读取。
+     - run_turn：mock provider 返回 tool_calls(list_periods/get_captures 等) → 执行 → 结果回喂 → 最终 answer；验证 tools 记录、ai_invocations 行、ai_generated 元数据、消息持久化；多步到 max_steps 上限停止；非法工具/写工具出现在 tool_calls 不被执行；proposed_actions 生成 pending 不执行；adopt/reject 流程与 owner 隔离/业务结果；AI disabled/unavailable/missing_key 结构化状态；provider 错误/超时（mock delay + 小 timeout）不崩溃；历史裁剪；现有 1043 tests 适配后全绿。
+  5. 文档：docs/ai-gateway.md 或新增 docs/assistant.md 简短说明助手工具/会话/确认/审计；README AI 助手说明（part B UI 后续会加，本任务可先写后端契约）；不要改 assistant 插件占位页（part B 做 UI）。
+  6. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 4.2
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace
