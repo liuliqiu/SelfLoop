@@ -22,6 +22,7 @@ from __future__ import annotations
 import importlib.metadata
 import json
 import logging
+import math
 import re
 import tomllib
 from collections.abc import Iterable, Mapping
@@ -200,6 +201,93 @@ def _normalize_contributions(value: Any) -> dict[str, Any] | list[Any]:
     raise PluginManifestError("contributions 必须是表或数组")
 
 
+CONFIG_FIELD_TYPES = ("string", "text", "boolean", "integer", "number", "path", "select")
+
+
+def _validate_config_default(key: str, field_type: str, default: Any, options: Any) -> None:
+    label = f"config_schema.{key}.default"
+    if field_type == "boolean":
+        if not isinstance(default, bool):
+            raise PluginManifestError(f"{label} 必须是布尔值")
+    elif field_type == "integer":
+        if isinstance(default, bool) or not isinstance(default, int):
+            raise PluginManifestError(f"{label} 必须是整数")
+    elif field_type == "number":
+        if (
+            isinstance(default, bool)
+            or not isinstance(default, (int, float))
+            or not math.isfinite(float(default))
+        ):
+            raise PluginManifestError(f"{label} 必须是有限数字")
+    elif field_type == "select":
+        if not isinstance(default, str) or not isinstance(options, list) or default not in options:
+            raise PluginManifestError(f"{label} 必须是 options 中的字符串")
+    elif not isinstance(default, str):
+        raise PluginManifestError(f"{label} 必须是字符串")
+
+
+def _normalize_config_schema(value: Any) -> dict[str, dict[str, Any]]:
+    """Validate and normalize ``[plugin.config_schema.<key>]`` declarations."""
+
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise PluginManifestError("config_schema 必须是表")
+    normalized: dict[str, dict[str, Any]] = {}
+    for key, raw in value.items():
+        if not isinstance(key, str) or not key.strip():
+            raise PluginManifestError("config_schema 的键必须是非空字符串")
+        if not isinstance(raw, Mapping):
+            raise PluginManifestError(f"config_schema.{key} 必须是表")
+        field_type = raw.get("type", "string")
+        if not isinstance(field_type, str) or field_type not in CONFIG_FIELD_TYPES:
+            supported = "/".join(CONFIG_FIELD_TYPES)
+            raise PluginManifestError(
+                f"config_schema.{key}.type 无效: {field_type!r}（支持 {supported}）"
+            )
+        spec: dict[str, Any] = {"type": field_type}
+        label = raw.get("label", key)
+        if not isinstance(label, str) or not label.strip():
+            raise PluginManifestError(f"config_schema.{key}.label 必须是非空字符串")
+        spec["label"] = label.strip()
+        required = raw.get("required", False)
+        if not isinstance(required, bool):
+            raise PluginManifestError(f"config_schema.{key}.required 必须是布尔值")
+        spec["required"] = required
+        restart_required = raw.get("restart_required", False)
+        if not isinstance(restart_required, bool):
+            raise PluginManifestError(f"config_schema.{key}.restart_required 必须是布尔值")
+        spec["restart_required"] = restart_required
+        for text_key in ("help", "placeholder"):
+            if text_key in raw:
+                if not isinstance(raw[text_key], str):
+                    raise PluginManifestError(f"config_schema.{key}.{text_key} 必须是字符串")
+                spec[text_key] = raw[text_key]
+        options = raw.get("options")
+        if field_type == "select":
+            if (
+                not isinstance(options, list)
+                or not options
+                or not all(isinstance(option, str) and option for option in options)
+            ):
+                raise PluginManifestError(
+                    f"config_schema.{key}.options 必须是非空字符串数组（select 类型必填）"
+                )
+            spec["options"] = list(options)
+        elif options is not None:
+            if not isinstance(options, list) or not all(
+                isinstance(option, str) for option in options
+            ):
+                raise PluginManifestError(f"config_schema.{key}.options 必须是字符串数组")
+            spec["options"] = list(options)
+        if "default" in raw:
+            default = raw["default"]
+            _validate_config_default(key, field_type, default, options)
+            spec["default"] = default
+        normalized[key] = spec
+    return normalized
+
+
 def _optional_str(data: Mapping[str, Any], key: str) -> str | None:
     value = data.get(key)
     if value is None:
@@ -224,6 +312,7 @@ class PluginManifest:
     requires: tuple[str, ...] = ()
     capabilities: dict[str, Any] = field(default_factory=dict)
     contributions: dict[str, Any] | list[Any] = field(default_factory=dict)
+    config_schema: dict[str, Any] = field(default_factory=dict)
     enabled: bool = True
 
     def __post_init__(self) -> None:
@@ -261,6 +350,7 @@ class PluginManifest:
             parse_requirement(item)
         capabilities = _normalize_capabilities(self.capabilities)
         contributions = _normalize_contributions(self.contributions)
+        config_schema = _normalize_config_schema(self.config_schema)
         if not isinstance(self.enabled, bool):
             raise PluginManifestError("enabled 必须是布尔值")
         object.__setattr__(self, "name", self.name.strip())
@@ -270,6 +360,7 @@ class PluginManifest:
         object.__setattr__(self, "requires", requires)
         object.__setattr__(self, "capabilities", capabilities)
         object.__setattr__(self, "contributions", contributions)
+        object.__setattr__(self, "config_schema", config_schema)
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any], *, context: str = "") -> PluginManifest:
@@ -291,10 +382,10 @@ class PluginManifest:
             merged: dict[str, Any] = {
                 key: value
                 for key, value in data.items()
-                if key not in {"plugin", "capabilities", "contributions"}
+                if key not in {"plugin", "capabilities", "contributions", "config_schema"}
             }
             merged.update(plugin_table)
-            for key in ("capabilities", "contributions"):
+            for key in ("capabilities", "contributions", "config_schema"):
                 if key not in merged and key in data:
                     merged[key] = data[key]
             raw = merged
@@ -336,6 +427,7 @@ class PluginManifest:
                 requires=tuple(requires_value),
                 capabilities=raw.get("capabilities", {}),
                 contributions=raw.get("contributions", {}),
+                config_schema=raw.get("config_schema", {}),
                 enabled=enabled_value,
             )
         except PluginManifestError as exc:
@@ -353,6 +445,7 @@ class PluginManifest:
             "requires": list(self.requires),
             "capabilities": dict(self.capabilities),
             "contributions": _contributions_to_json(self),
+            "config_schema": _config_schema_to_json(self.config_schema),
             "enabled": self.enabled,
         }
 
@@ -1011,31 +1104,96 @@ def plugin_state_path(config: Config) -> Path:
     return config.data_dir / PLUGIN_STATE_FILENAME
 
 
-def _read_state_file(path: Path) -> dict[str, bool]:
+def _config_schema_to_json(schema: Mapping[str, Any]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, spec in schema.items():
+        item = dict(spec)
+        if "options" in item:
+            item["options"] = list(item["options"])
+        result[key] = item
+    return result
+
+
+def _read_state_payload(path: Path) -> tuple[dict[str, bool], dict[str, dict[str, Any]]]:
+    """Read ``plugins`` + ``configs`` from ``plugins-state.json`` (tolerant).
+
+    Legacy files with only ``{"plugins": {...}}`` or a bare ``{id: bool}``
+    mapping are accepted and yield empty ``configs``.
+    """
+
     if not path.is_file():
-        return {}
+        return {}, {}
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        entries = raw.get("plugins", raw) if isinstance(raw, dict) else {}
-        if isinstance(entries, dict):
-            return {k: v for k, v in entries.items() if isinstance(k, str) and isinstance(v, bool)}
     except (OSError, ValueError):
-        return {}
-    return {}
+        return {}, {}
+    if not isinstance(raw, dict):
+        return {}, {}
+    if "plugins" in raw or "configs" in raw:
+        entries: Any = raw.get("plugins", {})
+    else:
+        entries = raw
+    plugins: dict[str, bool] = {}
+    if isinstance(entries, dict):
+        plugins = {
+            key: value
+            for key, value in entries.items()
+            if isinstance(key, str) and isinstance(value, bool)
+        }
+    configs_raw = raw.get("configs", {})
+    configs: dict[str, dict[str, Any]] = {}
+    if isinstance(configs_raw, dict):
+        for plugin_id, values in configs_raw.items():
+            if isinstance(plugin_id, str) and isinstance(values, dict):
+                configs[plugin_id] = dict(values)
+    return plugins, configs
+
+
+def _read_state_file(path: Path) -> dict[str, bool]:
+    plugins, _configs = _read_state_payload(path)
+    return plugins
+
+
+def _write_state_payload(
+    path: Path,
+    plugins: Mapping[str, bool],
+    configs: Mapping[str, Mapping[str, Any]],
+) -> None:
+    payload: dict[str, Any] = {"plugins": dict(sorted(plugins.items()))}
+    if configs:
+        payload["configs"] = {
+            plugin_id: dict(values) for plugin_id, values in sorted(configs.items())
+        }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp.replace(path)
 
 
 def set_plugins_enabled(config: Config, states: Mapping[str, bool]) -> Path:
     """Persist multiple plugin enable/disable states atomically."""
 
     path = plugin_state_path(config)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    current = _read_state_file(path)
+    current, configs = _read_state_payload(path)
     for plugin_id, enabled in states.items():
         current[plugin_id] = bool(enabled)
-    payload = {"plugins": dict(sorted(current.items()))}
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    tmp.replace(path)
+    _write_state_payload(path, current, configs)
+    return path
+
+
+def set_plugin_config(config: Config, plugin_id: str, values: Mapping[str, Any]) -> Path:
+    """Persist one plugin's config under ``configs[plugin_id]`` atomically.
+
+    Existing plugin enable/disable booleans and other plugins' configs are
+    preserved; the target plugin's config is replaced with ``values``.
+    """
+
+    if not isinstance(plugin_id, str) or not plugin_id.strip():
+        raise ValueError("plugin_id 必须是非空字符串")
+    path = plugin_state_path(config)
+    plugins, configs = _read_state_payload(path)
+    configs[plugin_id] = dict(values)
+    _write_state_payload(path, plugins, configs)
     return path
 
 

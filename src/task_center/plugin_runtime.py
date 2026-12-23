@@ -42,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 from task_center import jobs, review_sections
-from task_center.config import Config, read_plugin_state
+from task_center.config import Config, read_plugin_configs, read_plugin_state
 from task_center.plugins import (
     ENTRY_POINT_GROUP,
     STATUS_DISABLED,
@@ -51,6 +51,7 @@ from task_center.plugins import (
     PluginManifest,
     PluginRecord,
     PluginRegistry,
+    is_plugin_enabled,
     parse_requirement,
     set_plugin_enabled,
     set_plugins_enabled,
@@ -210,6 +211,12 @@ class PluginRuntime:
         persisted_state = read_plugin_state(config.data_dir)
         if persisted_state:
             config.plugins.state_overrides.update(persisted_state)
+        # State configs saved from the settings center override TOML
+        # ``[plugins.<id>]`` keys even for directly-constructed Config objects.
+        for plugin_id, values in read_plugin_configs(config.data_dir).items():
+            merged = dict(config.plugins.configs.get(plugin_id, {}))
+            merged.update(values)
+            config.plugins.configs[plugin_id] = merged
         self.config = config
         self.app = app
         self.database = database
@@ -255,13 +262,61 @@ class PluginRuntime:
         return self.registry.list()
 
     # -- hot enable/disable --------------------------------------------
-    def _sync_plugins_config(self, state_overrides: Mapping[str, bool]) -> None:
+    def _sync_plugins_config(
+        self,
+        state_overrides: Mapping[str, bool],
+        configs: Mapping[str, Mapping[str, Any]] | None = None,
+    ) -> None:
         plugins = replace(self.config.plugins, state_overrides=dict(state_overrides))
+        if configs is not None:
+            plugins = replace(plugins, configs={key: dict(value) for key, value in configs.items()})
         self.config = replace(self.config, plugins=plugins)
         self.registry.set_config(plugins)
         state = getattr(self.app.state, "tc", None) if self.app is not None else None
         if state is not None:
             state.config = self.config
+
+    def apply_plugin_config(
+        self, plugin_id: str, values: Mapping[str, Any] | None = None
+    ) -> PluginRecord | None:
+        """Refresh a plugin's config and hot-reload it when currently active.
+
+        Persisted enable/disable state is never modified.  Disabled plugins are
+        only re-configured (never loaded); an errored plugin whose persisted
+        state is enabled gets one retry so a fixed config can recover it.
+        """
+
+        configs = {key: dict(value) for key, value in self.config.plugins.configs.items()}
+        if values is not None:
+            merged = dict(configs.get(plugin_id, {}))
+            merged.update(values)
+            configs[plugin_id] = merged
+        self._sync_plugins_config(self.config.plugins.state_overrides, configs)
+        record = self.registry.get(plugin_id)
+        if record is None:
+            return None
+        if record.status == STATUS_ERROR:
+            if record.manifest is not None and is_plugin_enabled(
+                record.manifest, self.config.plugins
+            ):
+                try:
+                    return self.enable_plugin(plugin_id, persist=False)
+                except PluginActionError:
+                    return self.registry.get(plugin_id)
+            return record
+        if record.status != STATUS_ENABLED:
+            return record
+        # Safe unload/reload without touching the persisted enabled boolean.
+        self._rollback(plugin_id, call_unload=True)
+        self._errors.pop(plugin_id, None)
+        self._load_failures.pop(plugin_id, None)
+        self.registry.clear_failure(plugin_id)
+        current = self.registry.get(plugin_id)
+        if current is not None and current.status == STATUS_ENABLED:
+            self._load_record(current)
+        self._suppress_disabled_defaults(self.registry.list())
+        self._refresh_week_card()
+        return self.registry.get(plugin_id)
 
     def _refresh_week_card(self) -> None:
         if self.app is None:

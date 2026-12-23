@@ -44,8 +44,13 @@ class Plugin:
 
     def __init__(self) -> None:
         self.events: list[dict[str, Any]] = []
+        self.config: dict[str, Any] = {}
 
     def register(self, ctx: Any) -> None:
+        # Config declared via ``[plugin.config_schema.<key>]`` arrives as
+        # ``ctx.config`` (state configs > ``[plugins.<id>]`` > schema default).
+        self.config = dict(ctx.config)
+        greeting = str(self.config.get("greeting", "hello"))
         ctx.register_job_handler("example.run", ExampleJobHandler())
         ctx.register_review_section_provider(ExampleReviewSectionProvider())
         ctx.register_ui_slot(
@@ -54,12 +59,12 @@ class Plugin:
         )
 
         def _hello() -> None:
-            typer.echo("example plugin cli says hello")
+            typer.echo(f"example plugin cli says {greeting}")
 
         ctx.register_cli_command("example-hello", _hello, help="示例插件命令")
 
         async def _ping() -> dict[str, Any]:
-            return {"plugin": "example", "status": "pong"}
+            return {"plugin": "example", "status": "pong", "greeting": greeting}
 
         ctx.register_api_route("/api/v1/plugins/example/ping", _ping, name="example_ping")
 

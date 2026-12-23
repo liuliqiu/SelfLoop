@@ -1,0 +1,58 @@
+id: selfdev-20261223-i3c-plugin-config
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 GitHub issue #3 第三部分：设置中心「配置」Tab（仅 admin）——插件配置按 manifest schema 渲染键值表单、校验、保存到 `<data_dir>/plugins-state.json` 的 `configs` 并热应用到运行中插件。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $4.0。
+
+  前置：HEAD e3b4acc（issue #6 设置框架 + issue #3 part1 插件默认禁用/热启停/`/settings/plugins` + part2 账号 Tab `/settings/accounts`；873 tests 全绿）。先读 `src/task_center/plugins.py`（PluginManifest/PluginRecord/PluginRegistry、`_read_state_file`、`set_plugins_enabled/set_plugin_enabled`）、`src/task_center/plugin_runtime.py`（`PluginContext.config` 从 runtime.config.plugins.configs 读取；`enable_plugin/disable_plugin/_sync_plugins_config/_rollback` 等）、`src/task_center/config.py`（`PluginsConfig`、`read_plugin_state`、`_load_plugins_config`）、`src/task_center/api/app.py`（`/settings`、`/settings/plugins`、`/settings/plugins/{id}`、`_settings_plugins_context` 等）、`settings_tabs.html`、`settings_plugins.html`、`settings_accounts.py`、`plugins/garmin/plugin.toml`、`plugins/visuals/plugin.toml`、`plugins/example/plugin.toml`、`plugins/example/plugin.py`、`tests/api/test_settings_plugins.py`、`tests/api/test_settings_pages.py`、`tests/unit/test_plugins.py`、`tests/unit/test_plugin_runtime.py`、`docs/plugins.md`、README。**不要实现模型 Tab**（issue #5 另做），不要破坏插件热启停/默认禁用/账号 Tab/周期设置。
+
+  需求：
+  1. **Manifest 配置声明（新字段，向后兼容）**：
+     - `PluginManifest` 增加 `config_schema: dict[str, Any] = field(default_factory=dict)`（解析 `[plugin.config_schema.<key>]` 表，或 `config_schema` 顶层 table；`from_mapping`/`to_dict` 包含；默认空 dict 保持旧 manifest 兼容；校验基本结构：值须为 dict/table，否则 PluginManifestError）。
+     - 字段定义（每个 key 一个 table）支持：
+       * `label`（显示名，默认 key）
+       * `type`: `string`（默认）| `text` | `boolean` | `integer` | `number` | `path` | `select`
+       * `default`（与 type 匹配的默认值；可选）
+       * `required`（bool，默认 false）
+       * `options`（select 的可选值 list[str]）
+       * `help`（说明文字）
+       * `restart_required`（bool，默认 false；如 garmin 数据目录标注需要重启）
+       * 可选 `placeholder`
+     - 为内置插件添加示例 schema（至少 `garmin` 的 `data_dir`（path，default "var/health"，restart_required=true，label「健康数据目录」），`visuals` 的 `imagekit_path`（path，可选，help 说明外部工具路径）与 `output_dir`（path，default "output/visuals"）；`example` 可加一两个演示字段；不影响现有测试/插件行为）。插件若在 register 中读取 `ctx.config` 也能拿到配置（当前 PluginContext.config 已从 config.plugins.configs 取，确保热更新后生效）。
+  2. **持久化 `plugins-state.json` 扩展（兼容旧格式）**：
+     - 文件格式从 `{"plugins": {id: bool}}` 扩展为可同时含 `"configs": {plugin_id: {key: value}}`（例如 `{"plugins": {...}, "configs": {"garmin": {"data_dir": "var/health"}}}`）；保留旧 `{"plugins": ...}`（无 configs）兼容。
+     - `config.py`：新增读取 `<data_dir>/plugins-state.json` 的 configs（如 `read_plugin_configs(data_dir)`），`_load_plugins_config` 将 state configs 合并覆盖到 `config.plugins.configs`（state config > task-center.toml `[plugins.<id>]`；保留原 toml configs 中其他 key）。
+     - `plugins.py`：`_read_state_file`/`set_plugins_enabled` 重写文件时必须保留已有 `configs` 不丢失；新增 `set_plugin_config(config, plugin_id, values)`（原子写、保留 plugins/其他 configs；替换该插件配置）。`PluginRuntime.__init__` 读取 plugins-state 时同时加载 configs 合入 config.plugins.configs（直接构造 Config 也要生效，像 part1 state_overrides 那样就地/同步 config 与 registry）。运行中 `runtime.config.plugins.configs` 与 `app.state.tc.config.plugins.configs` 需同步更新。
+     - `PluginRuntime` 新增应用配置方法（如 `reload_plugin(plugin_id)` 或在 `apply_plugin_config(plugin_id)` 中：若插件已加载，先安全 rollback/unload 但不把 enabled 状态写成 false、保留持久化 booleans，再按启用状态重新 `_load_record` 并刷新 week_card/dashboard；不触发重复迁移问题；失败隔离记录 error 不影响核心；插件未加载则只保存配置）。注意复用现有 `_sync_plugins_config` 时保留 `configs`。
+  3. **设置页「配置」Tab（admin only）**：
+     - `settings_tabs.html` 在 设置/插件/账号 后加入 **配置** Tab（`/settings/config`，`data-settings-tab="配置"`），保留插件贡献 Tab（周期）；active 高亮。
+     - `GET /settings/config`（admin only，非 admin 403，未登录按现有 auth 跳转）：列出所有有 config_schema 的插件（名称/id/状态/描述/来源），每个插件一个配置卡片/表单（可用查询 `?plugin=<id>` 聚焦，但默认都显示）：按 schema 字段渲染正确控件（text/string/path -> input text；text -> textarea；boolean -> checkbox；integer/number -> input number step；select -> select options），显示 label/help/默认值/当前保存值（无保存则默认值）、required 标记、restart_required 徽标「需重启生效」；同时显示当前生效值/来源可选。无任何可配置插件时显示空态。插件状态为 error/disabled 仍可展示其配置表单（保存仅持久化，不加载禁用插件；error 插件保存后重载仍失败则明确 error）。
+     - `POST /settings/config/{plugin_id}`（admin only + CSRF）：按 schema 解析表单并校验：
+       * 缺失 required / 空字符串 required -> 清晰错误（不落盘）；
+       * boolean 缺失视为 false（checkbox 未勾选）；支持 "true"/"false"/"on"/"1"/"0" 或 checkbox `on`；非法报错；
+       * integer 必须整数、number 必须数字（有限值）、select 值必须在 options、path/string 不能含控制字符（合理校验，如过长/空 required）；校验失败 303 回 `/settings/config?error=...`（或直接渲染 200 error）页面显示错误且 plugins-state.json 不改变；
+       * 成功：调用 set_plugin_config 写入 state configs（保留 plugins 状态与现有的其它配置），同步 runtime/config 并热应用（已启用插件 reload）；303 回 `/settings/config?notice=...`；页面显示新保存值/notice；`plugins-state.json` 中 `plugins` booleans 不丢失。
+       * 未知 plugin_id/插件不存在或未声明 schema -> 404/错误提示不 500；未知表单字段忽略或报错合理一致。
+     - 配置保存后测试：重新 load_config/新 app 从 plugins-state.json 读回该配置；运行中插件立即读到新 `ctx.config`（用一个临时测试插件在 register 时读取 `ctx.config["..."]` 注册到 UI slot/接口或记录，保存改值后验证重载生效）；禁用插件保存配置不会把它启用；保存配置不会改变插件 enabled/loaded 状态（已启用保持启用，禁用保持禁用）。
+  4. **文档/测试**：
+     - 更新 `docs/plugins.md`：manifest `[plugin.config_schema.<key>]` 字段说明/示例、settings 配置 Tab、plugins-state.json 格式（plugins + configs）、优先级（state configs > task-center.toml `[plugins.<id>]`）、校验/热应用/restart_required 说明；README 设置中心加「配置」Tab 说明；ADR-002 可补一句。
+     - 新增 `tests/api/test_settings_config.py`（或分 unit/API）覆盖上述：schema 解析/默认值/to_dict/兼容空 schema；garmin/visuals 表单渲染；admin/member/anonymous 权限；校验错误（required/integer/select/boolean）不落盘；保存成功持久化 configs + 保留 plugins booleans + 页面/文件正确；新 app 读取覆盖 toml configs；热应用 reload 测试；禁用插件保存不加载；重启标记展示；未知插件/id 错误；CSRF 403；配置 Tab active 与现有 tabs 保留（周期/账号/插件/设置）。
+     - 现有 873 tests 适配更新（settings tests 的 tab/断言按新增配置 Tab 更新）并全绿；`uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 4.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace
