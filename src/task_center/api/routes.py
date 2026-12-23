@@ -107,6 +107,22 @@ async def ai_invocations(
     return {"items": rows}
 
 
+@router.get("/ai/usage")
+async def ai_usage(
+    request: Request,
+    month: str | None = None,
+) -> dict[str, object]:
+    """Owner-scoped AI usage/cost aggregation for ``month=YYYY-MM``."""
+
+    from task_center.services import ai_usage as ai_usage_service
+
+    app = state(request)
+    actor = get_current_user(request)
+    return await ai_usage_service.ai_usage(
+        app.database, actor=actor, month=month, config=app.config
+    )
+
+
 @router.delete("/ai/invocations")
 async def ai_invocations_delete(
     request: Request,

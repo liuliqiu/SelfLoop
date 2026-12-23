@@ -236,6 +236,92 @@ def ai_invocations_cmd(
         )
 
 
+@ai_app.command("usage")
+def ai_usage_cmd(
+    month: Annotated[str | None, typer.Option("--month", help="月份 YYYY-MM（默认本月）")] = None,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """Show monthly AI usage/cost for the default admin space (read-only)."""
+
+    from task_center.services import ai_usage as ai_usage_service
+
+    try:
+        config = load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+    async def run() -> dict[str, Any]:
+        if not config.database_path.exists():
+            return ai_usage_service.aggregate_usage(
+                [],
+                month=ai_usage_service.normalize_month(month, tz_name=config.timezone),
+                budget_usd=config.ai.budget_usd,
+                tz_name=config.timezone,
+            )
+        db = await Database.open(config)
+        try:
+            actor = await access.ensure_default_admin(db)
+            return await ai_usage_service.ai_usage(db, actor=actor, month=month, config=config)
+        finally:
+            await db.close()
+
+    try:
+        data = asyncio.run(run())
+    except AppError as exc:
+        typer.echo(f"错误: {exc.message}", err=True)
+        raise typer.Exit(2) from exc
+    if json_output:
+        typer.echo(json.dumps(data, ensure_ascii=False, indent=2))
+        return
+    status_label = {
+        "ok": "正常",
+        "warning": "接近预算",
+        "over": "超预算",
+        "unlimited": "不限制",
+    }.get(str(data.get("status")), str(data.get("status")))
+    tokens = data.get("tokens") or {}
+    typer.echo(
+        f"AI 用量 {data.get('month')}: 调用 {data.get('calls')} 次"
+        f"（成功 {data.get('succeeded')} / 回退 {data.get('fallback')}"
+        f" / 失败 {data.get('failed')}）"
+    )
+    typer.echo(
+        f"Tokens: 输入 {tokens.get('input', 0)} / 输出 {tokens.get('output', 0)}"
+        f" / 合计 {tokens.get('total', 0)}"
+    )
+    budget = float(data.get("budget_usd") or 0.0)
+    remaining = data.get("remaining_usd")
+    budget_text = f"${budget:.2f}" if budget > 0 else "不限制"
+    remaining_text = "不限制" if remaining is None else f"${float(remaining):.6f}"
+    percent = data.get("percent")
+    percent_text = "不限制" if percent is None else f"{float(percent):.1f}%"
+    typer.echo(
+        f"花费: ${float(data.get('cost_usd') or 0.0):.6f}  预算: {budget_text}  "
+        f"剩余: {remaining_text}  使用率: {percent_text}  状态: {status_label}"
+    )
+    if data.get("warning"):
+        typer.echo(f"告警: {data.get('warning')}")
+    profiles = data.get("by_profile") or []
+    if profiles:
+        typer.echo("按 profile:")
+        for item in profiles:
+            typer.echo(
+                f"  - {item['profile']}: {item['calls']} 次 "
+                f"tokens={item['input_tokens']}/{item['output_tokens']} "
+                f"cost=${float(item['cost_usd']):.6f}"
+            )
+    models = data.get("by_model") or []
+    if models:
+        typer.echo("按模型:")
+        for item in models:
+            typer.echo(
+                f"  - {item['model']}: {item['calls']} 次 "
+                f"tokens={item['input_tokens']}/{item['output_tokens']} "
+                f"cost=${float(item['cost_usd']):.6f}"
+            )
+
+
 @ai_app.command("purge")
 def ai_purge_cmd(
     yes: Annotated[bool, typer.Option("--yes", help="确认删除")] = False,

@@ -1,0 +1,37 @@
+id: selfdev-20261224-t18-ai-usage-dashboard
+kind: feature
+difficulty: 3
+input: |
+  在 SelfLoop 实现 GitHub issue #18：AI 用量/成本看板（本月调用次数、tokens、花费、剩余预算、按 profile/模型拆分、超预算告警）。最多 80 轮；读必要文件后尽快动手；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $2.0。**测试插入/构造 mock ai_invocations，不发起真实 AI 调用。**
+
+  前置：HEAD 456d9e9（1007 tests 全绿；AI Gateway/ai_invocations/budget_usd、/ai/audit 页面、settings 模型 Tab、assistant 插件已有）。先读 `src/task_center/ai_gateway.py`（invocation_dict/list_ai_invocations/ai_status/budget/usage 字段）、`storage/models.py` AiInvocation、`api/routes.py`（/api/v1/ai/*）、`api/ai_workflow_routes.py`、`api/state.py`、`plugins/assistant/plugin.py` 与 `web/templates/ai_audit.html`、`api/pages.py`、`services/access.py`、`config.py` AiConfig budget_usd/profiles、tests/unit/test_ai_gateway.py、tests/api/test_ai_api.py、test_ai_workflows_api.py、docs/ai-gateway.md/README。
+
+  需求（issue #18）：
+  1. **聚合服务/API**：新增函数（可在 ai_gateway.py 或新 services/ai_usage.py，供 API/页面/CLI 用，owner 隔离）：
+     - 查询当前 owner（actor.id 或 owner_id 可通过 access 读权限）在指定月份（`month=YYYY-MM`，默认当前本地月份基于 config.timezone/local_today；无效 month 400/ValidationError）的 `ai_invocations` 聚合：总调用次数（可按 ai_invocations 全部或只 ok/fallback/error？需明确：总调用次数 + 成功/失败/fallback 数量合理）、输入 tokens、输出 tokens、总 tokens、总花费 USD、`budget_usd`（当前 config.ai.budget_usd 或 owner/global 语义；与 AIGateway 预算一致）、剩余预算（budget - spent，budget=0 表示不限制显示 null/不限）、使用比例、超预算/接近阈值（如 >=80% warning、>=100% over）提示；按 `profile` 和 `model` 分组统计调用次数/tokens/cost；可按天趋势可选（简单实现可省略）。只统计当前 owner 的 ai_invocations，不泄漏他人数据；只读不写库。
+     - API `GET /api/v1/ai/usage?month=YYYY-MM`（需登录，owner 隔离；返回 JSON 字段清晰包含 period/month、calls、tokens{input,output,total}、cost_usd、budget_usd、remaining_usd、percent、status/warning、by_profile、by_model；无调用返回 0/空数组；支持默认月份）。
+     - 可选 CLI `task-center ai usage [--month] [--json]`（复用服务/API；打印中文摘要）——低成本建议实现并测试。
+  2. **页面展示**：
+     - 在 `/ai/audit` 页面（assistant 插件提供；若插件禁用则核心正常不影响 API）顶部/显著位置加「本月 AI 用量」区块：月份选择（GET query `month=YYYY-MM`）、当前调用次数、输入/输出 tokens、花费 USD、剩余预算/使用率、接近或超预算告警；按 profile/model 拆分小表；无调用显示空态引导（去设置模型/开始使用）；样式复用现有 badge/stat-grid/table；owner 隔离（只显示当前用户数据；AI 空间只读视图 if relevant 保持现有权限）。可同时在 `/settings/models` 显示用量摘要/链接（可选）。
+     - 确保 `/ai/audit` 已有审计/反馈功能/测试不回归（插件禁用、owner 隔离、CSRF 等保持）。
+  3. **测试**（新增 tests/unit/test_ai_usage.py / tests/api/test_ai_usage_api.py 或扩展）：构造多 owner 多 profile/model/status 的 ai_invocations 数据（不同月份），验证聚合数字（calls/tokens/cost）、月份过滤/默认月/非法月 400、按 profile/model 拆分、budget/remaining/percent/warning/over 逻辑、budget=0 不限、owner 隔离（A 不统计 B；member 看自己，管理员不越权）、API 未登录 401、空数据 0；`/ai/audit` 页面含用量区块/数据/告警/无调用空态/月份切换；CLI 输出；现有 1007 tests 适配后全绿。
+  4. 文档：`docs/ai-gateway.md`、README（AI 用量看板/API/CLI）更新；必要时 docs/plugins.md assistant 行说明 /ai/audit 用量区块。
+  5. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 2.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

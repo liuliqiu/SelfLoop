@@ -15,6 +15,83 @@
 </div>
 {% endif %}
 
+<section class="panel" id="ai-usage" data-ai-usage data-ai-usage-month="{{ ai_usage.month }}">
+  <div class="panel-head">
+    <div>
+      <h2>本月 AI 用量</h2>
+      <span class="muted small">仅统计当前空间（owner 隔离）的 <code>ai_invocations</code>；只读展示。</span>
+    </div>
+    <form method="get" action="/ai/audit" class="row" data-ai-usage-month-form>
+      {% if owner_id %}<input type="hidden" name="owner_id" value="{{ owner_id }}">{% endif %}
+      <input type="month" name="month" value="{{ ai_usage.month }}" aria-label="月份">
+      <button class="btn small" type="submit">查看月份</button>
+    </form>
+  </div>
+  {% if ai_usage.warning %}
+  <div class="alert {{ 'error' if ai_usage.status == 'over' else 'warn' }}" data-ai-usage-warning data-ai-usage-status="{{ ai_usage.status }}">
+    {{ ai_usage.warning }}
+  </div>
+  {% endif %}
+  {% if ai_usage.calls == 0 %}
+  <div class="empty" data-ai-usage-empty>
+    <h2>本月暂无 AI 调用</h2>
+    <p>还没有产生 AI 用量（{{ ai_usage.month }}）。
+      {% if current_user and current_user.is_admin %}
+      可前往 <a href="/settings/models">设置 → 模型</a> 配置模型/API key 后开始使用 AI 工作流。
+      {% else %}
+      请联系管理员在 设置 → 模型 配置模型；在周期/复盘/收件箱使用 AI 功能后将在此显示用量。
+      {% endif %}
+    </p>
+  </div>
+  {% else %}
+  <div class="stat-grid" data-ai-usage-stats>
+    <div class="stat-card"><span class="stat-label">调用次数</span><strong data-ai-usage-calls>{{ ai_usage.calls }}</strong>
+      <span class="muted small">成功 {{ ai_usage.succeeded }} · 回退 {{ ai_usage.fallback }} · 失败 {{ ai_usage.failed }}</span></div>
+    <div class="stat-card"><span class="stat-label">Tokens（输入 / 输出）</span><strong>{{ ai_usage.tokens.input }} / {{ ai_usage.tokens.output }}</strong>
+      <span class="muted small">合计 {{ ai_usage.tokens.total }}</span></div>
+    <div class="stat-card"><span class="stat-label">本月花费</span><strong data-ai-usage-cost>${{ '%.6f'|format(ai_usage.cost_usd) }}</strong>
+      <span class="muted small">预算 {{ '$%.2f'|format(ai_usage.budget_usd) if ai_usage.budget_usd > 0 else '不限制' }}</span></div>
+    <div class="stat-card"><span class="stat-label">剩余预算 / 使用率</span>
+      <strong data-ai-usage-remaining>{% if ai_usage.remaining_usd is none %}不限制{% else %}${{ '%.6f'|format(ai_usage.remaining_usd) }}{% endif %}</strong>
+      <span class="muted small">
+        {% if ai_usage.percent is none %}不限制
+        {% else %}使用率 {{ '%.1f'|format(ai_usage.percent) }}%
+          <span class="badge {{ 'status-failed' if ai_usage.status == 'over' else ('status-warn' if ai_usage.status == 'warning' else 'status-success') }}" data-ai-usage-badge>{{ {'ok': '正常', 'warning': '接近预算', 'over': '超预算', 'unlimited': '不限制'}.get(ai_usage.status, ai_usage.status) }}</span>
+        {% endif %}
+      </span></div>
+  </div>
+  <div class="card-grid">
+    <div>
+      <h3>按 Profile 拆分</h3>
+      <table class="table compact" data-ai-usage-by-profile>
+        <thead><tr><th>Profile</th><th>调用</th><th>成功/回退/失败</th><th>Tokens（入/出）</th><th>花费</th></tr></thead>
+        <tbody>
+        {% for item in ai_usage.by_profile %}
+          <tr><td>{{ item.profile }}</td><td>{{ item.calls }}</td>
+            <td>{{ item.succeeded }}/{{ item.fallback }}/{{ item.failed }}</td>
+            <td>{{ item.input_tokens }}/{{ item.output_tokens }}</td>
+            <td>${{ '%.6f'|format(item.cost_usd) }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div>
+      <h3>按模型拆分</h3>
+      <table class="table compact" data-ai-usage-by-model>
+        <thead><tr><th>模型</th><th>调用</th><th>Tokens（入/出）</th><th>花费</th></tr></thead>
+        <tbody>
+        {% for item in ai_usage.by_model %}
+          <tr><td>{{ item.model }}</td><td>{{ item.calls }}</td>
+            <td>{{ item.input_tokens }}/{{ item.output_tokens }}</td>
+            <td>${{ '%.6f'|format(item.cost_usd) }}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+</section>
+
 <section class="panel">
   <div class="panel-head"><h2>AI 状态（只读）</h2>
     <span class="badge {{ 'status-success' if ai_status.state == 'ready' else ('status-warn' if ai_status.enabled else 'status-muted') }}">{{ {'ready': '就绪', 'disabled': '已关闭（应急开关）', 'missing_key': '缺 API key', 'unconfigured': '未配置模型'}.get(ai_status.state, ai_status.state) }}</span></div>
