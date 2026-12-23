@@ -1,0 +1,110 @@
+{% extends "base.html" %}
+{% block title %}可视化 · 通用 JSON 渲染 · Task Center{% endblock %}
+{% block heading %}可视化{% endblock %}
+{% block actions %}
+  {% if weekly_enabled %}<a class="btn ghost small" href="/visuals/weekly">周数据可视化</a>{% endif %}
+  <a class="btn ghost small" href="/visuals?sample=1">示例 JSON</a>
+{% endblock %}
+{% block content %}
+<p class="muted small">
+  通用「JSON → image」渲染：粘贴、上传 <code>.json</code> 文件，或选择
+  <code>&lt;data_dir&gt;/visuals/*.json</code> 文档，选择引擎后渲染并缓存。
+  默认 <strong>svg</strong> 引擎为内置纯 Python 实现（零外部依赖）；<strong>imagekit</strong> 为可选外部引擎。
+</p>
+{% if notice %}<div class="alert" role="status">{{ notice }}</div>{% endif %}
+{% if error %}
+<div class="alert error" role="alert">
+  <strong>渲染失败：</strong>{{ error }}
+</div>
+{% endif %}
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>渲染 JSON 文档</h2>
+    <span class="muted small">支持字段：title / subtitle / cards / bars / rows / table / footer（≤ {{ max_kb }} KB）</span>
+  </div>
+  <form method="post" action="/visuals/render" enctype="multipart/form-data" class="visuals-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label class="muted small" for="visuals-document">JSON 文档</label>
+    <textarea id="visuals-document" name="document" rows="14" placeholder='{"title": "...", "cards": [{"label": "...", "value": "..."}]}'>{{ document_text }}</textarea>
+    <div class="visuals-form-row">
+      <label class="muted small" for="visuals-file">上传 .json</label>
+      <input id="visuals-file" type="file" name="file" accept=".json,application/json">
+      <label class="muted small" for="visuals-source">或选择已有文档</label>
+      <select id="visuals-source" name="source">
+        <option value="">（不选择）</option>
+        {% for item in sources %}
+        <option value="{{ item.name }}" {{ 'selected' if item.name == source else '' }}>{{ item.name }}</option>
+        {% endfor %}
+      </select>
+      <label class="muted small" for="visuals-engine">引擎</label>
+      <select id="visuals-engine" name="engine">
+        {% for option in engines %}
+        <option value="{{ option }}" {{ 'selected' if option == engine else '' }}>{{ option }}{{ '（默认）' if option == configured_engine else '' }}</option>
+        {% endfor %}
+      </select>
+      <button class="btn primary small" type="submit">渲染</button>
+    </div>
+  </form>
+  <p class="hint">
+    示例：点击右上角「示例 JSON」填充示例文档。表单提交返回本页预览；
+    需要 JSON 响应可加 <code>?format=json</code> 或使用 <code>Accept: application/json</code>。
+    源文档可放在 <code>&lt;data_dir&gt;/visuals/</code> 下（例如 <code>{{ config.data_dir }}/visuals/demo.json</code>）。
+  </p>
+</section>
+
+{% if result and result.ok %}
+<section class="panel" id="render-result">
+  <div class="panel-head">
+    <h2>渲染结果</h2>
+    <span class="muted small">
+      引擎 <strong>{{ result.engine }}</strong> ·
+      {% if result.cached %}<span class="badge status-muted">缓存命中</span>{% else %}<span class="badge status-success">新生成</span>{% endif %}
+    </span>
+  </div>
+  <div class="visual-card">
+    <div class="visual-card-head">
+      <strong>{{ result.relpath }}</strong>
+      <span>
+        <a class="btn small ghost" href="{{ result.image_url }}" target="_blank" rel="noopener">打开</a>
+        <a class="btn small ghost" href="{{ result.image_url }}" download>下载</a>
+      </span>
+    </div>
+    <a href="{{ result.image_url }}" target="_blank" rel="noopener">
+      <img class="visual-image" src="{{ result.image_url }}" alt="渲染结果预览">
+    </a>
+    <p class="hint">input_hash: <code>{{ result.input_hash }}</code> · 文件：<code>{{ result.relpath }}</code></p>
+  </div>
+</section>
+{% endif %}
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>已缓存渲染文件</h2>
+    <span class="muted small">位于输出目录 <code>{{ config.visuals.output_dir }}</code></span>
+  </div>
+  {% if renders %}
+  <div class="visuals-table-wrap">
+    <table class="table compact">
+      <thead><tr><th>文件</th><th>类型</th><th>大小</th><th>时间</th><th></th></tr></thead>
+      <tbody>
+        {% for item in renders %}
+        <tr>
+          <td><code>{{ item.relpath }}</code></td>
+          <td>{{ item.suffix }}</td>
+          <td>{{ item.size }} B</td>
+          <td class="muted small">{{ item.mtime }}</td>
+          <td><a class="btn small ghost" href="/visuals/image/{{ item.relpath }}" target="_blank" rel="noopener">查看</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="empty">
+    <p>还没有缓存的渲染文件。</p>
+    <p class="muted small">提交一个 JSON 文档即可生成 SVG/图片。</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

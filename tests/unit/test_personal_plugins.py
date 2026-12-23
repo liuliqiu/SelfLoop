@@ -25,7 +25,7 @@ from task_center.plugins import STATUS_DISABLED, PluginRegistry
 from task_center.review_sections import reset_review_section_providers
 from task_center.services import planner, planner_summaries
 
-PERSONAL_PLUGINS = ("garmin", "visuals", "radar", "link-proxy")
+PERSONAL_PLUGINS = ("garmin", "visuals", "weekly-visuals", "radar", "link-proxy")
 DEFAULT_PLUGINS = ("automation", "review", "capture", "assistant", *PERSONAL_PLUGINS)
 SRC = Path(__file__).resolve().parents[2] / "src" / "task_center"
 
@@ -73,6 +73,8 @@ def test_personal_manifests_discovered_and_default_disabled() -> None:
         assert records[plugin_id].status == STATUS_DISABLED, plugin_id
     assert records["garmin"].manifest.capabilities.get("ui") is False
     assert records["visuals"].manifest.capabilities.get("ui") is True
+    assert records["weekly-visuals"].manifest.requires == ("visuals",)
+    assert records["visuals"].manifest.requires == ()
     assert records["radar"].manifest.capabilities.get("ui") is True
     assert records["link-proxy"].manifest.capabilities.get("ui") is True
 
@@ -93,6 +95,7 @@ def test_personal_plugins_load_and_contribute(tmp_path: Path) -> None:
         assert "garmin" in runtime.review_providers()
         nav = {entry["href"]: entry["plugin_id"] for entry in runtime.ui_slot_entries("nav")}
         assert nav["/visuals"] == "visuals"
+        assert "/visuals/weekly" not in nav
         assert nav["/results"] == "radar"
         assert nav["/links"] == "link-proxy"
     finally:
@@ -107,7 +110,14 @@ async def test_disabled_personal_plugins_core_pages_404_nav_hidden(config) -> No
             for plugin_id in PERSONAL_PLUGINS:
                 assert application.state.plugin_runtime.is_loaded(plugin_id) is False
             async with authed_client(application) as client:
-                for path in ("/visuals", "/results", "/links", "/l/l_missing"):
+                for path in (
+                    "/visuals",
+                    "/visuals/weekly",
+                    "/visuals/refresh",
+                    "/results",
+                    "/links",
+                    "/l/l_missing",
+                ):
                     response = await client.get(path, follow_redirects=False)
                     assert response.status_code == 404, (path, response.status_code)
                 assert (await client.get("/api/v1/links")).status_code == 404
@@ -159,7 +169,7 @@ async def test_reenabling_personal_plugins_restores_routes_and_nav(config) -> No
             application.router.lifespan_context(application),
             authed_client(application) as client,
         ):
-            for path in ("/visuals", "/results", "/links"):
+            for path in ("/visuals", "/visuals/weekly", "/results", "/links"):
                 assert (await client.get(path)).status_code == 200, path
             nav = {
                 entry["href"] for entry in application.state.plugin_runtime.ui_slot_entries("nav")

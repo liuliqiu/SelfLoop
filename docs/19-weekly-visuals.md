@@ -1,9 +1,49 @@
-# 19 最近周数据可视化（独立页面）
+# 19 可视化：通用 JSON 渲染 + 周数据消费者
 
-> 状态：✅ 已实现（独立分支 `Omar/tc-visuals-page`，包版本仍为 0.4.0）。
-> 本文档只描述 `/visuals` 这一个独立页面；不改变周总结、不接入调度器、不修改站点数据。
+> 状态：✅ 已实现（issue #9：visuals 瘦身为通用渲染插件，周数据可视化拆为 `weekly-visuals` 消费者插件）。
+> 本文档描述 `/visuals` 通用 JSON → image 渲染与 `/visuals/weekly` 周数据可视化；不改变周总结、不接入调度器、不修改站点数据。
 
-## 1. 目标
+## 0. 架构（issue #9 拆分）
+
+- **通用渲染插件 `plugins/visuals/`（默认禁用，薄、领域无关）**：
+  - 只依赖内核通用服务 `task_center.services.visual_render`；不 import `planner_metrics` / `weekly_visuals` / `visuals_scenes`（AST 守卫见 `tests/api/test_visuals_generic_pages.py`）。
+  - 路由：`GET /visuals`（通用 JSON 渲染页）、`POST /visuals/render`（表单/上传/JSON API）、`GET /visuals/image/{path}`（安全文件路由，兼容旧图片 URL）；导航入口「可视化」→ `/visuals`。
+  - 配置 `[visuals]`：`engine`（默认 `svg`，可选 `imagekit`）、`imagekit_path`、`output_dir`；插件 `config_schema` 提供 `engine`（select `svg`/`imagekit`）、`imagekit_path`、`output_dir` 覆盖（空值保持 `[visuals]` 原值）；布局与环境变量按旧风格：`TASK_CENTER_VISUALS_ENGINE`、`TASK_CENTER_IMAGEKIT_PATH`、`TASK_CENTER_VISUALS_OUTPUT_DIR`。
+- **周数据可视化消费者 `plugins/weekly-visuals/`（默认禁用，`requires = ["visuals"]`）**：
+  - 路由：`GET /visuals/weekly`（原周数据可视化页面：周数/周标签/数据表/`combo` + `counts` 图）与 `POST /visuals/refresh` 兼容路径（强制重渲染后 303 到 `/visuals/weekly?weeks=..&end=..`）。
+  - 复用内核 `task_center.services.{visuals_scenes,weekly_visuals}`（原 imagekit 场景逻辑/缓存不变），不 import 其他插件模块。
+  - `visuals` 被禁用时本插件因依赖不满足进入 `error` 不加载（`/visuals*` 404，核心正常）；禁用 `weekly-visuals` 时 `/visuals` 通用渲染仍正常，`/visuals/weekly`、`/visuals/refresh` 404；两者同时启用时同时可用（`/visuals` 页显示「周数据可视化」链接）。
+
+### 0.1 通用 JSON 文档 schema（`render_generic`）
+
+输入为 UTF-8 JSON 对象，大小上限 256 KB（`MAX_DOCUMENT_BYTES`），未知字段忽略：
+
+```json
+{
+  "title": "标题（字符串，可选）",
+  "subtitle": "副标题（字符串，可选）",
+  "cards": [{"label": "标签", "value": "数值或文本", "unit": "可选单位", "delta": "可选变化"}],
+  "bars": [{"label": "标签", "value": 12, "unit": "可选单位"}],
+  "rows": [{"label": "标签", "value": "值", "note": "可选备注"}],
+  "table": {"columns": ["列1", "列2"], "rows": [["a", 1], ["b", 2]]},
+  "footer": "页脚（字符串，可选）"
+}
+```
+
+- 校验失败（非法 JSON、非对象、字段类型/数量超限、空文档等）返回清晰错误，不抛 500。
+- 引擎：`svg`（默认，纯 Python，无 Node/imagekit 依赖）生成合法转义 SVG（固定布局/颜色/中文字体回退 `Noto Sans CJK SC` 等）；`imagekit`（可选）将文档转为 `generic` composition scene 并调用 `node <imagekit_path>/bin/imagekit.ts render <scene.json> --out <dir>`；缺失 node/imagekit 时返回明确错误，不影响 `svg`。
+- 缓存：输出到 `config.visuals.output_dir/generic/`，按 `input_hash + engine` 键写入 `generic/.cache.json`；同输入重复渲染返回 `cached=True` 不重写；`force=True` 或不存在的文件重新生成；不同输入/不同引擎生成不同文件。输出示例：`generic/<sha256>-svg.svg`、`generic/<sha256>-imagekit.png` + `.scene.json`。
+- 服务 API：`render_generic(document, engine="svg", config=..., output_dir=..., force=False) -> RenderResult`（`ok/engine/input_hash/relpath/cached/error/image_url`），另有 `render_generic_async`、`parse_document`、`effective_visuals_config`、`list_render_files`、`list_source_documents`、`read_source_document`、`sample_json`。
+
+### 0.2 通用页面 / 路由
+
+- `GET /visuals`：粘贴 JSON、上传 `.json`、或选择 `<data_dir>/visuals/*.json`；选择引擎；示例 JSON 按钮（`?sample=1`）；展示已缓存渲染文件；若 `weekly-visuals` 已加载显示 `/visuals/weekly` 链接。
+- `POST /visuals/render`：
+  - 表单（`application/x-www-form-urlencoded` 或 `multipart/form-data`）：字段 `document`（JSON 文本）/ `file`（上传 `.json`）/ `source`（已有文档名）+ `engine`；成功返回 200 结果页并预览图片/下载；失败返回 422 页面并显示错误。
+  - JSON API：`POST /visuals/render`，`Content-Type: application/json`，body `{"document": {...} 或 "{\"title\":...}", "engine": "svg"}`（也可直接传文档字段 + `engine` 作为 `document` 包装）；或表单加 `?format=json` / `Accept: application/json` → 返回 `RenderResult` JSON（成功 200，失败 422，`ok=false` + `error`）。
+- `GET /visuals/image/{path:path}`：只允许 `visuals.output_dir` 下的 `.svg/.png/.jpg/.jpeg/.webp` 文件（`resolve()` 白名单、拒绝 `..`/符号链接逃逸、拒绝隐藏文件与非图片，404）；SVG `Content-Type: image/svg+xml` 并带严格 CSP；兼容旧 `2026-W49/window-combo.png` URL。
+
+## 1. 周数据可视化目标（`weekly-visuals`）
 
 把 `planner_metrics` 已经算出的最近 N 周数据映射成 `imagekit` 场景并渲染成 PNG，在本地 Web 界面中直接查看：
 
@@ -26,7 +66,7 @@
 
 ## 3. 数据窗口
 
-- 路由：`GET /visuals`。
+- 路由：`GET /visuals/weekly`（旧 `/visuals` 周数据页面在 issue #9 后由消费者插件提供；`/visuals` 现在是通用 JSON 渲染页）。旧 `POST /visuals/refresh` 仍可用，行为为强制重渲染后 303 到 `/visuals/weekly?weeks=..&end=..`。
 - 查询参数：
   - `weeks`：窗口周数，`3–12`。默认 `5`；小于 3 取 3，大于 12 取 12，非法值回退默认并显示提示。上限 12 来自 imagekit `combo` / `counts.group` 的窗口约束。
   - `end`：窗口最后一周，`YYYY-Www`。默认当前本地周的前一周（最近一个完整 ISO 周）；非法值回退默认并显示提示。
@@ -161,12 +201,14 @@ class WeekMetrics:
 
 ```toml
 [visuals]
+engine = "svg"                     # 通用渲染默认引擎；周数据图仍使用 imagekit
 imagekit_path = "~/code/ai_image"
 output_dir = "output/visuals"
 ```
 
 环境变量覆盖：
 
+- `TASK_CENTER_VISUALS_ENGINE`（`svg`/`imagekit`）
 - `TASK_CENTER_IMAGEKIT_PATH`
 - `TASK_CENTER_VISUALS_OUTPUT_DIR`
 
@@ -202,15 +244,15 @@ output/visuals/
 
 ## 6. 页面
 
-- 路由：`GET /visuals`；导航「可视化」入口，安全模式与完整模式都显示。
-- 顶部：周数下拉（3–12）、当前窗口最后一周、`重新生成` 按钮。
+- 路由：`GET /visuals/weekly`（`weekly-visuals` 插件）；导航「可视化」入口（`visuals` 插件）→ `/visuals` 通用渲染页，该页在 `weekly-visuals` 启用时提供「周数据可视化」链接。
+- 顶部：周数下拉（3–12）、当前窗口最后一周、`重新生成` 按钮（`POST /visuals/refresh`）。
 - 错误/提示：周数或周标签非法、imagekit 缺失、node 缺失、渲染失败都显示在页面顶部；页面继续显示数据表。
 - 数据表：每周一行，列出体重、较上周、跑量、跑步次数、力量次数、上班行程、工作天数；缺失显示「未记录」。
 - 图区：
   - 「体重 × 运动」：窗口 `combo` + 按周分组 `counts`。
 - 「每周」：每块只显示周标签、日期范围和技术数字（体重、较上周、跑量、跑步次数、力量次数、上班行程、工作天数），不再生成单图。
-- 图片通过 `GET /visuals/image/{相对路径}` 提供：
-  - 只允许 `visuals.output_dir` 下的 `.png`；
+- 图片通过 `visuals` 插件提供的 `GET /visuals/image/{相对路径}` 访问（兼容旧 URL）：
+  - 允许 `visuals.output_dir` 下的 `.png`/`.svg` 等图片文件（`weekly-visuals` 的周图仍为 `.png`）；
   - `resolve()` 后必须仍在输出根内，拒绝 `..` 和符号链接逃逸；
   - 其他路径返回 404。
 
@@ -219,14 +261,16 @@ output/visuals/
 - 页面只读数据库；唯一写操作是输出目录中的场景/PNG/缓存。
 - 不经过 shell；`node` 与 imagekit 路径来自配置，不接受前端传入。
 - 场景 JSON 仅由后端生成，前端只传 `weeks`/`end`。
-- `POST /visuals/refresh` 走现有 Host/Origin 校验。
+- `POST /visuals/refresh`（`weekly-visuals`）与 `POST /visuals/render`（`visuals`）走现有 Host/Origin/CSRF 校验。
+- 通用渲染：JSON 大小/类型/数量限制；单文件白名单与 realpath 校验；`/visuals/image/` 拒绝隐藏文件、非图片与目录穿越；SVG 内容转义并带限制性 CSP。
 - 导航入口不依赖隐藏；安全模式通过服务端路径白名单开放 `/visuals`。
 
 ## 8. 测试
 
 - 转换器：窗口映射、`null` 缺口、按周分组 counts、两条序列颜色、计划只有两张图、哈希稳定。
 - 渲染器：用假 harness（可执行脚本）模拟 node 生成 PNG，覆盖成功、缓存命中、强制刷新、imagekit 缺失、非零退出码；测试不运行真实 node。
-- 路由：种子 W45–W49 数据，验证页面 200、周标签/关键数字、两张图 URL、渲染失败仍显示数据表、刷新 POST 带 force、图片路径校验、安全模式可访问。
+- 路由：种子 W45–W49 数据，验证页面 200、周标签/关键数字、两张图 URL、渲染失败仍显示数据表、刷新 POST 带 force、刷新 303 到 `/visuals/weekly`、图片路径校验、安全模式可访问。
+- issue #9 新增：`tests/unit/test_visual_render.py`（通用 svg/imagekit 引擎、转义、缓存/force、非法/超大文档、可选 imagekit mock）；`tests/api/test_visuals_generic_pages.py`（`/visuals` 页面无 imagekit/node 可渲染、`POST /visuals/render` 表单/上传/JSON API/错误、`/visuals/image` 路径安全、`weekly-visuals` 依赖/隔离/hot disable、AST 守卫 `visuals` 不 import 周/Garmin 模块）。
 
 ## 9. 样张（W45–W49 真实指标）
 

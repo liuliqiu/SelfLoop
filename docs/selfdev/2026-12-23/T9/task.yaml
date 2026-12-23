@@ -1,0 +1,47 @@
+id: selfdev-20261224-t9-visuals-generic-renderer
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 GitHub issue #9：visuals 插件瘦身为通用「JSON → image」渲染插件（零外部依赖 SVG 默认引擎，imagekit 可选），周数据可视化拆为消费者插件 weekly-visuals；保持旧功能/URL 兼容。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $4.2。
+
+  前置：HEAD 35d372c（#7/#10/#11/#14/#19 已完成；966 tests 全绿；插件默认禁用/热启停/配置 schema/settings 页已有；图可视化当前：`plugins/visuals/` 注册 `/visuals`（周指标页面）、`/visuals/refresh`、`/visuals/image/{path}`，import `services/visuals_scenes.py`/`weekly_visuals.py`；配置 `[visuals] imagekit_path/output_dir`；模板 visuals.html；测试 tests/unit/test_weekly_visuals.py、test_visuals_scenes.py、tests/api/test_visuals_pages.py、tests/unit/test_personal_plugins.py 等）。先读这些 + `src/task_center/config.py` VisualsConfig、plugin runtime/settings config schema、模板/静态。
+
+  需求（按 issue #9 验收）：
+  1. **通用渲染插件 `plugins/visuals/`（薄，不依赖周指标/Garmin）**：
+     - 不 import `planner_metrics`/`weekly_visuals`/`visuals_scenes`（甚至不 import 周/Garmin 概念）；只做通用 JSON -> image 渲染 + 缓存 + 页面/路由。
+     - 新通用渲染服务（可放 `src/task_center/services/visual_render.py` 或插件内模块，供 visuals 插件与消费者调用）：`render_generic(document, engine="svg", config=..., output_dir=...) -> RenderResult`（或等价）：
+       * 输入 JSON 文档（安全解析、大小限制；未校验/非法 JSON 给清晰错误不 500）支持通用字段，例如 `title`、`subtitle`、`cards`（`[{label, value}]`）、`bars`（`[{label, value}]`）、`rows/table`、`footer`（可合理定义 schema 并文档说明；不绑定 Garmin 字段）。
+       * 默认内置引擎 **`svg`**：纯 Python 生成合法、可预览 SVG（转义 XML、固定布局/颜色/中文字体回退），**无 node/imagekit_path 也能渲染**；输出 `.svg` 到 `config.visuals.output_dir` 按 `input_hash + engine` 缓存（同输入重复渲染 cached=True，不重复写；force/不同引擎重新生成）。
+       * 可选引擎 **`imagekit`**：保留现有外部 imagekit/Node 调用能力（将通用 document 转为合适 scene/spec 或支持传入 imagekit scene spec；找不到 node/imagekit 时给明确错误但不影响 svg 引擎）；`[visuals].engine` 配置默认 `"svg"`（Config VisualsConfig 增加 engine 字段，兼容旧配置；CLI/环境变量可按现有风格，不需要新增复杂配置）。
+     - 页面/路由（保持 `/visuals`、`/visuals/image/{path}` URL 兼容；不强制 `/visuals/refresh` 归 visuals，由 weekly-visuals 兼容保留）：
+       * `GET /visuals`：通用 JSON 渲染页：可粘贴/上传/选择 `<data_dir>/visuals/*.json`（或 artifacts JSON）文档，选择引擎（svg/imagekit），提交渲染 → 预览生成的 SVG/图片 + 下载/文件链接；显示缓存/错误；也提供简单示例 JSON 按钮/说明；旧周可视化入口可链接到 `/visuals/weekly`（由 weekly-visuals 提供，若启用）。列表可展示已缓存渲染文件。
+       * `POST /visuals/render`（或等价表单/API）：接受 JSON 文本或上传 `.json` 文件 + engine，校验/渲染/缓存，渲染成功返回页面或 303 到结果页/返回 JSON（对 API/测试友好；明确文档）；失败清晰错误不 500。
+       * `GET /visuals/image/{path:path}`：继续安全提供 `config.visuals.output_dir` 下生成的图片/SVG 文件（realpath 白名单、目录穿越拒绝、只允许文件；SVG content-type image/svg+xml），兼容旧图片 URL。
+       * 支持 `visuals` 插件 config_schema（如 `engine` select ["svg","imagekit"] 默认 svg；imagekit_path/output_dir 可选/已有配置保持），默认禁用 manifest 策略保持。
+     - 旧 `/visuals/refresh` 兼容由 weekly-visuals 提供（见下）或重定向到 `/visuals/weekly`；若 visuals 插件单独启用时 `/visuals` 零外部依赖可用。
+  2. **周数据可视化消费者 `plugins/weekly-visuals/`（新插件，默认禁用）**：
+     - 独立插件（manifest id=`weekly-visuals`、enabled=false、api_version=1、requires=["visuals"]（或合理 requires；确保 conftest 全启用时正常），贡献 `/visuals/weekly` 页面、`/visuals/refresh` 兼容路径、nav 可选「周可视化」或 `/visuals` 页内链接；不 import 其他插件模块，可调内核 service `visual_render` 或复用现有 `services/weekly_visuals.py`/`visuals_scenes.py`（服务可留 core 或迁入插件；关键：visuals 插件本身不 import 它们；内核 app/cli 不硬编码它们；架构守卫测试若已有可更新）。
+     - 周数据可视化功能保持可用：`collect_week_series`/`visuals_scenes`/`weekly_visuals.render_plan` 现有逻辑保留/迁移，页面 `/visuals/weekly` 渲染原周数据可视化 UI（周选择/生成 combo/counts 图），旧 `/visuals/refresh`（POST/路径参数与原行为兼容或 303 到 `/visuals/weekly`）保留可用；旧 `/visuals/image/*` 图片可访问；现有 weekly_visuals/visuals_scenes 测试保持通过（适配页面/插件路径变化，确保真实渲染行为不变）。
+     - 禁用 visuals 时 weekly-visuals 应因 requires 不加载/报依赖错误（或清晰降级），核心正常；禁用 weekly-visuals 时 visuals 通用 JSON 渲染仍正常，`/visuals/weekly` `/visuals/refresh` 404；两者一起启用时旧周视图与通用渲染均可用。
+  3. **测试/兼容**：
+     - 新增 tests：通用 `render_generic`（svg 引擎生成合法 SVG/转义/无 node 也能渲染/缓存 cached/force/不同输入/非法 JSON/大输入安全）；`/visuals` 页面无 imagekit/node 时 200 可渲染并显示预览；POST render JSON/上传；`/visuals/image` 路径安全（穿越/不存在 404）；imagekit 可选路径 mock/保留测试；weekly-visuals 插件页面 `/visuals/weekly` + `/visuals/refresh` 兼容 + 禁用隔离/requires 依赖；visuals 插件不 import planner_metrics/weekly_visuals/visuals_scenes 的静态/AST 守卫；现有 `test_weekly_visuals.py`/`test_visuals_scenes.py`/`test_visuals_pages.py` 适配后全绿（保留真实渲染逻辑测试，不削弱）；默认插件测试列表加入 weekly-visuals（共 10/11 个内置插件），`tests/conftest.py`/`plugin_helpers.py`/personal/plugin runtime 测试更新。
+     - 文档：`docs/19-weekly-visuals.md` 更新（通用渲染 vs 周可视化消费、JSON schema/示例、引擎/缓存/URL）；`docs/plugins.md` 内置插件表新增 weekly-visuals、visuals 职责更新；README 功能/插件说明；`docs/plugin-dev-guide.md`/`docs/flows.md` 如提及 visuals 更新。
+     - 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 4.2
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

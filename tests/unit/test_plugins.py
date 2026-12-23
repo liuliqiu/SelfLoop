@@ -584,6 +584,7 @@ def test_bundled_manifests_declare_artifacts() -> None:
         "link-proxy",
         "radar",
         "visuals",
+        "weekly-visuals",
         "example",
         "template",
     ):

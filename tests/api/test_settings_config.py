@@ -431,9 +431,11 @@ async def test_settings_config_tab_render_and_access_control(tmp_path: Path) -> 
             assert 'value="var/health"' in html
             # Visuals card fields.
             assert 'data-config-plugin="visuals"' in html
+            assert 'data-config-field="engine"' in html
             assert 'data-config-field="imagekit_path"' in html
             assert 'data-config-field="output_dir"' in html
             assert 'value="output/visuals"' in html
+            assert 'data-config-type="select"' in html
             # Example card has string + boolean controls.
             assert 'data-config-plugin="example"' in html
             assert 'data-config-type="boolean"' in html

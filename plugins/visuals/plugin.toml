@@ -1,14 +1,16 @@
-# 个人/集成内置插件：周数据可视化（默认禁用）。
-# 贡献 /visuals、/visuals/refresh、/visuals/image/{path} 页面/路由与导航入口；
-# 渲染依赖可选的 imagekit 外部工具（仅出图时调用，不配置也能启动）。
+# 个人/集成内置插件：通用 JSON → image 渲染（默认禁用）。
+# 贡献 /visuals 通用渲染页、POST /visuals/render 与 /visuals/image/{path} 文件路由及导航入口。
+# 默认引擎为内置纯 Python SVG（零外部依赖，无 node/imagekit 也能渲染）；
+# 可选 imagekit 外部引擎（仅出图时调用，不配置也不影响 svg）。
+# 不依赖周指标/Garmin；周数据可视化为独立消费者插件 weekly-visuals（requires = ["visuals"]）。
 # 禁用/卸载后 /visuals* 返回 404、导航不显示可视化，核心服务仍可正常启动。
 # 进程内插件是受信任代码；capabilities 仅用于展示/审计，不是沙箱。
 [plugin]
 id = "visuals"
-name = "周数据可视化"
-version = "0.1.0"
+name = "可视化（通用 JSON 渲染）"
+version = "0.2.0"
 api_version = "1"
-description = "周数据可视化页面、图片路由与导航入口（个人插件）"
+description = "通用 JSON → image 渲染页面、图片路由与导航入口（默认纯 Python SVG 引擎）"
 entrypoint = "plugin.py:Plugin"
 enabled = false
 requires = []
@@ -22,17 +24,24 @@ ui = true
 ai = false
 
 [plugin.contributions]
-api_routes = ["/visuals", "/visuals/refresh", "/visuals/image/{path}"]
+api_routes = ["/visuals", "/visuals/render", "/visuals/image/{path}"]
 ui_slots = ["nav"]
+
+[plugin.config_schema.engine]
+label = "默认渲染引擎"
+type = "select"
+options = ["svg", "imagekit"]
+default = "svg"
+help = "svg 为内置零依赖引擎；imagekit 需要外部 imagekit_path 与 node"
 
 [plugin.config_schema.imagekit_path]
 label = "Imagekit 路径"
 type = "path"
-help = "可选的外部出图工具路径；不配置也能启动，只是无法生成图片"
-restart_required = true
+default = "~/code/ai_image"
+help = "可选的外部 imagekit 工具路径；仅 imagekit 引擎使用，不配置也能用 svg 渲染"
 
 [plugin.config_schema.output_dir]
 label = "输出目录"
 type = "path"
 default = "output/visuals"
-help = "场景 JSON 与 PNG 图片的输出目录"
+help = "渲染缓存（generic/）与图片文件的输出目录"

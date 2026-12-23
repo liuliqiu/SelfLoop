@@ -64,8 +64,8 @@ def test_link_proxy_manifest_and_contributions() -> None:
     assert "link-proxy" not in radar.requires
 
 
-def test_link_proxy_is_ninth_bundled_default_plugin() -> None:
-    assert len(DEFAULT_PLUGINS) == 9
+def test_link_proxy_is_bundled_default_plugin() -> None:
+    assert len(DEFAULT_PLUGINS) == 10
     assert "link-proxy" in DEFAULT_PLUGINS
 
 

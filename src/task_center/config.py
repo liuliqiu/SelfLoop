@@ -128,16 +128,20 @@ class AiConfig:
 
 @dataclass(frozen=True)
 class VisualsConfig:
-    """Optional imagekit settings for the independent ``/visuals`` page.
+    """Settings for the generic ``/visuals`` JSON -> image renderer.
 
-    The page is read-only with respect to application data; these paths only
-    control where scene JSON and PNG files are written.
+    ``engine`` defaults to the built-in zero-dependency ``svg`` engine; the
+    optional ``imagekit`` engine uses ``imagekit_path``.  ``output_dir`` stores
+    cached renders and any source ``*.json`` documents under
+    ``<data_dir>/visuals/``.  The page is read-only with respect to
+    application data.
     """
 
     imagekit_path: Path = field(
         default_factory=lambda: Path("~/code/ai_image").expanduser().resolve()
     )
     output_dir: Path = field(default_factory=lambda: Path("output/visuals").resolve())
+    engine: str = "svg"
 
 
 @dataclass(frozen=True)
@@ -958,7 +962,23 @@ def load_config(
     if not visuals_output_value.strip():
         raise ConfigError("visuals.output_dir 必须是非空字符串")
     visuals_output_dir = _resolve_path(project_root, visuals_output_value)
-    visuals = VisualsConfig(imagekit_path=imagekit_path, output_dir=visuals_output_dir)
+    visuals_engine = (
+        str(
+            os.environ.get(
+                "TASK_CENTER_VISUALS_ENGINE",
+                str(visuals_section.get("engine", "svg")),
+            )
+        )
+        .strip()
+        .lower()
+    )
+    if visuals_engine not in {"svg", "imagekit"}:
+        raise ConfigError("visuals.engine 目前只支持 svg/imagekit")
+    visuals = VisualsConfig(
+        imagekit_path=imagekit_path,
+        output_dir=visuals_output_dir,
+        engine=visuals_engine,
+    )
 
     health_section = _toml_section(data, "health")
     health_dir_value = os.environ.get(
@@ -1086,7 +1106,9 @@ temperature = 0.2
 prompt_version = "planner-parent-v1"
 
 [visuals]
-# 独立 /visuals 页面的可选出图工具；不配置也能启动，只是页面提示无法出图
+# 通用 /visuals JSON -> image 渲染：默认内置纯 Python svg 引擎（零外部依赖）；
+# imagekit 为可选外部引擎（需要 imagekit_path + node）。
+engine = "svg"
 imagekit_path = "~/code/ai_image"
 output_dir = "output/visuals"
 

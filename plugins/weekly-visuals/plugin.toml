@@ -1,0 +1,27 @@
+# 个人/集成内置插件：周数据可视化消费者（默认禁用）。
+# 依赖通用渲染插件 visuals（requires = ["visuals"]）：贡献 /visuals/weekly 页面
+# 与旧 /visuals/refresh 兼容路径；图片文件仍由 visuals 的 /visuals/image/{path} 提供。
+# 复用内核服务 task_center.services.{visuals_scenes,weekly_visuals}（imagekit 场景与缓存）。
+# visuals 被禁用时本插件因依赖不满足而报错/不加载；禁用本插件时通用 /visuals 仍正常。
+# 进程内插件是受信任代码；capabilities 仅用于展示/审计，不是沙箱。
+[plugin]
+id = "weekly-visuals"
+name = "周数据可视化"
+version = "0.1.0"
+api_version = "1"
+description = "周数据可视化页面（/visuals/weekly）与旧 /visuals/refresh 兼容（消费者插件）"
+entrypoint = "plugin.py:Plugin"
+enabled = false
+requires = ["visuals"]
+provides = ["page:weekly-visuals", "api:weekly-visuals"]
+consumes = ["page:visuals"]
+conflicts_with = []
+
+[plugin.capabilities]
+storage = false
+ui = true
+ai = false
+
+[plugin.contributions]
+api_routes = ["/visuals/weekly", "/visuals/refresh"]
+ui_slots = []
