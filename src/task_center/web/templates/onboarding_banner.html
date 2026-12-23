@@ -1,0 +1,15 @@
+{% if show_onboarding %}
+<section class="panel onboarding-banner" data-onboarding-banner>
+  <div class="panel-head">
+    <div>
+      <h2>首次运行引导</h2>
+      <span class="muted small">所有内置插件默认禁用。选择需要的功能即可一键热启用，无需重启。</span>
+    </div>
+    <a class="btn primary" href="/welcome">打开首次运行引导</a>
+  </div>
+  <p class="muted small">
+    也可以稍后在 <a href="/settings/plugins">设置 → 插件</a> 逐个启用，或使用
+    <code>task-center plugin enable &lt;id&gt;</code>；不需要的功能保持禁用即可。
+  </p>
+</section>
+{% endif %}

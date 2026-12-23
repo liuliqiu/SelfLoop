@@ -4,6 +4,16 @@
 {% block content %}
 {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
 {% if notice %}<div class="alert warn">{{ notice }}</div>{% endif %}
+{% if ai_status.state in ['unconfigured', 'missing_key', 'disabled'] %}
+<div class="alert warn" data-ai-config-hint>
+  AI 当前状态：{{ {'ready': '就绪', 'disabled': '已关闭（应急开关）', 'missing_key': '缺 API key', 'unconfigured': '未配置模型'}.get(ai_status.state, ai_status.state) }}。
+  {% if current_user and current_user.is_admin %}
+  前往 <a href="/settings/models">设置 → 模型</a> 配置模型与 API key（密钥只从环境变量读取）；未就绪时 AI 功能自动降级，不阻塞人工流程。
+  {% else %}
+  请联系管理员在 设置 → 模型 配置；未就绪时 AI 功能自动降级，不阻塞人工流程。
+  {% endif %}
+</div>
+{% endif %}
 
 <section class="panel">
   <div class="panel-head"><h2>AI 状态（只读）</h2>

@@ -124,8 +124,46 @@ def loaded_plugin_ids(state: Any) -> set[str]:
         return set()
 
 
+def onboarding_needed(state: Any, actor: Any) -> bool:
+    """True for an admin with no enabled plugin who has not skipped onboarding."""
+
+    if actor is None or not getattr(actor, "is_admin", False):
+        return False
+    runtime = getattr(state, "plugin_runtime", None)
+    if runtime is None:
+        return False
+    try:
+        if runtime.loaded_ids():
+            return False
+        records = runtime.list()
+    except Exception:  # pragma: no cover - defensive
+        return False
+    if not records:
+        return False
+    if any(
+        getattr(record, "enabled", False) or getattr(record, "loaded", False) for record in records
+    ):
+        return False
+    from task_center.config import onboarding_done
+
+    return not onboarding_done(state.config.data_dir)
+
+
+def ai_state_summary(state: Any) -> dict[str, Any]:
+    """Lightweight AI readiness summary (no DB access) for page hints."""
+
+    try:
+        from task_center.ai_gateway import AIGateway
+
+        status = AIGateway(state.config.ai).status()
+        return {"enabled": bool(status.get("enabled")), "state": str(status.get("state", ""))}
+    except Exception:  # pragma: no cover - defensive
+        return {"enabled": False, "state": ""}
+
+
 def build_context(request: Request, page: str, **extra: Any) -> dict[str, Any]:
     state = request.app.state.tc
+    actor = getattr(request.state, "current_user", None)
     context: dict[str, Any] = {
         "request": request,
         "page": page,
@@ -135,11 +173,13 @@ def build_context(request: Request, page: str, **extra: Any) -> dict[str, Any]:
         "status_classes": STATUS_CLASSES,
         "now": utcnow(),
         "today": planner.local_today(state.config).isoformat(),
-        "current_user": getattr(request.state, "current_user", None),
+        "current_user": actor,
         "csrf_token": getattr(request.state, "csrf_token", ""),
         "plugin_nav_entries": plugin_nav_entries(state),
         "plugin_settings_entries": plugin_settings_entries(state),
         "loaded_plugins": loaded_plugin_ids(state),
+        "ai_state": ai_state_summary(state),
+        "show_onboarding": onboarding_needed(state, actor),
         "week_home": getattr(request.state, "week_home", None),
     }
     context.update(extra)

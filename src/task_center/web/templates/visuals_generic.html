@@ -15,6 +15,11 @@
 {% if error %}
 <div class="alert error" role="alert">
   <strong>渲染失败：</strong>{{ error }}
+  {% if 'imagekit' in error or 'node' in error %}
+  <div class="hint">
+    可改用内置零依赖的 <strong>svg</strong> 引擎重试；如坚持使用 imagekit，请配置 <code>visuals.imagekit_path</code> 并确保已安装 node（见 <a href="/settings/config">设置 → 配置</a>）。
+  </div>
+  {% endif %}
 </div>
 {% endif %}
 
@@ -23,7 +28,7 @@
     <h2>渲染 JSON 文档</h2>
     <span class="muted small">支持字段：title / subtitle / cards / bars / rows / table / footer（≤ {{ max_kb }} KB）</span>
   </div>
-  <form method="post" action="/visuals/render" enctype="multipart/form-data" class="visuals-form">
+  <form method="post" action="/visuals/render" enctype="multipart/form-data" class="visuals-form" id="visuals-render-form">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <label class="muted small" for="visuals-document">JSON 文档</label>
     <textarea id="visuals-document" name="document" rows="14" placeholder='{"title": "...", "cards": [{"label": "...", "value": "..."}]}'>{{ document_text }}</textarea>
@@ -101,10 +106,8 @@
     </table>
   </div>
   {% else %}
-  <div class="empty">
-    <p>还没有缓存的渲染文件。</p>
-    <p class="muted small">提交一个 JSON 文档即可生成 SVG/图片。</p>
-  </div>
+  {% from "empty_state.html" import empty_state %}
+  {{ empty_state('还没有缓存的渲染文件', '在上方粘贴 JSON 文档（或点击「示例 JSON」填充示例）选择引擎后点击「渲染」，即可生成并缓存 SVG/图片。', '#visuals-render-form', '去粘贴 JSON 渲染', '/visuals?sample=1', '查看示例 JSON') }}
   {% endif %}
 </section>
 {% endblock %}

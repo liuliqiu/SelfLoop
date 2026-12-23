@@ -90,6 +90,15 @@ async def _visuals_page_data(
     errors = [f"{view['title']}：{view['error']}" for view in window_views if view["error"]]
     weeks = list(plan.weeks)
     week_rows = [weekly_visuals.week_display(week) for week in weeks]
+    has_data = any(
+        week.weight_kg is not None
+        or week.run_km is not None
+        or week.run_count is not None
+        or week.strength_count is not None
+        or week.commute_km is not None
+        or week.work_days is not None
+        for week in weeks
+    )
     return {
         "weeks_value": weeks_value,
         "weeks_options": list(range(MIN_WEEKS, MAX_WEEKS + 1)),
@@ -97,6 +106,7 @@ async def _visuals_page_data(
         "window_start": weeks[0].start.isoformat(),
         "window_end": weeks[-1].end.isoformat(),
         "week_rows": week_rows,
+        "has_data": has_data,
         "window_views": window_views,
         "window_visuals": {view["key"]: view for view in window_views},
         "warnings": warnings,

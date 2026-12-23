@@ -790,6 +790,11 @@ def init(
     typer.echo(f"已初始化配置: {path}")
     typer.echo("下一步: task-center user create <name> --password <密码>  （创建首个 admin 账号）")
     typer.echo("然后: task-center serve --open")
+    typer.echo(
+        "提示: 所有内置插件默认禁用（enabled = false）；"
+        "启动后以管理员登录打开 /welcome 首次运行引导，"
+        "或在 设置 → 插件 启用，或运行 task-center plugin enable <id>。"
+    )
 
 
 @app.command()
@@ -833,6 +838,9 @@ def serve(
     typer.echo(f"Task Center v{__version__} 启动: {url}")
     typer.echo(f"数据目录: {config.data_dir}")
     typer.echo("界面模式: 需登录（首次请用 task-center user create 创建账号）")
+    typer.echo(
+        "插件: 默认禁用；管理员登录后可打开 /welcome 首次运行引导，或在 /settings/plugins 启用。"
+    )
     if config.open_browser:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     try:
@@ -909,7 +917,8 @@ def plugin_list(
         typer.echo("冲突/让位诊断: 无")
     typer.echo(
         "默认禁用策略: 所有插件需显式启用（manifest 默认 enabled=false）；"
-        "服务中可在 设置 → 插件 热启停，或 task-center plugin enable <id>。"
+        "首次使用可打开 /welcome 引导，服务中可在 设置 → 插件 热启停，"
+        "或 task-center plugin enable <id>。"
     )
 
 
@@ -1096,7 +1105,8 @@ def doctor() -> None:
             )
             typer.echo(
                 "插件策略: 默认全部禁用（manifest 默认 enabled=false）；"
-                "可在 设置 → 插件 热启用/禁用，或 task-center plugin enable <id>。"
+                "首次使用可打开 /welcome 引导，可在 设置 → 插件 热启用/禁用，"
+                "或 task-center plugin enable <id>。"
             )
             for record in records:
                 if record.loaded:

@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}首次运行引导 · Task Center{% endblock %}
+{% block heading %}首次运行引导{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="/">返回概览</a>
+  <a class="btn ghost" href="/settings/plugins">设置 → 插件</a>
+{% endblock %}
+{% block content %}
+{% if error %}<div class="alert error" role="alert">{{ error }}</div>{% endif %}
+{% if notice %}<div class="alert warn" role="status">{{ notice }}</div>{% endif %}
+
+{% if done %}
+<section class="panel" data-welcome-done>
+  <div class="panel-head">
+    <div>
+      <h2>已应用你的选择</h2>
+      <span class="muted small">已启用并加载的插件：{% if done_plugins %}{% for item in done_plugins %}{{ item.title }}（{{ item.id }}）{{ '、' if not loop.last else '' }}{% endfor %}{% else %}无{% endif %}</span>
+    </div>
+  </div>
+  {% if next_steps %}
+  <p class="muted small">下一步入口：</p>
+  <div class="row">
+    {% for step in next_steps %}<a class="btn small" href="{{ step.href }}">{{ step.title }}</a>{% endfor %}
+  </div>
+  {% else %}
+  <p class="muted small">还没有已加载的功能入口，可在下方继续勾选启用，或前往 <a href="/settings/plugins">设置 → 插件</a>。</p>
+  {% endif %}
+  <p class="muted small">未勾选的功能不会被禁用或修改；之后可随时在 <a href="/settings/plugins">设置 → 插件</a> 调整。</p>
+</section>
+{% elif any_loaded %}
+<section class="panel" data-welcome-complete>
+  <div class="panel-head">
+    <div>
+      <h2>首次运行引导已完成</h2>
+      <span class="muted small">当前已启用：{% for item in done_plugins %}{{ item.title }}（{{ item.id }}）{{ '、' if not loop.last else '' }}{% endfor %}</span>
+    </div>
+    <a class="btn primary" href="/">前往概览</a>
+  </div>
+  {% if next_steps %}
+  <div class="row">
+    {% for step in next_steps %}<a class="btn small ghost" href="{{ step.href }}">{{ step.title }}</a>{% endfor %}
+  </div>
+  {% endif %}
+  <p class="muted small">需要更多功能可在下方继续勾选；未勾选的插件保持原状。</p>
+</section>
+{% endif %}
+
+<section class="panel">
+  <div class="panel-head">
+    <div>
+      <h2>选择要启用的功能</h2>
+      <span class="muted small">所有内置插件默认禁用；只启用你勾选的功能，可随时跳过或稍后在 设置 → 插件 调整。</span>
+    </div>
+  </div>
+  <form method="post" action="/welcome" class="stack welcome-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {% for group in groups %}
+    <fieldset class="welcome-group">
+      <legend>{{ group.name }}</legend>
+      <div class="welcome-options">
+        {% for row in group["items"] %}
+        <label class="welcome-option" data-welcome-plugin="{{ row.id }}">
+          <input type="checkbox" name="plugins" value="{{ row.id }}" {{ 'checked' if row.enabled else '' }}>
+          <span>
+            <strong>{{ row.title }}</strong>
+            <span class="muted small">（{{ row.id }}）</span>
+            <span class="badge {{ 'status-success' if row.loaded else ('status-warn' if row.enabled or row.error else 'status-muted') }}">
+              {{ '已启用' if row.loaded else ('已启用（未加载）' if row.enabled else ('加载错误' if row.error else '默认禁用')) }}
+            </span>
+            <span class="muted small block">{{ row.description }}</span>
+            {% if row.requires %}<span class="muted small block">依赖：{{ row.requires|join('、') }}{% if row.conflicts_with %} · 互斥：{{ row.conflicts_with|join('、') }}{% endif %}</span>
+            {% elif row.conflicts_with %}<span class="muted small block">互斥：{{ row.conflicts_with|join('、') }}</span>{% endif %}
+            {% if row.error %}<span class="alert error small block">{{ row.error }}</span>{% endif %}
+            {% if row.conflict_reason %}<span class="muted small block">让位原因：{{ row.conflict_reason }}</span>{% endif %}
+          </span>
+        </label>
+        {% endfor %}
+      </div>
+    </fieldset>
+    {% endfor %}
+    <div class="row">
+      <button class="btn primary" type="submit">启用所选项</button>
+      <a class="btn ghost" href="/">跳过，稍后再设置</a>
+      <span class="muted small">无需重启，立即热生效。</span>
+    </div>
+  </form>
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>也可以使用命令行</h2></div>
+  <p class="muted small">
+    查看可用插件：<code>task-center plugin list</code>；启用单个插件：<code>task-center plugin enable &lt;id&gt;</code>。
+    启用状态保存在 <code>&lt;data_dir&gt;/plugins-state.json</code>，已有的显式启用/禁用状态不会被覆盖。
+  </p>
+</section>
+{% endblock %}

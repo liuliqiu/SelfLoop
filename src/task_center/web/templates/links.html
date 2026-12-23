@@ -29,10 +29,11 @@
 </table>
 <p class="muted small">共 {{ data.total }} 个链接，显示前 {{ data["items"]|length }} 个。</p>
 {% else %}
-<div class="empty">
-  <h2>还没有链接数据</h2>
-  <p>重新生成技术雷达周报，或通过 <code>POST /api/v1/links</code> 登记链接后，点击代理链接会出现在这里。</p>
-  <a class="btn primary" href="/artifacts">查看文件中心</a>
-</div>
+{% from "empty_state.html" import empty_state %}
+{% if 'radar' in loaded_plugins %}
+{{ empty_state('还没有链接数据', '链接代理用于统计报告外链的点击。重新生成技术雷达周报，或通过 POST /api/v1/links 登记链接后，点击代理链接会出现在这里。', '/results', '查看雷达结果', '/artifacts', '查看文件中心') }}
+{% else %}
+{{ empty_state('还没有链接数据', '链接代理用于统计报告外链的点击。生成包含代理链接的报告，或通过 POST /api/v1/links 登记链接后，点击代理链接会出现在这里。', '/artifacts', '查看文件中心', '/settings/plugins', '启用更多功能') }}
+{% endif %}
 {% endif %}
 {% endblock %}

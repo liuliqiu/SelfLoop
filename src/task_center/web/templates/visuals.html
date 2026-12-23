@@ -32,8 +32,18 @@
   <ul class="visuals-errors">
     {% for error in errors %}<li>{{ error }}</li>{% endfor %}
   </ul>
-  <div class="hint">检查 `visuals.imagekit_path`、`node` 与 imagekit 字体环境后，点击「重新生成」重试。</div>
+  <div class="hint">
+    检查 `visuals.imagekit_path`、`node` 与 imagekit 字体环境（见 <a href="/settings/config">设置 → 配置</a>）后，点击「重新生成」重试；
+    通用 JSON 渲染可改用内置零依赖的 svg 引擎（<a href="/visuals">/visuals</a>）。
+  </div>
 </div>
+{% endif %}
+
+{% if not has_data %}
+{% from "empty_state.html" import empty_state %}
+<section class="panel" data-weekly-empty>
+  {{ empty_state('所选周还没有可用的周数据', '选择上方的周数/结束周并点击「重新生成」；先在 周期复盘 中补充每周指标（体重/跑量等）或记录条目后，这里会生成体重 × 运动图表。', '/periods', '去周期复盘', '/visuals', '通用 JSON 渲染') }}
+</section>
 {% endif %}
 
 <section class="panel">

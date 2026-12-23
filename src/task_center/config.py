@@ -279,6 +279,7 @@ def _plugin_id_list(value: Any, label: str) -> tuple[str, ...]:
 
 PLUGIN_STATE_FILENAME = "plugins-state.json"
 AI_STATE_FILENAME = "ai-config.json"
+ONBOARDING_STATE_FILENAME = "onboarding.json"
 
 # Legacy plugin id aliases: ``tech-radar`` was renamed to ``radar`` (issue #11).
 # Old config tables (``[plugins.tech-radar]``), ``[plugins] enabled/disabled``
@@ -464,6 +465,35 @@ def read_plugin_state(data_dir: Path) -> dict[str, bool]:
             continue
         state[canonical] = value
     return state
+
+
+def onboarding_done(data_dir: Path) -> bool:
+    """True when the admin skipped/completed the first-run onboarding."""
+
+    path = Path(data_dir) / ONBOARDING_STATE_FILENAME
+    if not path.is_file():
+        return False
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return bool(isinstance(raw, dict) and raw.get("done") is True)
+
+
+def mark_onboarding_done(data_dir: Path) -> Path:
+    """Persist the onboarding skipped/completed marker (separate from plugin state)."""
+
+    data_dir = Path(data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    path = data_dir / ONBOARDING_STATE_FILENAME
+    tmp = data_dir / f".{ONBOARDING_STATE_FILENAME}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
+    try:
+        tmp.write_text(json.dumps({"done": True}, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink(missing_ok=True)
+    return path
 
 
 def read_plugin_configs(data_dir: Path) -> dict[str, dict[str, Any]]:

@@ -45,6 +45,11 @@
   {% endif %}
 </div>
 {% else %}
-<div class="empty"><p>没有符合条件的运行。</p></div>
+{% from "empty_state.html" import empty_state %}
+{% if status or script_id or task_id %}
+{{ empty_state('没有符合条件的运行', '调整上方状态/脚本筛选，或查看全部运行记录。', '/runs', '查看全部运行', '/tasks', '查看任务') }}
+{% else %}
+{{ empty_state('还没有运行记录', '先在脚本页导入一条已经跑通的命令，再创建任务运行；每次运行的退出码、日志与摘要会出现在这里。', '/scripts/import', '去导入脚本', '/tasks', '查看任务') }}
+{% endif %}
 {% endif %}
 {% endblock %}

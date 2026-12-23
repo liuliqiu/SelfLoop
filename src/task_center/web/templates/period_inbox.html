@@ -175,7 +175,12 @@
     </tbody>
   </table>
   {% else %}
-  <div class="empty"><p>收件箱为空。</p></div>
+  {% from "empty_state.html" import empty_state %}
+  {% if can_write %}
+  {{ empty_state('收件箱为空', '在上方「新建捕获」粘贴链接/文本或上传文件，捕获会先进入收件箱，后续可关联周期或转为证据。', '#cap-title', '新建第一条捕获', home_href, '返回本周期') }}
+  {% else %}
+  {{ empty_state('收件箱为空', '这个空间还没有捕获项。', home_href, '返回本周期') }}
+  {% endif %}
   {% endif %}
 </section>
 {% endblock %}
