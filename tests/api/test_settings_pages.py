@@ -34,13 +34,18 @@ async def test_settings_page_admin_and_plugin_tab(client: httpx.AsyncClient) -> 
     assert 'data-settings-tab="周期"' in page.text
     # Sidebar highlights settings.
     assert 'class="active" href="/settings"' in page.text
-    # Plugin management tab (issue #3 chunk 1) and accounts tab (chunk 2);
-    # model/plugin-config tabs are not implemented yet.
+    # Plugin management tab (issue #3 chunk 1), accounts tab (chunk 2), config
+    # tab, and model tab (issue #5).
     assert 'href="/settings/plugins"' in page.text
     assert 'data-settings-tab="插件"' in page.text
     assert 'href="/settings/accounts"' in page.text
     assert 'data-settings-tab="账号"' in page.text
-    for fake in ("账号设置", "模型设置", "模型"):
+    assert 'href="/settings/config"' in page.text
+    assert 'data-settings-tab="配置"' in page.text
+    assert 'href="/settings/models"' in page.text
+    assert 'data-settings-tab="模型"' in page.text
+    assert 'class="tab active" href="/settings/models"' not in page.text
+    for fake in ("账号设置", "模型设置"):
         assert fake not in page.text
 
 

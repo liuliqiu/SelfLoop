@@ -142,3 +142,118 @@ def test_invalid_ai_config(tmp_path: Path, ai: str) -> None:
     path.write_text(ai)
     with pytest.raises(ConfigError):
         load_config(path)
+
+
+def test_ai_state_file_roundtrip_and_sanitizes_secrets(tmp_path: Path) -> None:
+    import json
+
+    from task_center.config import (
+        AiConfig,
+        AiProfileConfig,
+        ai_config_to_state,
+        load_ai_state_file,
+        save_ai_state_file,
+    )
+
+    assert load_ai_state_file(tmp_path / "missing") is None
+    config = AiConfig(
+        enabled=True,
+        provider="openai",
+        model="m",
+        default_profile="cheap",
+        profiles={
+            "cheap": AiProfileConfig(
+                name="cheap",
+                provider="mock",
+                model="mock",
+                budget_usd=1.5,
+                input_cost_per_1k=0.01,
+            )
+        },
+    )
+    section = ai_config_to_state(config)
+    # No secret values are part of the persisted shape.
+    raw = json.dumps(section)
+    assert 'api_key"' not in raw
+    assert "api_key_env" in raw
+    # Accidental secret/unknown keys are dropped on save.
+    section["api_key"] = "plain-secret-value"
+    section["profiles"]["cheap"]["api_key"] = "plain-secret-value"
+    path = save_ai_state_file(tmp_path, section)
+    assert path == tmp_path / "ai-config.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert "api_key" not in saved
+    assert "api_key" not in saved["profiles"]["cheap"]
+    assert "plain-secret-value" not in path.read_text(encoding="utf-8")
+    assert saved["profiles"]["cheap"]["budget_usd"] == 1.5
+    assert saved["default_profile"] == "cheap"
+    assert load_ai_state_file(tmp_path) == saved
+    # Corrupt / non-dict files are tolerated as None.
+    path.write_text("{broken", encoding="utf-8")
+    assert load_ai_state_file(tmp_path) is None
+    path.write_text("[1, 2]", encoding="utf-8")
+    assert load_ai_state_file(tmp_path) is None
+
+
+def test_ai_state_file_overrides_toml_and_env_precedence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from task_center.config import init_project, save_ai_state_file
+
+    path = init_project(tmp_path)
+    path.write_text(
+        path.read_text(encoding="utf-8").replace('model = ""', 'model = "toml-model"')
+        + '\n[ai.profiles.tomlonly]\nprovider = "mock"\nmodel = "toml-mock"\n',
+        encoding="utf-8",
+    )
+    assert load_config(path).ai.model == "toml-model"
+    save_ai_state_file(
+        tmp_path / "var",
+        {
+            "enabled": True,
+            "provider": "openai",
+            "base_url": "https://state.example.com/v1",
+            "model": "state-model",
+            "api_key_env": "STATE_KEY_ENV",
+            "default_profile": "stateprof",
+            "profiles": {
+                "default": {
+                    "provider": "openai",
+                    "base_url": "https://state.example.com/v1",
+                    "model": "state-model",
+                    "api_key_env": "STATE_KEY_ENV",
+                },
+                "stateprof": {
+                    "provider": "mock",
+                    "model": "state-mock",
+                },
+            },
+        },
+    )
+    monkeypatch.delenv("TASK_CENTER_AI_MODEL", raising=False)
+    monkeypatch.delenv("TASK_CENTER_AI_ENABLED", raising=False)
+    loaded = load_config(path)
+    assert loaded.ai.model == "state-model"
+    assert loaded.ai.base_url == "https://state.example.com/v1"
+    assert loaded.ai.default_profile == "stateprof"
+    # State profiles table is authoritative (toml-only profile deleted).
+    assert "tomlonly" not in loaded.ai.profiles
+    assert loaded.ai.profiles["stateprof"].model == "state-mock"
+
+    # Env overrides remain highest precedence.
+    monkeypatch.setenv("TASK_CENTER_AI_MODEL", "env-model")
+    assert load_config(path).ai.model == "env-model"
+    monkeypatch.setenv("TASK_CENTER_AI_ENABLED", "false")
+    monkeypatch.delenv("TASK_CENTER_AI_MODEL")
+    disabled = load_config(path).ai
+    assert disabled.enabled is False
+    # The default profile snapshot also reflects env-enabled=false? No: only
+    # model/base_url/key env/timeout/limits for the default snapshot, and
+    # invalid/corrupt state files fall back to toml without crashing.
+    monkeypatch.delenv("TASK_CENTER_AI_ENABLED")
+    (tmp_path / "var" / "ai-config.json").write_text("{corrupt", encoding="utf-8")
+    assert load_config(path).ai.model == "toml-model"
+    (tmp_path / "var" / "ai-config.json").write_text(
+        '{"profiles": "not-a-table"}', encoding="utf-8"
+    )
+    assert load_config(path).ai.model == "toml-model"

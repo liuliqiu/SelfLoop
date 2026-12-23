@@ -85,6 +85,9 @@ async def ai_status(request: Request) -> dict[str, object]:
 
     app = state(request)
     get_current_user(request)
+    injected = getattr(app, "ai_gateway", None)
+    if injected is not None:
+        return dict(injected.status())
     return await ai_gateway.ai_status(app.database, config=app.config)
 
 
@@ -125,5 +128,8 @@ async def ai_profiles(request: Request) -> dict[str, object]:
 
     app = state(request)
     get_current_user(request)
+    injected = getattr(app, "ai_gateway", None)
+    if injected is not None:
+        return dict(injected.status())
     gateway = ai_gateway.AIGateway(app.config)
     return gateway.status()

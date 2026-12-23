@@ -113,7 +113,7 @@ def register(self, ctx):
 - CLI 命令回调为普通可调用对象（Typer 会按函数签名解析选项）；`register_api_route` 的 `endpoint` 可直接是 async 函数。
 - `register_api_router`/`register_api_route` 在无 FastAPI app 的上下文（如 `plugin list`/`doctor`）中是空操作（不报错）。
 - UI slot `"nav"` 的条目会出现在 `base.html` 侧边导航；核心「设置」入口（`/settings`）与侧边栏渲染仅对 admin 可见，非 admin 访问 `/settings` 返回 403。
-- 核心设置中心自带「设置」`/settings`、「插件」`/settings/plugins`（插件管理/热启停）、「账号」`/settings/accounts`（仅 admin：人类与智能体账号、密码重置、API token 创建/撤销；token 明文只显示一次，密码重置使该账号旧 session 失效）、「配置」`/settings/config`（仅 admin：按插件清单 `[plugin.config_schema.<key>]` 渲染键值表单，见 §7.1）四个 Tab；模型配置 Tab 尚未实现。
+- 核心设置中心自带「设置」`/settings`、「插件」`/settings/plugins`（插件管理/热启停）、「账号」`/settings/accounts`（仅 admin：人类与智能体账号、密码重置、API token 创建/撤销；token 明文只显示一次，密码重置使该账号旧 session 失效）、「配置」`/settings/config`（仅 admin：按插件清单 `[plugin.config_schema.<key>]` 渲染键值表单，见 §7.1）、「模型」`/settings/models`（仅 admin：AI Gateway 模型配置——状态卡、全局启停/默认 profile/预算/限流、profiles 新建/编辑/设为默认/删除，保存到 `<data_dir>/ai-config.json` 并热生效；密钥只填环境变量名、不落盘/不回显，优先级 `ai-config.json` > `task-center.toml [ai]`，env 最高优先）五个核心 Tab；模型 Tab 详见 [docs/ai-gateway.md](../ai-gateway.md) 与 [ADR-007](adr/ADR-007-ai-gateway-and-workflows.md)。
 - UI slot `"settings_section"` 的条目作为插件贡献的「设置 Tab」出现在核心设置页 `GET /settings`（`plugin_settings_entries` 上下文来自 `runtime.ui_slot_entries("settings_section")`，热生效随插件加载/卸载增删）；条目的 `title`/`href` 用于 Tab 导航，`widget: "tab"` 为默认形态（其它形态预留）。插件贡献的设置页面/路由需自行校验 admin（非 admin 403），禁用/卸载后其路由撤销（404）且 Tab 消失，`/settings` 仍可访问（空态）。
 - 其它 slot（如 `"dashboard"`）可通过 `runtime.ui_slot_entries(slot)` 查询。
 - 卸载/禁用：调用 `unload()`/`shutdown()`，撤销 job handler、review provider、CLI 命令、API 路由、UI slot、事件订阅，并更新运行态记录。

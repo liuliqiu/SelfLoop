@@ -9,7 +9,15 @@
 - 密钥只从环境变量读取（由 `api_key_env` 指定），不写入配置、数据库或日志。
 - 测试与离线演示可用 `provider = "mock"`（不访问网络、无需 key）。
 
-## 2. 配置（`task-center.toml` 的 `[ai]`）
+## 2. 配置（`task-center.toml` 的 `[ai]` 与 `<data_dir>/ai-config.json`）
+
+配置优先级（高 → 低）：**环境变量**（`TASK_CENTER_AI_ENABLED`、`TASK_CENTER_AI_MODEL`、`TASK_CENTER_AI_BASE_URL` 等，应急开关最高优先） > **`<data_dir>/ai-config.json`**（设置中心「模型」Tab 保存） > **`task-center.toml [ai]` / `[ai.profiles.*]`** > 默认值。
+
+- **设置中心「模型」Tab**（`/settings/models`，仅 admin）：查看状态卡（`disabled/unconfigured/missing_key/ready`、默认 profile、key 是否可用、启用/预算/限流），修改全局设置（enabled/default_profile/budget_usd/rate_limit_per_minute），新建/编辑/设为默认/删除 profile。保存写入 `<data_dir>/ai-config.json` 并**热生效**（`app.state.tc.config.ai` 与运行中 AI Gateway 立即切换，`/api/v1/ai/status`、`/api/v1/ai/profiles` 即时反映；新进程通过 `load_config` 读取）；校验失败返回 HTTP 400 且不写盘/不改运行配置。
+- **密钥只从环境变量读取**：`ai-config.json` 只保存 `api_key_env`（环境变量名）与 `base_url_env` 等，**绝不保存/回显明文 API key**；页面只显示 key 是否已设置（按 env 判断）。
+- **`ai-config.json` 合并**：顶层字段（`enabled/provider/base_url/model/api_key_env/timeout_seconds/max_input_chars/max_output_tokens/temperature/max_retries/prompt_version/default_profile/budget_usd/rate_limit_per_minute`）覆盖 TOML `[ai]` 同名字段；若文件含 `profiles`，则作为**完整 profiles 快照**覆盖 TOML `[ai.profiles.*]`（支持在 UI 删除 profile）。文件损坏/非 dict 时容忍并回退到 TOML（不阻止启动）。
+- **校验**：provider 仅 `openai|mock`；openai 需 http(s) `base_url` 与非空 `api_key_env`；启用 AI 时 openai profile 的 `model` 不能为空（`enabled=false` 允许空）；数值范围复用 `config.py`（timeout 1-600、max_input_chars 1000-1,000,000、max_output_tokens 100-100,000、temperature 0-2、max_retries 0-5、cost/budget/rate_limit >= 0）；`default_profile` 必须存在；profile 名 `[A-Za-z0-9_-]+` 且不可重复；内置 `default` profile 不可删除，当前默认 profile 需先切换默认再删除。
+- **全局设置**：`POST /settings/models/global`（enabled/default_profile/budget_usd/rate_limit_per_minute）；profile 操作：`POST /settings/models/profiles`（新建）、`POST /settings/models/profiles/{name}`（编辑）、`POST /settings/models/profiles/{name}/delete`（删除）、`POST /settings/models/default`（设为默认），均为 admin + CSRF。
 
 ```toml
 [ai]
