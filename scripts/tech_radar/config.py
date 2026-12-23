@@ -23,6 +23,8 @@ from .timeutil import WeekError, get_zone
 
 DEFAULT_CONFIG_NAME = "tech-radar.toml"
 DEFAULT_LOCAL_CONFIG_NAME = "tech-radar.local.toml"
+DEFAULT_RULES_PATH = "radar.toml"
+# Legacy compatibility: old configs pointed at the taxonomy-only file.
 DEFAULT_TAXONOMY_PATH = "scripts/tech_radar/taxonomy.toml"
 
 
@@ -66,6 +68,9 @@ class Settings:
     per_source: int
     sources_enabled: tuple[str, ...]
     zhihu_cookie: str | None = field(default=None, repr=False)
+    # Effective rules file (radar.toml by default; legacy taxonomy.toml maps to
+    # the same structure).  ``taxonomy_file`` stays for compatibility.
+    rules_file: Path | None = None
     product_hunt_feed: str = "https://www.producthunt.com/feed"
     proxy: ProxySettings | None = None
     max_items_per_section: int = 0
@@ -113,6 +118,7 @@ def load_settings(
     *,
     home_override: str | Path | None = None,
     taxonomy_override: str | Path | None = None,
+    rules_override: str | Path | None = None,
     ensure_dirs: bool = True,
 ) -> Settings:
     root = repo_root()
@@ -144,15 +150,11 @@ def load_settings(
     output_dir = _resolve_path(home, str(paths.get("output_dir", "output")))
     database_path = _resolve_path(home, str(paths.get("database", "radar.db")))
 
-    taxonomy_value = (
-        taxonomy_override
-        or os.environ.get("TECH_RADAR_TAXONOMY")
-        or report.get("taxonomy_file", DEFAULT_TAXONOMY_PATH)
+    taxonomy_file = _resolve_rules_file(
+        base,
+        report=report,
+        override=rules_override if rules_override is not None else taxonomy_override,
     )
-    if isinstance(taxonomy_value, Path):
-        taxonomy_file = taxonomy_value.expanduser().resolve()
-    else:
-        taxonomy_file = _resolve_path(base, str(taxonomy_value))
 
     timezone = str(os.environ.get("TECH_RADAR_TZ", "Asia/Shanghai"))
     try:
@@ -233,6 +235,7 @@ def load_settings(
         output_dir=output_dir,
         database_path=database_path,
         taxonomy_file=taxonomy_file,
+        rules_file=taxonomy_file,
         timezone=timezone,
         tz=tz,
         timeout_seconds=timeout_seconds,
@@ -300,6 +303,39 @@ def with_proxy_overrides(
     except ProxyError as exc:
         raise ConfigError(str(exc)) from exc
     return replace(settings, proxy=proxy)
+
+
+def _resolve_rules_file(
+    base: Path,
+    *,
+    report: Mapping[str, Any],
+    override: str | Path | None,
+) -> Path:
+    """Resolve the effective rules file (radar.toml, legacy taxonomy.toml).
+
+    Precedence: explicit override/--taxonomy > TECH_RADAR_RULES >
+    TECH_RADAR_TAXONOMY > [report].rules_file > [report].taxonomy_file >
+    repo radar.toml (fallback legacy scripts/tech_radar/taxonomy.toml).
+    """
+
+    env_rules = os.environ.get("TECH_RADAR_RULES") or os.environ.get("TECH_RADAR_TAXONOMY")
+    if override is not None:
+        value: str | Path = override
+    elif env_rules is not None:
+        value = env_rules
+    elif "rules_file" in report:
+        value = str(report["rules_file"])
+    elif "taxonomy_file" in report:
+        value = str(report["taxonomy_file"])
+    else:
+        candidate = base / DEFAULT_RULES_PATH
+        root_candidate = repo_root() / DEFAULT_RULES_PATH
+        if candidate.is_file() or not root_candidate.is_file():
+            return candidate.resolve()
+        return root_candidate.resolve()
+    if isinstance(value, Path):
+        return value.expanduser().resolve()
+    return _resolve_path(base, str(value))
 
 
 def _load_toml(path: Path) -> dict[str, Any]:

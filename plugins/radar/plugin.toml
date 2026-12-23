@@ -1,0 +1,35 @@
+# 个人/集成内置插件：雷达（结果页与 CLI，默认禁用）。
+# 原 tech-radar 插件（issue #11 改名 radar）：贡献 /results 页面路由、
+# radar CLI（同时保留 tech-radar CLI 别名）与导航入口「最新结果」；
+# 结果读取来自外部抓取脚本（scripts/tech_radar、scripts/fetch）产出的
+# Markdown/JSON，脚本不进入服务核心依赖（scripts/tech_radar 目录名保持不变）。
+# 链接代理（/links、/l/{id}、/api/v1/links）由独立插件 link-proxy 提供；
+# 生成周报仍调用内核 services.links（未启用 link-proxy 时保留原始 URL 降级）。
+# 分类与分类规则由仓库根 radar.toml 配置（rules_file），兼容旧 taxonomy.toml。
+# 禁用/卸载后 /results 不可用（404），导航不显示最新结果，核心服务仍可正常启动。
+# 进程内插件是受信任代码；capabilities 仅用于展示/审计，不是沙箱。
+[plugin]
+id = "radar"
+name = "雷达"
+version = "0.1.0"
+api_version = "1"
+description = "雷达结果页与 CLI（个人插件；原 tech-radar）"
+entrypoint = "plugin.py:Plugin"
+enabled = false
+requires = []
+
+[plugin.capabilities]
+storage = false
+ui = true
+ai = false
+
+[plugin.contributions]
+api_routes = ["/results"]
+cli_commands = ["radar", "tech-radar"]
+ui_slots = ["nav"]
+
+[plugin.config_schema.rules_file]
+label = "分类规则文件"
+type = "path"
+default = "radar.toml"
+help = "分类与分类规则配置文件（默认仓库根 radar.toml；兼容旧 taxonomy.toml）"

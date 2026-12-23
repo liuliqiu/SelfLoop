@@ -276,6 +276,24 @@ def _plugin_id_list(value: Any, label: str) -> tuple[str, ...]:
 PLUGIN_STATE_FILENAME = "plugins-state.json"
 AI_STATE_FILENAME = "ai-config.json"
 
+# Legacy plugin id aliases: ``tech-radar`` was renamed to ``radar`` (issue #11).
+# Old config tables (``[plugins.tech-radar]``), ``[plugins] enabled/disabled``
+# lists and ``plugins-state.json`` keys are mapped to the canonical id; when
+# both keys exist the canonical ``radar`` value wins.
+PLUGIN_ID_ALIASES: dict[str, str] = {"tech-radar": "radar"}
+
+
+def canonical_plugin_id(plugin_id: str) -> str:
+    """Map a legacy plugin id alias to its canonical id."""
+
+    return PLUGIN_ID_ALIASES.get(plugin_id, plugin_id)
+
+
+def _canonical_plugin_list(value: Any, label: str) -> tuple[str, ...]:
+    raw = _plugin_id_list(value, label)
+    return tuple(dict.fromkeys(canonical_plugin_id(item) for item in raw))
+
+
 _AI_STATE_TOP_KEYS = (
     "enabled",
     "provider",
@@ -434,8 +452,13 @@ def read_plugin_state(data_dir: Path) -> dict[str, bool]:
         return {}
     state: dict[str, bool] = {}
     for key, value in entries.items():
-        if isinstance(key, str) and isinstance(value, bool):
-            state[key] = value
+        if not isinstance(key, str) or not isinstance(value, bool):
+            continue
+        canonical = canonical_plugin_id(key)
+        if canonical != key and canonical in entries and isinstance(entries[canonical], bool):
+            # Canonical key present: it wins over the legacy alias.
+            continue
+        state[canonical] = value
     return state
 
 
@@ -460,14 +483,19 @@ def read_plugin_configs(data_dir: Path) -> dict[str, dict[str, Any]]:
         return {}
     configs: dict[str, dict[str, Any]] = {}
     for plugin_id, values in entries.items():
-        if isinstance(plugin_id, str) and isinstance(values, dict):
-            configs[plugin_id] = dict(values)
+        if not isinstance(plugin_id, str) or not isinstance(values, dict):
+            continue
+        canonical = canonical_plugin_id(plugin_id)
+        if canonical != plugin_id and canonical in entries and isinstance(entries[canonical], dict):
+            configs[canonical] = {**values, **entries[canonical]}
+            continue
+        configs[canonical] = dict(values)
     return configs
 
 
 def _load_plugins_config(section: dict[str, Any], data_dir: Path | None = None) -> PluginsConfig:
-    enabled = _plugin_id_list(section.get("enabled", []), "plugins.enabled")
-    disabled = _plugin_id_list(section.get("disabled", []), "plugins.disabled")
+    enabled = _canonical_plugin_list(section.get("enabled", []), "plugins.enabled")
+    disabled = _canonical_plugin_list(section.get("disabled", []), "plugins.disabled")
     overrides: dict[str, bool] = {}
     configs: dict[str, dict[str, Any]] = {}
     for key, value in section.items():
@@ -475,11 +503,17 @@ def _load_plugins_config(section: dict[str, Any], data_dir: Path | None = None) 
             continue
         if not isinstance(value, dict):
             raise ConfigError(f"plugins.{key} 必须是表")
-        configs[key] = dict(value)
-        if "enabled" in value:
-            if not isinstance(value["enabled"], bool):
-                raise ConfigError(f"plugins.{key}.enabled 必须是布尔值")
-            overrides[key] = value["enabled"]
+        canonical = canonical_plugin_id(key)
+        merged_table = dict(value)
+        if canonical != key and canonical in configs:
+            # Both legacy and canonical tables exist: canonical ``radar`` wins
+            # per key, legacy keys only fill gaps.
+            merged_table = {**value, **configs[canonical]}
+        configs[canonical] = merged_table
+        if "enabled" in merged_table:
+            if not isinstance(merged_table["enabled"], bool):
+                raise ConfigError(f"plugins.{canonical}.enabled 必须是布尔值")
+            overrides[canonical] = merged_table["enabled"]
     env_enabled = os.environ.get("TASK_CENTER_PLUGINS_ENABLED")
     if env_enabled is not None:
         enabled = _plugin_id_list(
@@ -494,9 +528,10 @@ def _load_plugins_config(section: dict[str, Any], data_dir: Path | None = None) 
         # State configs (saved from the settings center) override TOML
         # ``[plugins.<id>]`` keys while preserving unrelated TOML keys.
         for plugin_id, state_values in read_plugin_configs(data_dir).items():
-            merged = dict(configs.get(plugin_id, {}))
+            canonical = canonical_plugin_id(plugin_id)
+            merged = dict(configs.get(canonical, {}))
             merged.update(state_values)
-            configs[plugin_id] = merged
+            configs[canonical] = merged
     state_overrides = read_plugin_state(data_dir) if data_dir is not None else {}
     return PluginsConfig(
         enabled=enabled,

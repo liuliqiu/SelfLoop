@@ -56,8 +56,8 @@ prompt_version = "content-summary-v1"
 month = "latest"
 
 [report]
-# 相对本配置文件所在目录
-taxonomy_file = "scripts/tech_radar/taxonomy.toml"
+# 相对本配置文件所在目录（radar.toml 为分类+规则单文件；旧 taxonomy_file 仍兼容）
+rules_file = "radar.toml"
 per_category = 20
 per_source = 8
 # 单个分类超过该条数时拆成多个小节；0 表示不拆分。

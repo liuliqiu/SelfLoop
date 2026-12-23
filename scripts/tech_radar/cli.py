@@ -57,7 +57,9 @@ def add_fetch_arguments(
             choices=list(source_choices or SOURCE_KEYS),
             help="只抓取指定源，可重复；默认读取 [sources].enabled",
         )
-    parser.add_argument("--taxonomy", help="taxonomy.toml 路径")
+    parser.add_argument(
+        "--taxonomy", "--rules", dest="taxonomy", help="radar.toml / taxonomy.toml 路径"
+    )
     parser.add_argument("--timeout", type=float, help="HTTP 超时秒数")
     parser.add_argument("--retries", type=int, help="HTTP 重试次数")
     parser.add_argument("--delay", type=float, help="源之间等待秒数")
@@ -87,7 +89,9 @@ def add_report_arguments(parser: argparse.ArgumentParser) -> None:
         default="last",
         help="current、last（默认）或 YYYY-Www",
     )
-    parser.add_argument("--taxonomy", help="taxonomy.toml 路径")
+    parser.add_argument(
+        "--taxonomy", "--rules", dest="taxonomy", help="radar.toml / taxonomy.toml 路径"
+    )
     parser.add_argument("--format", choices=("md", "json"), default="md", help="stdout 格式")
     parser.add_argument(
         "--write",

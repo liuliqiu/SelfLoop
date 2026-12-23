@@ -1,0 +1,21 @@
+{
+  "task": "T11",
+  "traceId": "run-20261223162711-0818b2",
+  "outcome": "success",
+  "turns": 88,
+  "tokens": {
+    "input": 13698066,
+    "output": 275602
+  },
+  "costUsd": 4.188259,
+  "latencyMs": 2556282,
+  "preEstimate": {
+    "source": "rules",
+    "difficulty": 4,
+    "expectedTurns": 70,
+    "expectedCostUsd": 2.539708,
+    "expectedLatencyMs": 1117859
+  },
+  "verification": "uv sync --all-groups && uv run pytest -q (942 passed); ruff check/format; mypy src scripts",
+  "accepted": true
+}

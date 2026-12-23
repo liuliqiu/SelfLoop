@@ -1,0 +1,57 @@
+id: selfdev-20261224-t11-radar-rename-config
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 GitHub issue #11：tech-radar 插件改名 radar（保留 tech-radar CLI/旧键别名）+ 分类/分类规则配置化（radar.toml 单文件）。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $4.8。
+
+  前置：HEAD 616e811（#7 docs、#10 link-proxy 已拆出；tech-radar 现在只贡献 `/results`、tech-radar CLI、nav「最新结果」，链接在 link-proxy；测试 914 全绿；插件默认禁用策略 + settings/config_schema 已有）。先读 `plugins/tech-radar/*`、`src/task_center/plugins.py`（PluginManifest/贡献/entry point id 校验）、`config.py`（PluginsConfig state/config overrides 读取）、`plugin_runtime.py`、`api/pages.py`（loaded_plugins）、`web/templates/artifacts.html`、`scripts/tech_radar/{taxonomy.py,topic_rules.py,taxonomy.toml,config.py,classify.py,report.py}`、`scripts/tech_radar` 测试、`tests/unit/test_personal_plugins.py`、`test_plugin_runtime.py`、`test_settings_*`、`tests/plugin_helpers.py`、`docs/plugins.md`、`docs/13-tech-radar.md`、`README.md`、`examples/`、`tech-radar.toml`。
+
+  需求（按 issue #11）：
+  A. **改名 tech-radar → radar（兼容别名）**
+  - 将插件目录 `plugins/tech-radar/` 改为 `plugins/radar/`（git mv），manifest `id = "radar"`、name「雷达」、description 更新，默认 `enabled = false` 保持；contributions 保留 `/results`、CLI `radar`（同时兼容 `tech-radar` CLI 别名）、nav「最新结果」；模块前缀改 `task_center_plugin_radar_`；旧目录删除。
+  - CLI：`ctx.register_cli_command("radar", ...)`；同时保留 `tech-radar` 别名命令（同一 CLI 逻辑，`task-center tech-radar ...` 仍可用；`task-center radar ...` 可用）；`plugin list` 默认显示 radar（不再有 tech-radar）。
+  - 配置兼容：`[plugins.tech-radar]` 旧配置键视为 `radar` 的别名（PluginsConfig 读取/解析时映射到 radar：enabled/configs/state overrides 等；`plugins-state.json` 旧 key `tech-radar` 也兼容读取；若两者同时存在以 radar 优先或明确合并策略并测试）；`task-center plugin enable/disable radar` 正常。
+  - 更新引用：templates（`artifacts.html` 的 `'tech-radar' in loaded_plugins` → `'radar'`；其他模板/代码中插件 id 引用）、`tests/conftest.py`/`plugin_helpers.py`/`test_personal_plugins.py`/`test_plugin_runtime.py`/`test_settings_pages.py` 等 DEFAULT_PLUGINS/断言（radar 替代 tech-radar；link-proxy 保留）；docs/plugins.md/README/examples 更新；`docs/13-tech-radar.md` 保留历史或改名 `docs/radar.md` 并在 docs 索引/链接更新（不要制造断链）；`scripts/tech_radar` 目录名和外部脚本命令保持不变（不在重命名范围）；`plugins.radar` 配置 schema 可暴露 `rules_file`（path，help 指向 radar.toml）。
+  B. **分类与分类规则配置化（radar.toml）**
+  - 新增仓库默认配置文件 `radar.toml`（放在 repo root，与 `tech-radar.toml` 同级；也可保留 `scripts/tech_radar/taxonomy.toml` 兼容读取但不作为默认主配置，或把其内容合并进 radar.toml 并将旧文件保留/迁移兼容）：
+    ```toml
+    [categories.agent]
+    label = "智能体"
+    description = "..."
+    priority = 100
+    tags = ["agent", "智能体", "mcp", "tool use"]
+    keywords = ["多智能体", "工作流"]
+    ...
+    [source_defaults]
+    ai_index = "ai_algorithm"
+    github_trending = "other_tech"
+    [fallback]
+    category = "other_industry"
+    ```
+    - 分类字段：`label` / `description` / `priority`(int) / `tags`(list[str]) / `keywords`(list[str])；可选 `[scoring]` 全局权重配置（默认 tag=3.0/keyword=1.0；不暴露 prefix_match_terms/weight_overrides/title_extra_weight/agent_tag_hints/agent_exclude_terms/explicit_agent_title_phrases/model_names 等机制词；这些机制若仍需保留必须作为内置默认逻辑，不要求用户配置）。
+    - `source_defaults` 与 `fallback` 合并 product_hunt/ai_index 等特殊默认；缺省时用内置默认。`radar.toml` 应包含当前全部分类元数据与规则（从现有 taxonomy.toml + topic_rules.py 的规则迁移：将 TAG_RULES/title cues 等映射为各分类 tags/keywords；尽量保持现有分类结果等价，必要时保留内部特殊规则作为默认内置；提供至少一个测试对比旧/新默认行为对样本不变）。
+    - 加载与兼容：`scripts/tech_radar/topic_rules.py` 改为加载配置文件 + 内置默认；无配置文件时行为等价现状（现有分类测试全绿）；旧 `taxonomy.toml` 仍可读并映射到新结构（兼容旧配置/旧 env）；配置入口 `[report].rules_file`（默认 `radar.toml`）+ `taxonomy_file` 兼容；环境变量 `TECH_RADAR_RULES`（可同时保留 TECH_RADAR_TAXONOMY 兼容）；`scripts/tech_radar/config.py`/`classify.py`/`report.py` 等更新使用新加载。
+    - 校验：分类 key 唯一（TOML 重复 key 解析报错给出清晰信息）、label/priority 合法、tags/keywords 为非空字符串数组（或空数组允许）、`source_defaults` 指向已存在分类、`fallback.category` 存在；错误给清晰信息不静默；非法配置测试。
+    - 文档：`docs/13-tech-radar.md` 或 `docs/radar.md`/README/docs/plugins.md 写清如何加分类、写 tags/keywords、source_defaults/fallback、scoring、rules_file/环境变量、兼容旧 taxonomy；示例配置。
+  C. 测试：
+    - 插件改名：plugin list/info 显示 radar；加载/贡献/results 页面/CLI radar + tech-radar 别名；旧 `[plugins.tech-radar]`/state key 兼容；禁用/热启停；link-proxy 不受影响；artifacts 页 loaded_plugins 逻辑；现有测试更新全绿。
+    - 规则配置：默认 radar.toml 加载、自定义临时 rules_file 改分类/tags/keywords/priority/source_defaults/fallback 生效（改配置无需改代码的测试，例如临时文件新增分类关键词命中/改 fallback/改 source_defaults）；旧 taxonomy.toml 兼容；校验错误测试（重复/未知 source/fallback 不存在/标签非字符串/权重非法等）；现有 tech_radar 分类测试全绿且行为回归；settings config schema rules_file 展示/保存（如适用）。
+  最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 4.8
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

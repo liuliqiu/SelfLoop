@@ -1,0 +1,260 @@
+# 雷达分类与分类规则配置（radar.toml）
+#
+# 本文件是分类章节顺序、元数据与 tags/keywords 规则的唯一配置入口：
+# - [categories.<key>]：每个分类的表；表出现顺序 = 周报章节顺序；
+#   label / description / priority（同分排序，越大越靠前）/ tags / keywords；
+# - [scoring]：可选全局权重（tag 默认 3.0；keyword 默认 1.0，为标题关键词倍率）；
+# - [source_defaults]：标签与标题都没有强信号时按来源兜底（缺省合并内置默认）；
+# - [fallback]：来源未配置且无信号时的最终兜底分类。
+#
+# 兼容：旧的 scripts/tech_radar/taxonomy.toml（[[categories]] 数组格式）仍可加载，
+# 规则回退到内置默认；环境变量 TECH_RADAR_RULES（兼容 TECH_RADAR_TAXONOMY）
+# 与 [report].rules_file（兼容 taxonomy_file）可覆盖本文件路径。
+
+[scoring]
+tag = 3.0
+keyword = 1.0
+
+[categories.ai_algorithm]
+label = "AI 算法方面最新进展"
+description = "模型、训练、推理、算法、论文与基准进展"
+priority = 80
+tags = [
+  "AI",
+  "人工智能",
+]
+keywords = [
+  "大模型",
+  "世界模型",
+  "多模态",
+  "transformer",
+  "diffusion",
+  "llm",
+  "large language model",
+  "foundation model",
+  "机器学习",
+  "深度学习",
+  "强化学习",
+  "rlhf",
+  "dpo",
+  "预训练",
+  "微调",
+  "推理",
+  "训练",
+  "benchmark",
+  "论文",
+  "算法",
+  "具身",
+  "机器人",
+  "生成式",
+  "gpt",
+  "chatgpt",
+  "claude",
+  "gemini",
+  "qwen",
+  "deepseek",
+  "llama",
+  "mistral",
+  "grok",
+  "kimi",
+]
+
+[categories.ai_agent]
+label = "AI Agent 方面最新进展"
+description = "智能体、Agent 框架、工具调用、MCP 与自主任务"
+priority = 100
+tags = []
+keywords = [
+  "ai agent",
+  "ai agents",
+  "agentic",
+  "multi-agent",
+  "multi agent",
+  "智能体",
+  "mcp",
+  "model context protocol",
+  "tool use",
+  "tool calling",
+  "function calling",
+  "computer use",
+  "browser agent",
+  "coding agent",
+  "agent framework",
+  "autonomous agent",
+  "agents",
+  "agent",
+]
+
+[categories.other_tech]
+label = "其他技术方面最新进展"
+description = "编程、框架、数据库、基础设施、安全、硬件与开发工具"
+priority = 50
+tags = [
+  "TypeScript",
+  "Python",
+  "Rust",
+  "Ruby",
+  "C++",
+  "Go",
+  "JavaScript",
+  "前端",
+  "后端",
+  "开发工具",
+  "open_source_open_platform",
+  "Android",
+  "iOS",
+  "github",
+]
+keywords = [
+  "开源",
+  "框架",
+  "数据库",
+  "编程",
+  "代码",
+  "漏洞",
+  "服务器",
+  "芯片",
+  "浏览器",
+  "linux",
+  "api",
+  "sdk",
+  "flutter",
+  "android",
+  "ios",
+  "typescript",
+  "python",
+  "rust",
+  "golang",
+  "javascript",
+  "前端",
+  "后端",
+  "开发工具",
+  "内存",
+  "编译器",
+  "容器",
+  "kubernetes",
+  "docker",
+]
+
+[categories.other_industry]
+label = "其他业界方面最新进展"
+description = "公司、融资、并购、人事、监管、产品发布与市场"
+priority = 40
+tags = [
+  "TMT 公司",
+  "TMT 人物",
+  "消费",
+  "地产",
+  "汽车",
+  "医药",
+  "新能源车",
+  "储能",
+  "电子",
+  "企业",
+  "科技",
+  "国内",
+]
+keywords = [
+  "融资",
+  "收购",
+  "并购",
+  "裁员",
+  "辞职",
+  "离职",
+  "ceo",
+  "重组",
+  "startup",
+  "company",
+  "companies",
+  "founder",
+  "staff",
+  "invoice",
+  "business",
+  "customer",
+  "公司",
+  "企业",
+  "创业",
+]
+
+[categories.finance]
+label = "财经"
+description = "宏观经济、金融市场、央行政策、股票/债券/外汇/商品与资本运作"
+priority = 70
+tags = [
+  "财经",
+  "美股",
+  "股市",
+  "债市",
+  "商品",
+  "外汇",
+  "房地产",
+  "百城价格指数",
+  "新建住宅",
+  "二手住宅",
+  "北交所",
+  "研报",
+  "全球市场",
+]
+keywords = [
+  "美股",
+  "股市",
+  "a股",
+  "港股",
+  "债市",
+  "债券",
+  "美联储",
+  "加息",
+  "降息",
+  "通胀",
+  "cpi",
+  "ppi",
+  "gdp",
+  "财报",
+  "股价",
+  "市值",
+  "估值",
+  "黄金",
+  "原油",
+  "商品",
+  "期货",
+  "汇率",
+  "外汇",
+  "人民币",
+  "比特币",
+  "加密货币",
+  "基金",
+  "券商",
+  "银行",
+  "楼市",
+  "房价",
+  "房地产",
+  "ipo",
+  "上市",
+  "标普",
+  "纳指",
+  "道指",
+  "关税",
+  "财政",
+  "stock",
+  "stocks",
+  "trades",
+]
+
+[source_defaults]
+ai_index = "ai_algorithm"
+cool_papers = "ai_algorithm"
+modelscope_papers = "ai_algorithm"
+huggingface_papers = "ai_algorithm"
+github_trending = "other_tech"
+juejin = "other_tech"
+hacker_news = "other_tech"
+product_hunt = "other_industry"
+zhihu = "other_industry"
+wallstreetcn = "finance"
+cls = "finance"
+ifeng = "finance"
+cih_index = "finance"
+yiche = "finance"
+
+[fallback]
+category = "other_industry"

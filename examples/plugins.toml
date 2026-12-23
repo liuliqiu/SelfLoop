@@ -7,7 +7,8 @@
 # 白名单：只启用列出的插件（不写则按各插件清单 enabled 默认）。
 # enabled = ["automation", "review", "capture", "assistant", "example"]
 # 黑名单：禁用指定插件（优先级见 docs/plugins.md）。
-disabled = ["garmin", "visuals", "tech-radar", "link-proxy", "health-review"]
+disabled = ["garmin", "visuals", "radar", "link-proxy", "health-review"]
+# 旧插件键 tech-radar 仍作为 radar 的兼容别名读取
 
 # 也可按插件覆盖配置：
 # [plugins.example]

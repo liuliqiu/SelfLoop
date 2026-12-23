@@ -73,7 +73,8 @@ src/task_center/
 └── triggers/            # 后续：cron/interval/condition
 
 scripts/                 # 独立辅助工具：技术雷达抓取/周报（不进入服务进程）
-tech-radar.toml          # 技术雷达路径/抓取/分类/代理配置
+tech-radar.toml          # 技术雷达路径/抓取/代理与规则文件入口配置
+radar.toml                # 雷达分类与分类规则单文件配置（tags/keywords/source_defaults/fallback/scoring）
 tech-radar.local.toml    # 本机覆盖（忽略）；SSH 隧道参数
 .env                     # 本机环境（忽略）；代理开关/地址、Task Center URL
 ```

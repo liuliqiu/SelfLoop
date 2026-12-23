@@ -118,6 +118,7 @@ def render_process_markdown(trace: ReportTrace) -> str:
             "---: | ---: | --- |",
         ]
     )
+    rules = trace.taxonomy.effective_rules()
     for category in trace.categories:
         distribution = (
             ", ".join(
@@ -128,8 +129,8 @@ def render_process_markdown(trace: ReportTrace) -> str:
         )
         lines.append(
             f"| {escape_md(category.label)} | `{category.key}` | {category.priority} | "
-            f"{len(topic_rules.TAG_RULES.get(category.key, {}))} | "
-            f"{len(topic_rules.TITLE_RULES.get(category.key, {}))} | "
+            f"{len(rules.tag_rules.get(category.key, {}))} | "
+            f"{len(rules.title_rules.get(category.key, {}))} | "
             f"{category.candidate_count} | {category.new_count} | "
             f"{category.progress_count} | {category.repeat_count} | "
             f"{category.suppressed_count} | {category.selected_count} | "
@@ -375,6 +376,7 @@ def render_process_markdown(trace: ReportTrace) -> str:
 def process_to_dict(trace: ReportTrace) -> dict[str, Any]:
     settings = trace.settings
     tz = settings.tz
+    rules = trace.taxonomy.effective_rules()
     return {
         "report_version": 2,
         "week": trace.week,
@@ -399,6 +401,7 @@ def process_to_dict(trace: ReportTrace) -> dict[str, Any]:
             "output_dir": str(trace.output_dir or settings.output_dir),
             "database": str(settings.database_path),
             "taxonomy_file": str(settings.taxonomy_file),
+            "rules_file": str(settings.rules_file or settings.taxonomy_file),
             "timeout_seconds": settings.timeout_seconds,
             "retries": settings.retries,
             "delay_seconds": settings.delay_seconds,
@@ -423,18 +426,18 @@ def process_to_dict(trace: ReportTrace) -> dict[str, Any]:
                     "label": category.label,
                     "description": category.description,
                     "priority": category.priority,
-                    "tag_rules": _rule_list(topic_rules.TAG_RULES.get(category.key, {})),
-                    "title_rules": _rule_list(topic_rules.TITLE_RULES.get(category.key, {})),
+                    "tag_rules": _rule_list(rules.tag_rules.get(category.key, {})),
+                    "title_rules": _rule_list(rules.title_rules.get(category.key, {})),
                 }
                 for category in trace.taxonomy.categories
             ],
             "rules": {
                 "version": topic_rules.RULES_VERSION,
                 "ignored_tags": sorted(topic_rules.IGNORED_TAGS),
-                "source_defaults": topic_rules.SOURCE_DEFAULTS,
-                "default_fallback_category": topic_rules.DEFAULT_FALLBACK_CATEGORY,
-                "product_hunt_category": topic_rules.PRODUCT_HUNT_CATEGORY,
-                "ai_index_default": topic_rules.AI_INDEX_DEFAULT_CATEGORY,
+                "source_defaults": rules.source_defaults,
+                "default_fallback_category": rules.fallback_category,
+                "product_hunt_category": rules.product_hunt_category,
+                "ai_index_default": rules.ai_index_default_category,
                 "ai_index_default_weight": topic_rules.AI_INDEX_DEFAULT_WEIGHT,
                 "agent_tag_hints": list(topic_rules.AGENT_TAG_HINTS),
                 "agent_exclude_terms": list(topic_rules.AGENT_EXCLUDE_TERMS),
