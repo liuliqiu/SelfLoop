@@ -33,6 +33,7 @@ from task_center.api.pages import form_text as _form_text
 from task_center.api.period_routes import router as period_router
 from task_center.api.route_utils import iter_effective_routes
 from task_center.api.routes import router as api_router
+from task_center.api.settings_accounts import create_router as create_settings_accounts_router
 from task_center.api.state import AppState, uptime
 from task_center.config import Config
 from task_center.errors import AppError, ForbiddenError, NotFoundError
@@ -333,6 +334,7 @@ def create_app(config: Config) -> FastAPI:
     app.include_router(collab_router)
     app.include_router(period_router)
     app.include_router(ai_workflow_router)
+    app.include_router(create_settings_accounts_router(templates))
     # Load enabled plugins when the app is constructed so their API routes and
     # other contributions are available to TestClient/ASGI clients immediately.
     plugin_runtime = PluginRuntime(config, app=app)

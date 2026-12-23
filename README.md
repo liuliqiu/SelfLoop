@@ -3,7 +3,7 @@
 SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、自托管的「周期复盘 + 自动化执行 + AI 原生工作流」中心。把通用的「周期 → 意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」内核与个人/集成功能（Garmin 健康/跑步、技术雷达、可视化出图等）通过插件 SPI 与贡献点解耦；AI 作为默认引擎接入闭环，但未配置或关闭时不外发、不阻塞人工流程。
 
 - **当前版本**：`v0.5.0`（包发行名 `task-center`、Python 模块 `task_center`、CLI `task-center`、URL 路径与配置键保持兼容，**不重命名**）。
-- **测试**：当前 **854 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
+- **测试**：当前 **873 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
 - **许可证**：MIT（见 [LICENSE](LICENSE) 与 [docs/open-source-scope.md](docs/open-source-scope.md)）。
 - **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-007`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)），插件见 [docs/plugins.md](docs/plugins.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
 - **旧名兼容**：旧 Task Center 的包名/CLI `task-center`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
@@ -32,7 +32,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 
 - 领域模型（schema v10）：`periods`（`week`/`month`/`quarter`/`year`/`multi_year`）、`reviews`（四栏 + `intent` + `next_steps`，状态 `draft|confirmed|skipped`，人写字段与 `ai_meta` 分离）、`captures`（收件箱：来源/链接/文件/手动等，状态 `inbox|linked|archived`）、`evidence`（挂到复盘角色并保存文本快照）、`plan_items`、`boundary_decisions`（跨月周 `prev/next` 归属、可审计历史）。
 - 上卷：覆盖率/缺口/过期标记/父草稿；只汇总已确认子复盘，不覆盖人工内容；`multi_year` 只含完整年份并标记未完整覆盖。
-- UI：`/periods` 周期中心（本周期/时间线/补课/周计划/周总结 Tab；`/periods` 首页含本周卡片、快速捕获、Intent/收件箱/证据、AI 预备与待办；`/periods/{kind}/{key}` 复盘页四栏、证据、计划项、陪练、上卷；`/periods/calendar` 时间线含周/月/季/年周期列表与覆盖缺口；`/periods/catchup` 补课批量预备/确认/跳过，`skipped` 不惩罚）、`/capture` 收件箱（筛选、编辑、归档、关联周期、转证据、AI 分类建议）、`/settings` 设置中心（admin only，插件贡献设置 Tab；review 插件贡献「周期」Tab `/settings/periods`：多年块新建/删除、边界归属决定、复盘节奏只读展示）。
+- UI：`/periods` 周期中心（本周期/时间线/补课/周计划/周总结 Tab；`/periods` 首页含本周卡片、快速捕获、Intent/收件箱/证据、AI 预备与待办；`/periods/{kind}/{key}` 复盘页四栏、证据、计划项、陪练、上卷；`/periods/calendar` 时间线含周/月/季/年周期列表与覆盖缺口；`/periods/catchup` 补课批量预备/确认/跳过，`skipped` 不惩罚）、`/capture` 收件箱（筛选、编辑、归档、关联周期、转证据、AI 分类建议）、`/settings` 设置中心（admin only；核心 Tab：设置 `/settings`、插件 `/settings/plugins`、账号 `/settings/accounts`，另有插件贡献设置 Tab，如 review 插件的「周期」Tab `/settings/periods`：多年块新建/删除、边界归属决定、复盘节奏只读展示）。「插件」Tab 支持插件列表/详情与启用/禁用热生效（默认全部禁用，无批量开启）。「账号」Tab（仅 admin）列出所有人类与智能体账号（名称/类型/角色/状态/创建者/创建时间）及其 API token（名称、ID、状态、创建时间、最后使用；不显示哈希与明文）：可创建人类账号（admin/member）与智能体（AI 账号，必须指定人类创建者，可选同时生成 token）；可重置人类账号密码（重置后该账号旧 session 立即失效；重置当前登录 admin 自己密码会回到登录页重新登录）；可为任意账号创建 token 与撤销 token。**token 明文只在创建时的本次响应页面显示一次**，不写入 URL/日志/数据库（库中只存 SHA-256 哈希），再次访问页面不再显示。模型/插件配置 Tab 尚未实现。
 - 旧 `/planner`、`/summaries` 与旧 `planner_*` 表保持兼容，由 `services/period_migration.py` 提供只读 dry-run 与幂等适配（`POST /api/v1/periods/adapt-legacy`）。
 
 ### AI Gateway 与 AI 工作流（P4A/P4B）
@@ -293,7 +293,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 
 ```bash
 uv sync --all-groups
-uv run pytest -q                 # 当前 854 tests（含架构守卫与仓库卫生测试）
+uv run pytest -q                 # 当前 873 tests（含架构守卫与仓库卫生测试）
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src scripts

@@ -1,0 +1,184 @@
+{% extends "base.html" %}
+{% block title %}设置 · 账号 · Task Center{% endblock %}
+{% block heading %}设置 · 账号{% endblock %}
+{% block content %}
+{% include "settings_tabs.html" %}
+{% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+{% if notice %}<div class="alert warn">{{ notice }}</div>{% endif %}
+
+{% if new_token %}
+<section class="panel" id="new-token" data-new-token>
+  <div class="panel-head">
+    <h2>新 token（仅显示一次）</h2>
+    <span class="badge status-warn">{{ new_token_user }}{% if new_token_name %} · {{ new_token_name }}{% endif %}</span>
+  </div>
+  <p class="mono small" data-token-plaintext>{{ new_token }}</p>
+  <p class="muted small">请立即保存；离开本页后无法再次查看明文，库中只存哈希。</p>
+</section>
+{% endif %}
+
+<section class="panel" id="create-human">
+  <div class="panel-head">
+    <h2>创建人类账号</h2>
+    <span class="muted small">首个人类账号自动成为 admin</span>
+  </div>
+  <form method="post" action="/settings/accounts" class="form-grid accounts-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="field">
+      <label for="human-name">用户名</label>
+      <input id="human-name" type="text" name="name" required maxlength="128" placeholder="例如 alice">
+    </div>
+    <div class="field">
+      <label for="human-password">密码</label>
+      <input id="human-password" type="password" name="password" required autocomplete="new-password">
+    </div>
+    <div class="field">
+      <label for="human-role">角色</label>
+      <select id="human-role" name="role">
+        {% for role in human_roles %}
+        <option value="{{ role }}" {{ 'selected' if role == 'member' else '' }}>{{ role }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label>&nbsp;</label>
+      <button class="btn primary" type="submit">创建人类账号</button>
+    </div>
+  </form>
+</section>
+
+<section class="panel" id="create-agent">
+  <div class="panel-head">
+    <h2>创建智能体（AI 账号）</h2>
+    <span class="muted small">智能体必须有一个人创建者（人类账号），以 token 访问自己的空间</span>
+  </div>
+  <form method="post" action="/settings/accounts/agents" class="form-grid accounts-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="field">
+      <label for="agent-name">智能体名称</label>
+      <input id="agent-name" type="text" name="name" required maxlength="128" placeholder="例如 research-ai">
+    </div>
+    <div class="field">
+      <label for="agent-creator">创建者（人类账号）</label>
+      <select id="agent-creator" name="created_by" required>
+        {% for human in human_accounts %}
+        <option value="{{ human.id }}" {{ 'selected' if human.id == default_creator else '' }}>{{ human.name }}（{{ human.role }}）</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="agent-token-name">同时生成 token 标签（可选）</label>
+      <input id="agent-token-name" type="text" name="token_name" maxlength="128" placeholder="default">
+    </div>
+    <div class="field">
+      <label>&nbsp;</label>
+      <button class="btn primary" type="submit">创建智能体</button>
+    </div>
+  </form>
+</section>
+
+<section class="panel" id="accounts">
+  <div class="panel-head">
+    <div>
+      <h2>账号列表</h2>
+      <span class="muted small">共 {{ accounts|length }} 个账号（人类 + 智能体）；token 明文只显示一次</span>
+    </div>
+  </div>
+  {% if accounts %}
+  <table class="table compact accounts-table">
+    <thead>
+      <tr>
+        <th>名称</th>
+        <th>类型</th>
+        <th>角色</th>
+        <th>状态</th>
+        <th>创建者</th>
+        <th>创建时间</th>
+        <th>操作 / API tokens</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for user in accounts %}
+      <tr data-account-id="{{ user.id }}" data-account-type="{{ user.type }}">
+        <td>
+          <span class="strong">{{ user.name }}</span>
+          <div class="muted small mono">{{ user.id }}</div>
+        </td>
+        <td>
+          <span class="badge {{ 'status-running' if user.type == 'human' else 'status-success' }}">{{ user.type_label }}</span>
+        </td>
+        <td><span class="badge status-muted">{{ user.role }}</span></td>
+        <td><span class="badge {{ 'status-success' if user.status == 'active' else 'status-muted' }}">{{ user.status }}</span></td>
+        <td>{{ user.creator_label }}</td>
+        <td>{{ user.created_at|local }}</td>
+        <td>
+          {% if user.type == 'human' %}
+          <form method="post" action="/settings/accounts/{{ user.id }}/password" class="filter-bar password-form">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <label class="muted small">重置密码
+              <input type="password" name="new_password" required autocomplete="new-password" placeholder="新密码">
+            </label>
+            <button class="btn small ghost" type="submit">重置密码</button>
+          </form>
+          {% else %}
+          <span class="muted small">智能体不支持密码登录</span>
+          {% endif %}
+
+          <form method="post" action="/settings/accounts/{{ user.id }}/tokens" class="filter-bar token-form">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <label class="muted small">新建 token
+              <input type="text" name="name" required maxlength="128" placeholder="token 名称">
+            </label>
+            <button class="btn small primary" type="submit">创建 token</button>
+          </form>
+
+          {% if user.tokens %}
+          <table class="table compact tokens-table">
+            <thead>
+              <tr>
+                <th>token 名称</th>
+                <th>ID</th>
+                <th>状态</th>
+                <th>创建时间</th>
+                <th>最后使用</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for token in user.tokens %}
+              <tr data-token-id="{{ token.id }}" data-token-status="{{ token.status }}">
+                <td>{{ token.name }}</td>
+                <td class="mono small">{{ token.id }}</td>
+                <td><span class="badge {{ token.badge }}">{{ token.status_label }}</span></td>
+                <td>{{ token.created_at|local }}</td>
+                <td>{% if token.last_used_at %}{{ token.last_used_at|local }}{% else %}<span class="muted">—</span>{% endif %}</td>
+                <td>
+                  {% if token.status == 'active' %}
+                  <form method="post" action="/settings/accounts/tokens/{{ token.id }}/revoke">
+                    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                    <button class="btn small ghost" type="submit">撤销</button>
+                  </form>
+                  {% else %}
+                  <button class="btn small ghost" type="button" disabled>已撤销</button>
+                  {% endif %}
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+          {% else %}
+          <p class="muted small">暂无 API token</p>
+          {% endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="empty">
+    <h2>还没有账号</h2>
+    <p class="muted">使用上方表单创建人类账号或智能体。</p>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}
