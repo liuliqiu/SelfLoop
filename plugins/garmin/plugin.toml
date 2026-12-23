@@ -1,4 +1,4 @@
-# 个人/集成内置插件：Garmin 健康与跑步数据（默认启用）。
+# 个人/集成内置插件：Garmin 健康与跑步数据（默认禁用）。
 # 贡献 task-center health CLI（append / clean-markers / runs / register-fetch-task）
 # 与周总结健康 ReviewSectionProvider（garmin.health）；禁用/卸载后 health CLI
 # 消失、周总结不再显示健康/跑步动态行，核心服务仍可正常启动。
@@ -11,7 +11,7 @@ version = "0.1.0"
 api_version = "1"
 description = "Garmin 健康/跑步 CLI 与周总结健康区块（个人集成插件）"
 entrypoint = "plugin.py:Plugin"
-enabled = true
+enabled = false
 requires = []
 
 [plugin.capabilities]

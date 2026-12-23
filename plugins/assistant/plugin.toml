@@ -1,4 +1,4 @@
-# 一方内置插件：AI 助手插件壳（默认启用，不调用真实 AI）。
+# 一方内置插件：AI 助手插件壳（默认禁用，不调用真实 AI）。
 # P2D 仅提供占位页面 /assistant、导航入口与只读 info API；
 # P4A/P4B 将在此实现 AI Gateway / 助手对话与工具调用。
 # 进程内插件是受信任代码；capabilities 仅用于展示/审计，不是沙箱。
@@ -9,7 +9,7 @@ version = "0.1.0"
 api_version = "1"
 description = "AI 助手插件壳：占位页面 /assistant 与只读 info 路由（不调用真实 AI）"
 entrypoint = "plugin.py:Plugin"
-enabled = true
+enabled = false
 requires = []
 
 [plugin.capabilities]

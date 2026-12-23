@@ -1,5 +1,7 @@
 <nav class="tabs settings-tabs" aria-label="设置分区">
-  <a class="tab {{ 'active' if active_settings_href == '/settings' else '' }}" href="/settings">设置</a>
+  <a class="tab {{ 'active' if active_settings_href == '/settings' else '' }}" href="/settings"
+     data-settings-tab="设置">设置</a>
+  <a class="tab {{ 'active' if active_settings_href == '/settings/plugins' else '' }}" href="/settings/plugins" data-settings-tab="插件" title="插件管理">插件</a>
   {% for entry in plugin_settings_entries %}
   <a class="tab {{ 'active' if entry.href and entry.href == active_settings_href else '' }}"
      href="{{ entry.href or '#' }}" data-settings-tab="{{ entry.title }}"

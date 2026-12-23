@@ -17,7 +17,7 @@ from typer.testing import CliRunner
 
 import task_center.cli.main as cli
 from auth_helpers import authed_client
-from plugin_helpers import REPO_PLUGINS_DIR, copy_bundled_plugin
+from plugin_helpers import REPO_PLUGINS_DIR, copy_bundled_plugin, enable_bundled_plugins
 from task_center.api.app import create_app
 from task_center.config import init_project, load_config
 from task_center.plugin_runtime import PluginRuntime
@@ -33,6 +33,7 @@ SRC = Path(__file__).resolve().parents[2] / "src" / "task_center"
 def _copy_defaults(root: Path) -> None:
     for plugin_id in DEFAULT_PLUGINS:
         copy_bundled_plugin(root, plugin_id)
+    enable_bundled_plugins(root, *DEFAULT_PLUGINS)
 
 
 def _disabled(config, *plugin_ids: str):
@@ -61,14 +62,15 @@ def _imported_modules(path: Path) -> set[str]:
     return modules
 
 
-def test_personal_manifests_discovered_and_default_enabled() -> None:
+def test_personal_manifests_discovered_and_default_disabled() -> None:
     registry = PluginRegistry(plugins_dir=REPO_PLUGINS_DIR)
     records = {record.id: record for record in registry.discover(entry_points=[])}
     assert registry.errors() == {}
     for plugin_id in PERSONAL_PLUGINS:
         assert plugin_id in records, plugin_id
         assert records[plugin_id].manifest is not None
-        assert records[plugin_id].status != STATUS_DISABLED, plugin_id
+        assert records[plugin_id].manifest.enabled is False, plugin_id
+        assert records[plugin_id].status == STATUS_DISABLED, plugin_id
     assert records["garmin"].manifest.capabilities.get("ui") is False
     assert records["visuals"].manifest.capabilities.get("ui") is True
     assert records["tech-radar"].manifest.capabilities.get("ui") is True
@@ -226,6 +228,7 @@ async def test_personal_plugins_failure_isolation(tmp_path: Path) -> None:
     plugins_dir = tmp_path / "plugins"
     copy_bundled_plugin(tmp_path, "garmin")
     copy_bundled_plugin(tmp_path, "tech-radar")
+    enable_bundled_plugins(tmp_path, "garmin", "tech-radar")
     broken = plugins_dir / "broken"
     broken.mkdir(parents=True)
     (broken / "plugin.toml").write_text(

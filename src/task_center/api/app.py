@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import urllib.parse
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from time import monotonic
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, File, Request, UploadFile
@@ -30,12 +31,17 @@ from task_center.api.pages import build_context
 from task_center.api.pages import create_templates as _create_templates
 from task_center.api.pages import form_text as _form_text
 from task_center.api.period_routes import router as period_router
+from task_center.api.route_utils import iter_effective_routes
 from task_center.api.routes import router as api_router
 from task_center.api.state import AppState, uptime
 from task_center.config import Config
-from task_center.errors import AppError, ForbiddenError
+from task_center.errors import AppError, ForbiddenError, NotFoundError
 from task_center.executor.manager import ExecutorManager
-from task_center.plugin_runtime import PluginRuntime
+from task_center.plugin_runtime import (
+    PluginActionError,
+    PluginNotFoundError,
+    PluginRuntime,
+)
 from task_center.scheduler.manager import SchedulerManager
 from task_center.services import (
     access,
@@ -58,6 +64,31 @@ STATIC_DIR = WEB_DIR / "static"
 
 PUBLIC_EXACT_PATHS = {"/health", "/login"}
 PUBLIC_PREFIXES = ("/static/",)
+
+SETTINGS_PLUGINS_HREF = "/settings/plugins"
+
+
+def _settings_plugin_status_label(record: Any) -> str:
+    if record.status == "error":
+        return "加载错误"
+    if record.loaded:
+        return "已启用（已加载）"
+    if record.status == "enabled":
+        return "已启用（仅元数据）"
+    if record.status == "disabled":
+        return "已禁用"
+    return str(record.status)
+
+
+def _plugin_requirement_issues(records: list[Any]) -> list[str]:
+    """Summarize dependency conflicts visible in the current registry."""
+
+    issues: list[str] = []
+    for record in records:
+        if record.error:
+            issues.append(f"{record.id}: {record.error}")
+    return issues
+
 
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
@@ -312,11 +343,41 @@ def create_app(config: Config) -> FastAPI:
         logger.warning("插件加载异常（已隔离）", exc_info=True)
 
     # Only install the kernel fallback dashboard when no plugin registered "/".
-    if not any(getattr(route, "path", None) == "/" for route in app.router.routes):
+    # It is re-created by ``ensure_kernel_dashboard`` when a plugin owning "/"
+    # (automation) is hot-disabled at runtime and removed when hot-enabled.
+    def ensure_kernel_dashboard() -> None:
+        existing = getattr(app.state, "kernel_dashboard_route", None)
+        plugin_dashboard = False
+        for route in iter_effective_routes(app.router.routes):
+            original = getattr(route, "original_route", route)
+            if route is existing or original is existing:
+                continue
+            if getattr(route, "path", None) != "/":
+                continue
+            if "GET" in (getattr(route, "methods", None) or set()):
+                plugin_dashboard = True
+                break
+        if plugin_dashboard:
+            if existing is not None:
+                with contextlib.suppress(ValueError):
+                    app.router.routes.remove(existing)
+                app.state.kernel_dashboard_route = None
+            return
+        if existing is not None and existing in app.router.routes:
+            return
 
         @app.get("/")
         async def dashboard(request: Request) -> Response:
             return templates.TemplateResponse(request, "home.html", _context(request, "dashboard"))
+
+        app.state.kernel_dashboard_route = app.router.routes[-1]
+        # ``@app.get`` marks the router changed; included routers cache
+        # effective route contexts by router version, so the next
+        # ``effective_route_contexts`` call sees the fresh kernel route.
+
+    app.state.kernel_dashboard_route = None
+    app.state.ensure_kernel_dashboard = ensure_kernel_dashboard
+    ensure_kernel_dashboard()
 
     # P3B: add the current-week card to "/" when the review plugin is loaded.
     from task_center.api.week_card import install_week_card
@@ -376,6 +437,10 @@ def create_app(config: Config) -> FastAPI:
         request.state.current_user = user
         request.state.csrf_token = csrf_token
         request.state.auth_via = auth_via
+        if method == "GET" and path == "/" and user is not None:
+            from task_center.api.week_card import populate_week_card
+
+            await populate_week_card(request)
 
         public = _is_public_path(path)
         if not public and user is None:
@@ -586,6 +651,121 @@ def create_app(config: Config) -> FastAPI:
             request,
             "settings.html",
             _context(request, "settings", active_settings_href="/settings"),
+        )
+
+    def _require_admin(request: Request) -> Any:
+        actor = get_current_user(request)
+        if not actor.is_admin:
+            raise ForbiddenError("仅管理员可访问设置", code="admin_required")
+        return actor
+
+    def _plugin_runtime_for_settings(request: Request) -> PluginRuntime:
+        runtime = getattr(request.app.state, "plugin_runtime", None)
+        if runtime is None:
+            raise NotFoundError("插件运行时不可用", code="not_found")
+        return cast(PluginRuntime, runtime)
+
+    def _settings_plugins_context(
+        request: Request,
+        *,
+        error: str = "",
+        warn: str = "",
+        notice: str = "",
+    ) -> dict[str, Any]:
+        runtime = _plugin_runtime_for_settings(request)
+        records = runtime.list()
+        rows: list[dict[str, Any]] = []
+        for record in records:
+            data = record.to_dict()
+            data["status_label"] = _settings_plugin_status_label(record)
+            data["loaded"] = runtime.is_loaded(record.id) or record.loaded
+            data["manifest"] = record.manifest.to_dict() if record.manifest is not None else None
+            rows.append(data)
+        return {
+            "plugin_rows": rows,
+            "plugin_issues": _plugin_requirement_issues(records),
+            "error": error or request.query_params.get("error", ""),
+            "warn": warn or request.query_params.get("warn", ""),
+            "notice": notice or request.query_params.get("notice", ""),
+        }
+
+    @app.get("/settings/plugins")
+    async def settings_plugins_page(request: Request) -> Response:
+        _require_admin(request)
+        context = _settings_plugins_context(request)
+        return templates.TemplateResponse(
+            request,
+            "settings_plugins.html",
+            _context(
+                request,
+                "settings",
+                active_settings_href=SETTINGS_PLUGINS_HREF,
+                **context,
+            ),
+        )
+
+    @app.get("/settings/plugins/{plugin_id}")
+    async def settings_plugin_detail_page(request: Request, plugin_id: str) -> Response:
+        _require_admin(request)
+        runtime = _plugin_runtime_for_settings(request)
+        record = runtime.get(plugin_id)
+        if record is None or record.manifest is None:
+            raise NotFoundError(f"未找到插件: {plugin_id}", code="plugin_not_found")
+        data = record.to_dict()
+        data["status_label"] = _settings_plugin_status_label(record)
+        data["loaded"] = runtime.is_loaded(plugin_id) or record.loaded
+        return templates.TemplateResponse(
+            request,
+            "settings_plugin_detail.html",
+            _context(
+                request,
+                "settings",
+                active_settings_href=SETTINGS_PLUGINS_HREF,
+                plugin=data,
+                manifest=record.manifest.to_dict(),
+                contributions=runtime.contributions(),
+            ),
+        )
+
+    @app.post("/settings/plugins/{plugin_id}/enable")
+    async def settings_plugin_enable(request: Request, plugin_id: str) -> Response:
+        _require_admin(request)
+        runtime = _plugin_runtime_for_settings(request)
+        try:
+            record = runtime.enable_plugin(plugin_id)
+        except PluginNotFoundError as exc:
+            raise NotFoundError(f"未找到插件: {plugin_id}", code="plugin_not_found") from exc
+        except PluginActionError as exc:
+            return RedirectResponse(
+                f"{SETTINGS_PLUGINS_HREF}?error={quote(str(exc))}", status_code=303
+            )
+        if record.status == "error":
+            return RedirectResponse(
+                f"{SETTINGS_PLUGINS_HREF}?error={quote(record.error or '插件加载失败')}",
+                status_code=303,
+            )
+        return RedirectResponse(
+            f"{SETTINGS_PLUGINS_HREF}?notice={quote(f'已启用插件 {plugin_id}')}",
+            status_code=303,
+        )
+
+    @app.post("/settings/plugins/{plugin_id}/disable")
+    async def settings_plugin_disable(request: Request, plugin_id: str) -> Response:
+        _require_admin(request)
+        runtime = _plugin_runtime_for_settings(request)
+        try:
+            affected = runtime.disable_plugin(plugin_id)
+        except PluginNotFoundError as exc:
+            raise NotFoundError(f"未找到插件: {plugin_id}", code="plugin_not_found") from exc
+        dependents = [item for item in affected if item != plugin_id]
+        if dependents:
+            message = f"已禁用插件 {plugin_id}；同时禁用受依赖影响的插件: {', '.join(dependents)}"
+            return RedirectResponse(
+                f"{SETTINGS_PLUGINS_HREF}?warn={quote(message)}", status_code=303
+            )
+        return RedirectResponse(
+            f"{SETTINGS_PLUGINS_HREF}?notice={quote(f'已禁用插件 {plugin_id}')}",
+            status_code=303,
         )
 
     @app.get("/uploads")

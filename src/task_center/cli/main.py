@@ -877,6 +877,7 @@ def plugin_list(
                     "errors": runtime.errors(),
                     "loaded": runtime.loaded_ids(),
                     "contributions": runtime.contributions(),
+                    "default_disabled_policy": True,
                 },
                 ensure_ascii=False,
             )
@@ -892,6 +893,10 @@ def plugin_list(
             f"{row['id']:<24} {row['version']:<10} {row['api_version']:<5} "
             f"{row['status']:<9} {row['source']:<12} {row['error'] or ''}".rstrip()
         )
+    typer.echo(
+        "默认禁用策略: 所有插件需显式启用（manifest 默认 enabled=false）；"
+        "服务中可在 设置 → 插件 热启停，或 task-center plugin enable <id>。"
+    )
 
 
 def _print_plugin_info(record: PluginRecord) -> None:
@@ -961,7 +966,10 @@ def plugin_enable(
     path = set_plugin_enabled(config, plugin_id, True)
     _invalidate_plugin_cli_cache()
     typer.echo(f"{plugin_id}: enabled")
-    typer.echo(f"提示: 已持久化到 {path}；重新启动服务/CLI 后生效")
+    typer.echo(
+        f"提示: 已持久化到 {path}；服务运行中可在 设置 → 插件 热启停；"
+        "CLI 新进程/服务重启按 plugins-state.json 生效"
+    )
     runtime2 = PluginRuntime(load_config(), register_globals=False)
     runtime2.load_all()
     updated = runtime2.get(plugin_id)
@@ -985,7 +993,10 @@ def plugin_disable(
     path = set_plugin_enabled(config, plugin_id, False)
     _invalidate_plugin_cli_cache()
     typer.echo(f"{plugin_id}: disabled")
-    typer.echo(f"提示: 已持久化到 {path}；重新启动服务/CLI 后生效")
+    typer.echo(
+        f"提示: 已持久化到 {path}；服务运行中可在 设置 → 插件 热启停；"
+        "CLI 新进程/服务重启按 plugins-state.json 生效"
+    )
 
 
 @app.command()
@@ -1051,6 +1062,10 @@ def doctor() -> None:
                 f"启用 {sum(1 for r in records if r.status == 'enabled')}，"
                 f"禁用 {len(disabled)}，错误 {len(failed)}）",
             )
+            typer.echo(
+                "插件策略: 默认全部禁用（manifest 默认 enabled=false）；"
+                "可在 设置 → 插件 热启用/禁用，或 task-center plugin enable <id>。"
+            )
             for record in records:
                 if record.loaded:
                     version = record.manifest.version if record.manifest else ""
@@ -1060,7 +1075,7 @@ def doctor() -> None:
             for record in disabled:
                 typer.echo(
                     f"[WARN] 插件 {record.id}: 已禁用"
-                    f"（可用 task-center plugin enable {record.id} 启用）"
+                    f"（在 设置 → 插件 或 task-center plugin enable {record.id} 启用）"
                 )
 
     ai = config.ai

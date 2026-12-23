@@ -1,11 +1,10 @@
 """Kernel-side injection of the current-week card into ``/`` pages (P3B).
 
 Automation owns ``GET /`` (its dashboard route).  When the ``review`` plugin is
-loaded, the kernel wraps that route so the request handler computes the
-current-week card and stores it on ``request.state.week_home``;
-``build_context`` picks it up for the template.  When ``review`` is disabled
-the dashboard renders exactly as before.  The card is also served at
-``/periods`` by the review plugin itself.
+loaded, the kernel computes the current-week card for ``GET /`` requests and
+stores it on ``request.state.week_home``; ``build_context`` picks it up for the
+template.  When ``review`` is disabled the dashboard renders exactly as before.
+The card is also served at ``/periods`` by the review plugin itself.
 """
 
 from __future__ import annotations
@@ -14,27 +13,18 @@ from typing import Any
 
 from fastapi import Request
 
+from task_center.api.route_utils import iter_effective_routes
 
-def install_week_card(app: Any) -> bool:
-    """Wrap the ``GET /`` endpoint to populate ``request.state.week_home``."""
-    runtime = getattr(app.state, "plugin_runtime", None)
-    if runtime is None or not runtime.is_loaded("review"):
-        return False
-    target_route = None
-    for route in app.router.routes:
-        if getattr(route, "path", None) == "/" and "GET" in getattr(route, "methods", set()):
-            target_route = route
-            break
-    if target_route is None:
-        return False
-    original = target_route.endpoint
-    if getattr(original, "_period_week_card_wrapped", False):
-        return True
 
-    async def wrapped(request: Request, *args: Any, **kwargs: Any) -> Any:
+async def populate_week_card(request: Request) -> None:
+    """Attach ``request.state.week_home`` for an authenticated ``GET /``."""
+
+    runtime = getattr(request.app.state, "plugin_runtime", None)
+    active = runtime is not None and runtime.is_loaded("review")
+    week_home: dict[str, Any] | None = None
+    if active:
         state = getattr(request.app.state, "tc", None)
         actor = getattr(request.state, "current_user", None)
-        week_home: dict[str, Any] | None = None
         if state is not None and actor is not None:
             owner_id = request.query_params.get("owner_id")
             try:
@@ -55,14 +45,25 @@ def install_week_card(app: Any) -> bool:
                 )
             except Exception:
                 week_home = None
-        request.state.week_home = week_home
-        return await original(request, *args, **kwargs)
+    request.state.week_home = week_home
 
-    wrapped._period_week_card_wrapped = True  # type: ignore[attr-defined]
-    wrapped.__name__ = getattr(original, "__name__", "dashboard")
-    wrapped.__doc__ = getattr(original, "__doc__", None)
-    target_route.endpoint = wrapped
-    dependant = getattr(target_route, "dependant", None)
-    if dependant is not None:
-        dependant.call = wrapped
-    return True
+
+def install_week_card(app: Any) -> bool:
+    """Compatibility hook retained for callers that used to wrap the route.
+
+    The week card is now populated per request by the kernel middleware (which
+    works for both direct routes and ``_IncludedRouter`` plugin routers).  This
+    function only reports whether the app has a plugin runtime and a ``GET /``
+    route, and remains idempotent/safe to call on hot enable/disable.
+    """
+
+    runtime = getattr(app.state, "plugin_runtime", None)
+    if runtime is None:
+        return False
+    has_home = any(
+        getattr(route, "path", None) == "/" and "GET" in (getattr(route, "methods", None) or set())
+        for route in iter_effective_routes(app.router.routes)
+    )
+    if not has_home:
+        return False
+    return bool(runtime.is_loaded("review"))

@@ -8,9 +8,9 @@ import pytest
 import pytest_asyncio
 
 from auth_helpers import ensure_admin, login
-from plugin_helpers import copy_bundled_plugin
+from plugin_helpers import DEFAULT_PLUGINS, copy_bundled_plugin
 from task_center.api.app import create_app
-from task_center.config import Config, HealthConfig, VisualsConfig
+from task_center.config import Config, HealthConfig, PluginsConfig, VisualsConfig
 from task_center.jobs import reset_job_handlers
 
 
@@ -25,18 +25,9 @@ def _reset_job_handler_registry():
 @pytest.fixture
 def config(tmp_path: Path) -> Config:
     root = tmp_path.resolve()
-    # Default test config mirrors default startup: all first-party default
-    # plugins are enabled (and discovered from <project_root>/plugins).
-    for plugin_id in (
-        "automation",
-        "review",
-        "capture",
-        "assistant",
-        "health-review",
-        "garmin",
-        "visuals",
-        "tech-radar",
-    ):
+    # Functional tests exercise the legacy behavior with first-party plugins
+    # explicitly enabled (the shipped default is all-disabled / opt-in).
+    for plugin_id in DEFAULT_PLUGINS:
         copy_bundled_plugin(root, plugin_id)
     return Config(
         project_root=root,
@@ -45,6 +36,7 @@ def config(tmp_path: Path) -> Config:
         database_path=root / "var" / "task-center.db",
         logs_dir=root / "var" / "logs",
         allowed_roots=(root, Path.home().resolve()),
+        plugins=PluginsConfig(enabled=DEFAULT_PLUGINS),
         max_parallel=2,
         max_queue=50,
         default_timeout=60,

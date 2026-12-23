@@ -1,5 +1,5 @@
 # 一方内置插件：自动化领域（scripts / tasks / runs / schedules）。
-# 默认启用；禁用/卸载后核心仍可启动，脚本/任务/运行页面与 API 返回 404，
+# 默认禁用；禁用/卸载后核心仍可启动，脚本/任务/运行页面与 API 返回 404，
 # 导航不显示脚本/任务/运行入口，调度器对 automation 定时安全报错不崩溃。
 # 进程内插件是受信任代码；capabilities 仅用于展示/审计，不是沙箱。
 [plugin]
@@ -9,7 +9,7 @@ version = "0.1.0"
 api_version = "1"
 description = "脚本、任务、运行记录与调度的服务入口/API/页面与 automation.argv JobHandler"
 entrypoint = "plugin.py:Plugin"
-enabled = true
+enabled = false
 requires = []
 
 [plugin.capabilities]

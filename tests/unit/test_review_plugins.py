@@ -10,12 +10,12 @@ from typer.testing import CliRunner
 
 import task_center.cli.main as cli
 from auth_helpers import authed_client
-from plugin_helpers import copy_bundled_plugin
+from plugin_helpers import copy_bundled_plugin, enable_bundled_plugins
 from task_center.api.app import create_app
-from task_center.config import init_project, load_config
+from task_center.config import PluginsConfig, init_project, load_config
 from task_center.jobs import get_job_handler, reset_job_handlers
 from task_center.plugin_runtime import PluginRuntime
-from task_center.plugins import STATUS_DISABLED, PluginRegistry
+from task_center.plugins import STATUS_DISABLED, STATUS_ENABLED, PluginRegistry
 
 DEFAULT_PLUGINS = (
     "automation",
@@ -32,6 +32,7 @@ DEFAULT_PLUGINS = (
 def _copy_defaults(root: Path) -> None:
     for plugin_id in DEFAULT_PLUGINS:
         copy_bundled_plugin(root, plugin_id)
+    enable_bundled_plugins(root, *DEFAULT_PLUGINS)
 
 
 def _disabled(config, *plugin_ids: str):
@@ -46,7 +47,7 @@ def _cli_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     return load_config()
 
 
-def test_builtin_manifests_discovered_and_default_enabled() -> None:
+def test_builtin_manifests_discovered_and_default_disabled() -> None:
     from plugin_helpers import REPO_PLUGINS_DIR
 
     registry = PluginRegistry(plugins_dir=REPO_PLUGINS_DIR)
@@ -55,10 +56,21 @@ def test_builtin_manifests_discovered_and_default_enabled() -> None:
     for plugin_id in DEFAULT_PLUGINS:
         assert plugin_id in records, plugin_id
         assert records[plugin_id].manifest is not None
-        assert records[plugin_id].status != STATUS_DISABLED, plugin_id
+        # All bundled plugins are opt-in: manifest enabled = false -> disabled.
+        assert records[plugin_id].manifest.enabled is False, plugin_id
+        assert records[plugin_id].status == STATUS_DISABLED, plugin_id
     assert records["review"].manifest.capabilities.get("ui") is True
     assert records["capture"].manifest.capabilities.get("ui") is True
     assert records["assistant"].manifest.capabilities.get("ai") is True
+
+    # Explicit opt-in via [plugins] enabled whitelist restores the legacy set.
+    opted_in = PluginRegistry(
+        plugins_dir=REPO_PLUGINS_DIR,
+        config=PluginsConfig(enabled=DEFAULT_PLUGINS),
+    )
+    opted_records = {record.id: record for record in opted_in.discover(entry_points=[])}
+    for plugin_id in DEFAULT_PLUGINS:
+        assert opted_records[plugin_id].status == STATUS_ENABLED, plugin_id
 
 
 def test_review_capture_assistant_load_and_contribute(tmp_path: Path) -> None:

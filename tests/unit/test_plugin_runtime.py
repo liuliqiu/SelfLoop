@@ -15,7 +15,7 @@ from typer.testing import CliRunner
 
 import task_center.cli.main as cli
 from auth_helpers import ensure_admin, login
-from plugin_helpers import copy_bundled_plugin
+from plugin_helpers import copy_bundled_plugin, enable_bundled_plugins
 from task_center.api.app import create_app
 from task_center.config import init_project, load_config
 from task_center.jobs import get_job_handler, list_job_handlers, reset_job_handlers
@@ -118,11 +118,7 @@ def _config(tmp_path: Path, *, plugins_dir: Path | None = None) -> Any:
     config = load_config(config_path)
     if plugins_dir is None:
         plugins_dir = tmp_path / "plugins"
-    return replace(
-        config,
-        project_root=tmp_path,
-        plugins=replace(config.plugins, state_overrides={}),
-    ), plugins_dir
+    return replace(config, project_root=tmp_path), plugins_dir
 
 
 def test_runtime_loads_entries_and_exposes_contributions(tmp_path: Path) -> None:
@@ -632,6 +628,7 @@ def _plugin_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
     copy_bundled_plugin(tmp_path, "health-review")
     copy_bundled_plugin(tmp_path, "template")
     init_project(tmp_path)
+    enable_bundled_plugins(tmp_path, "health-review")
     monkeypatch.chdir(tmp_path)
     return load_config()
 
@@ -639,6 +636,7 @@ def _plugin_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 def test_bundled_health_plugin_loads_and_registers_provider(tmp_path: Path) -> None:
     plugins_dir = tmp_path / "plugins"
     copy_bundled_plugin(tmp_path, "health-review")
+    enable_bundled_plugins(tmp_path, "health-review")
     config, _ = _config(tmp_path)
     runtime = PluginRuntime(config, plugins_dir=plugins_dir)
     runtime.load_all()
@@ -666,6 +664,10 @@ def test_health_plugin_disable_degrades_and_enable_restores(tmp_path: Path) -> N
     _write_health(config)
     from dataclasses import replace as _replace
 
+    enabled_config = _replace(
+        config,
+        plugins=_replace(config.plugins, enabled=("health-review",)),
+    )
     disabled_config = _replace(
         config,
         plugins=_replace(config.plugins, disabled=("health-review",)),
@@ -685,10 +687,10 @@ def test_health_plugin_disable_degrades_and_enable_restores(tmp_path: Path) -> N
     runtime.unload_all()
 
     # Enabled again: provider registers and health lines return.
-    runtime2 = PluginRuntime(config, plugins_dir=plugins_dir)
+    runtime2 = PluginRuntime(enabled_config, plugins_dir=plugins_dir)
     runtime2.load_all()
     assert runtime2.is_loaded("health-review")
-    content2 = asyncio.run(_weekly_content(config))
+    content2 = asyncio.run(_weekly_content(enabled_config))
     assert "- 平均睡眠: 6h22（382 分钟）" in content2
     assert "- 跑步动态: 触地平衡 50.2%（左 50.2 / 右 49.8）" in content2
     runtime2.unload_all()
@@ -697,6 +699,7 @@ def test_health_plugin_disable_degrades_and_enable_restores(tmp_path: Path) -> N
 def test_plugin_failure_does_not_break_core_or_health_review(tmp_path: Path) -> None:
     plugins_dir = tmp_path / "plugins"
     copy_bundled_plugin(tmp_path, "health-review")
+    enable_bundled_plugins(tmp_path, "health-review")
     _write_plugin(plugins_dir, "broken", body="raise RuntimeError('broken plugin')\n")
     config, _ = _config(tmp_path)
     _write_health(config)
@@ -785,6 +788,7 @@ async def test_api_summary_generation_honors_health_plugin_disable(
     config_path = init_project(tmp_path)
     copy_bundled_plugin(tmp_path, "health-review")
     copy_bundled_plugin(tmp_path, "review")
+    enable_bundled_plugins(tmp_path, "health-review", "review")
     monkeypatch.chdir(tmp_path)
 
     def _app_config() -> Any:
