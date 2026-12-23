@@ -74,7 +74,7 @@ async def create_agent_token(
     actor = get_current_user(request)
     agent = await requests.get_agent(app.database, agent_id, actor=actor)
     if actor.type == "agent" and actor.id != agent.id:
-        raise ForbiddenError("无权为该空间创建 token", code="forbidden")
+        raise ForbiddenError("无权为该智能体创建 token", code="forbidden")
     record, plaintext = await auth.create_api_token(app.database, user=agent.id, name=payload.name)
     return {"token": record, "token_plaintext": plaintext}
 
@@ -140,7 +140,7 @@ async def my_requests(
     app = state(request)
     actor = get_current_user(request)
     if actor.type != "agent":
-        raise ForbiddenError("只有 AI 空间 token 可以访问 /me/requests", code="agent_only")
+        raise ForbiddenError("只有智能体（AI 账号）token 可以访问 /me/requests", code="agent_only")
     items = await requests.list_requests(app.database, actor=actor, box=box, status=status)
     return {"items": items, "total": len(items)}
 
@@ -150,7 +150,7 @@ async def my_request(request: Request, request_id: str) -> dict[str, object]:
     app = state(request)
     actor = get_current_user(request)
     if actor.type != "agent":
-        raise ForbiddenError("只有 AI 空间 token 可以访问 /me/requests", code="agent_only")
+        raise ForbiddenError("只有智能体（AI 账号）token 可以访问 /me/requests", code="agent_only")
     return await requests.get_request(app.database, request_id, actor=actor)
 
 
@@ -192,7 +192,9 @@ async def my_deliverables(request: Request) -> dict[str, object]:
     app = state(request)
     actor = get_current_user(request)
     if actor.type != "agent":
-        raise ForbiddenError("只有 AI 空间 token 可以访问 /me/deliverables", code="agent_only")
+        raise ForbiddenError(
+            "只有智能体（AI 账号）token 可以访问 /me/deliverables", code="agent_only"
+        )
     items = await requests.list_deliverables(app.database, actor=actor)
     return {"items": items, "total": len(items)}
 
@@ -202,7 +204,7 @@ async def my_activity(request: Request, week: str | None = None) -> dict[str, ob
     app = state(request)
     actor = get_current_user(request)
     if actor.type != "agent":
-        raise ForbiddenError("只有 AI 空间 token 可以访问 /me/activity", code="agent_only")
+        raise ForbiddenError("只有智能体（AI 账号）token 可以访问 /me/activity", code="agent_only")
     return await requests.agent_activity(
         app.database, app.config, actor=actor, agent_id=actor.id, week=week
     )

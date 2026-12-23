@@ -1,11 +1,12 @@
 {% extends "base.html" %}
-{% block title %}结果文件 · Task Center{% endblock %}
-{% block heading %}结果文件{% endblock %}
+{% block title %}文件中心 · Task Center{% endblock %}
+{% block heading %}文件中心{% endblock %}
 {% block actions %}
-  <a class="btn ghost" href="/uploads">上传 Markdown</a>
+  <a class="btn ghost" href="/uploads">上传</a>
   {% if 'tech-radar' in loaded_plugins %}<a class="btn ghost" href="/links">链接点击</a>{% endif %}
 {% endblock %}
 {% block content %}
+{% include "file_center_tabs.html" %}
 <section class="panel">
   <div class="panel-head">
     <h2>{{ data.root_name }}</h2>
@@ -23,7 +24,7 @@
   {% for warning in data.warnings %}<div class="alert warn">{{ warning }}</div>{% endfor %}
   {% if data.entries %}
   <table class="table">
-    <thead><tr><th>名称</th><th>类型</th><th>大小</th><th>修改时间</th></tr></thead>
+    <thead><tr><th>名称</th><th>来源</th><th>类型</th><th>大小</th><th>修改时间</th></tr></thead>
     <tbody>
     {% for entry in data.entries %}
       <tr>
@@ -34,7 +35,12 @@
             <a class="strong" href="/artifacts/view?path={{ entry.path|urlencode }}">{{ entry.name }}</a>
           {% endif %}
         </td>
-        <td>{{ '目录' if entry.kind == 'directory' else entry.suffix }}</td>
+        <td>
+          {% if entry.kind == 'directory' %}<span class="muted small">—</span>
+          {% elif entry.is_upload %}<span class="badge status-muted">上传</span>
+          {% else %}<span class="badge status-muted">结果目录</span>{% endif %}
+        </td>
+        <td>{{ '目录' if entry.kind == 'directory' else (entry.suffix or '文件') }}</td>
         <td>{{ entry.size|bytes if entry.kind == 'file' else '—' }}</td>
         <td>{{ entry.mtime|local }}</td>
       </tr>
@@ -43,8 +49,8 @@
   </table>
   {% else %}
   <div class="empty">
-    <p>这个目录还没有可查看的结果文件。</p>
-    <p class="muted small">支持 Markdown、JSON、文本、日志、CSV、HTML、XML；原始数据库和二进制文件不展示。</p>
+    <p>这个目录还没有可查看的文件。</p>
+    <p class="muted small">支持 Markdown、文档（txt/docx/xlsx/pptx/pdf/csv/json/html/xml）与结果目录内的文本预览；原始数据库和二进制文件不展示。</p>
   </div>
   {% endif %}
 </section>

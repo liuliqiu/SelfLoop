@@ -2,10 +2,11 @@
 {% block title %}投递 · Task Center{% endblock %}
 {% block heading %}投递{% endblock %}
 {% block actions %}
-  <a class="btn ghost" href="/agents">AI 空间</a>
+  <a class="btn ghost" href="/agents">智能体</a>
   <a class="btn ghost" href="/requests">我的请求</a>
 {% endblock %}
 {% block content %}
+{% include "agent_tabs.html" %}
 <p class="muted">投递 = 把数据复制一份到目标空间：副本独立可改、原件不动、单向不同步、不需要接收确认。要回传就再投一次（每次留一条 Delivery 记录）。</p>
 
 <section class="panel">

@@ -12,7 +12,7 @@
 | 捕获 | **Capture** | 捕获项：链接、文件、笔记、运行输出、健康数据、雷达条目等；保留来源、原始引用、发生时间；默认进收件箱，不要求当场分类。 |
 | 证据 | **Evidence** | 把 Capture / Artifact / Run / 健康 / 链接等挂到 Review 的某个角色（`input / output / change`）上；保存**文本快照**，避免后续修改失真。 |
 | 计划项 | **PlanItem** | 周期内的轻量计划项；可关联周期；状态 `open / done / partial / dropped`；不强制填写输入/输出/改变三元组；与自动化 `Task` 无强绑定。 |
-| 产出物 | **Artifact** | 产出物：文件/报告/Markdown；复用 artifacts/upload 能力；产出本身也是 Evidence。 |
+| 产出物 | **Artifact** | 产出物：文件/报告/Markdown；复用文件中心（`/artifacts`）与文档上传（`/uploads`）能力；产出本身也是 Evidence。 |
 | 执行记录 | **Run** | 一次自动化执行记录（argv/cwd/状态/日志/摘要/退出码）；现有模型保持不变；`run.finished` 可产 Evidence。 |
 | 边界决定 | **BoundaryDecision** | 上卷归属决定：记录父子周期对 + 归属位置（跨月周 `prev/next`，默认周一所在月；多年块长度 `3/4/5` 与锚点）+ 决定时间 + 依据 + 决定人；用户决定优先于默认；只影响上卷归属；可审计、可重算。见 ADR-003。 |
 | 上卷 | **Rollup** | 子周期 → 父周期（月/季/年/多年块）的汇总；计算覆盖率与缺口；只汇总已确认的子复盘；不静默覆盖人工编辑内容。 |
@@ -43,7 +43,7 @@
 | 工具 | **AITool** | AI 可调用的工具：JSON schema + handler + 读/写权限；读默认按归属开放，写需确认/显式授权。 |
 | 提示词提供方 | **PromptProvider** | 提供带 `id/version` 的提示词模板与变量；提示词是代码资产。 |
 | AI 标记 | **ai_generated** | 表示内容由 AI 生成的元数据（prompt id/version、model、时间、来源证据 ID）。 |
-| AI 每周活动 | **AI Weekly** | AI 账号的每周活动视图：这周接了什么请求、做了什么（Runs）、交付了什么（Deliverables/Deliveries）、还有什么没完成。**不新增表**，复用 Request/Run/Deliverable/Delivery 按 agent 账号聚合；展示形态待定，建议“复用周期/Review 视图 + AI 活动列表”。 |
+| AI 每周活动 | **AI Weekly** | 智能体（AI 账号）的每周活动视图：这周接了什么请求、做了什么（Runs）、交付了什么（Deliverables/Deliveries）、还有什么没完成。**不新增表**，复用 Request/Run/Deliverable/Delivery 按 agent 账号聚合；展示形态待定，建议“复用周期/Review 视图 + AI 活动列表”。 |
 
 ## 账号、空间与共享（简化版 v2）
 
@@ -53,8 +53,8 @@
 | 空间 | **Space** | 个人空间；**1 账号 = 1 空间**；默认私有、空间之间数据隔离。 |
 | 主人 | **Owner** | 数据主人（账号）；所有数据表带 `owner_id`（唯一主人）。 |
 | 操作者 | **Actor** | 本次操作的实际执行者（`actor_id`），用于审计；跨空间操作须记录。 |
-| 负责人/创建者 | **created_by** | 创建 AI 账号的人类账号；是其 AI 空间只读透明的唯一默认可见者（其他人类/ admin 不可读，除非收到副本或显式授权）。 |
-| 请求 | **Request** | 向 AI 空间投递的任务/请求：`from_owner`、`to_owner`、`instruction`、`attachments`、`status`（`pending → running → done/failed`）、`result_ref`。 |
+| 负责人/创建者 | **created_by** | 创建 AI 账号的人类账号；是其智能体（AI 账号）空间只读透明的唯一默认可见者（其他人类/ admin 不可读，除非收到副本或显式授权）。 |
+| 请求 | **Request** | 向智能体投递的任务/请求：`from_owner`、`to_owner`、`instruction`、`attachments`、`status`（`pending → running → done/failed`）、`result_ref`。 |
 | 交付物 | **Deliverable** | AI/空间产出的结果：`request_id`、`owner`（产出者/空间）、`type`、`data_ref`。 |
 | 投递 | **Delivery** | 唯一共享机制：把源数据复制一份投给目标账号空间；记录来源/投递人/时间/类型/origin/`source_ref`/`copy_ref`；副本独立单向、原件不动、不自动同步；无写回标记（要回传再投一次）；无需接收确认（收到即生效并记 Delivery）。 |
 | 投递副本 | **Delivery Copy** | 投递生成的数据副本，归接收者所有，可读可改；与原件无自动同步；修改不回流。 |

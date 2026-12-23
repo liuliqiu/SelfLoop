@@ -7,7 +7,8 @@
 {% block content %}
 {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
 {% include "period_tabs.html" %}
-{% if home and home.week is defined %}
+{% set rhythm = home.rhythm if home and home.rhythm is defined else {} %}
+{% if home and home.week is defined and home.week %}
 {% include "period_breadcrumb.html" %}
 
 <section class="panel period-card">
@@ -20,8 +21,8 @@
     </div>
     <div class="row">
       <span class="badge {{ home.status_class }}" data-review-status="{{ home.status }}">{{ home.status_label }}</span>
-      <span class="badge {{ 'status-warn' if home.rhythm.needs_attention else 'status-muted' }}"
-            data-rhythm-stage="{{ home.rhythm.stage }}">{{ home.rhythm.label }}</span>
+      <span class="badge {{ 'status-warn' if rhythm.needs_attention else 'status-muted' }}"
+            data-rhythm-stage="{{ rhythm.stage }}">{{ rhythm.label }}</span>
       {% if home.can_write %}
       <form method="post" action="{{ home.period_path }}/prepare{{ home.owner_query }}">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -42,7 +43,7 @@
       <a href="{{ home.review_href }}">复盘证据</a></div>
     <div class="stat-card"><span class="stat-label">复盘状态</span>
       <span class="strong">{{ home.status_label }}</span>
-      <span class="muted small">{{ home.rhythm.prepare_date }} 预备 · {{ home.rhythm.grace_until }} 宽限止</span>
+      <span class="muted small">{{ rhythm.prepare_date }} 预备 · {{ rhythm.grace_until }} 宽限止</span>
     </div>
   </div>
 </section>

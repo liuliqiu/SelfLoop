@@ -1,9 +1,9 @@
 {% extends "base.html" %}
-{% block title %}{{ artifact.name }} · 结果文件{% endblock %}
+{% block title %}{{ artifact.name }} · 文件中心{% endblock %}
 {% block heading %}{{ artifact.name }}{% endblock %}
 {% block actions %}
   <a class="btn ghost" href="/artifacts?path={{ artifact.parent|urlencode }}">返回目录</a>
-  <a class="btn ghost" href="/uploads">上传 Markdown</a>
+  <a class="btn ghost" href="/artifacts/download?path={{ artifact.path|urlencode }}">下载</a>
   {% if 'tech-radar' in loaded_plugins %}<a class="btn ghost" href="/links">链接点击</a>{% endif %}
 {% endblock %}
 {% block content %}
@@ -17,8 +17,13 @@
   {% endif %}
   {% if artifact.is_markdown %}
   <article class="markdown-body">{{ artifact.rendered_html|safe }}</article>
-  {% else %}
+  {% elif artifact.content is not none %}
   <pre class="code-block">{{ artifact.content }}</pre>
+  {% else %}
+  <div class="empty">
+    <p>二进制文档仅保存与下载，不做服务端解析渲染。</p>
+    <p><a class="btn primary" href="/artifacts/download?path={{ artifact.path|urlencode }}">下载文件</a></p>
+  </div>
   {% endif %}
 </section>
 {% endblock %}

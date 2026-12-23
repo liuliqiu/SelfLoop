@@ -1,0 +1,9 @@
+{% set agent_active_tab = agent_active_tab if agent_active_tab is defined else page %}
+<nav class="tabs agent-tabs" aria-label="智能体中心">
+  <a class="tab {{ 'active' if agent_active_tab == 'agents' else '' }}" data-agent-tab="agents"
+     href="/agents">智能体</a>
+  <a class="tab {{ 'active' if agent_active_tab == 'requests' else '' }}" data-agent-tab="requests"
+     href="/requests">请求</a>
+  <a class="tab {{ 'active' if agent_active_tab == 'deliveries' else '' }}" data-agent-tab="deliveries"
+     href="/deliveries">投递</a>
+</nav>

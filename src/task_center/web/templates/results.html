@@ -2,8 +2,8 @@
 {% block title %}最新结果 · Task Center{% endblock %}
 {% block heading %}最新结果{% endblock %}
 {% block actions %}
-  <a class="btn ghost" href="/uploads">上传 Markdown</a>
-  <a class="btn ghost" href="/artifacts">结果文件</a>
+  <a class="btn ghost" href="/uploads">上传文档</a>
+  <a class="btn ghost" href="/artifacts">文件中心</a>
 {% endblock %}
 {% block content %}
 {% if data.result %}
@@ -38,7 +38,7 @@
   <div class="empty">
     <h2>还没有可用的结果</h2>
     <p>在 <code>output/{{ data.current_week }}/radar-{{ data.current_week }}/</code> 下生成 Markdown 分册后，这里会显示最新一周的结果。</p>
-    <a class="btn primary" href="/artifacts">查看结果文件</a>
+    <a class="btn primary" href="/artifacts">查看文件中心</a>
   </div>
 {% endif %}
 {% endblock %}

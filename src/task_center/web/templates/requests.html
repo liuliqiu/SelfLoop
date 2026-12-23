@@ -2,21 +2,22 @@
 {% block title %}请求 · Task Center{% endblock %}
 {% block heading %}我的请求{% endblock %}
 {% block actions %}
-  <a class="btn ghost" href="/agents">AI 空间</a>
+  <a class="btn ghost" href="/agents">智能体</a>
   <a class="btn ghost" href="/deliveries">收到的投递</a>
 {% endblock %}
 {% block content %}
+{% include "agent_tabs.html" %}
 {% if error %}<div class="alert warn">{{ error }}</div>{% endif %}
 {% if current_user and current_user.type == 'human' %}
 <section class="panel">
   <div class="panel-head">
-    <h2>向 AI 发起请求</h2>
-    <span class="muted small">只能发给自己创建的 AI 空间；请求会作为副本快照写入 AI 空间</span>
+    <h2>向智能体发起请求</h2>
+    <span class="muted small">只能发给自己创建的智能体；请求会作为副本快照写入该智能体空间</span>
   </div>
   {% if agents %}
   <form method="post" action="/requests" class="stack">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <label>目标 AI 空间
+    <label>目标智能体
       <select name="target_agent_id" required>
         {% for agent in agents %}
         <option value="{{ agent.id }}" {{ 'selected' if form.target_agent_id == agent.id else '' }}>{{ agent.name }} ({{ agent.id }})</option>
@@ -29,13 +30,13 @@
     <label>文本附件（可选，作为快照副本写入请求）
       <textarea name="attachment_text" rows="3" placeholder="可选：粘贴一段文本作为附件快照"></textarea>
     </label>
-    <label>引用上传文件（可选，AI 空间内 Markdown 文件名）
+    <label>引用上传文件（可选，智能体空间内已上传文件名）
       <input type="text" name="attachment_upload" placeholder="例如 weekly.md">
     </label>
     <button class="btn primary" type="submit">发送请求</button>
   </form>
   {% else %}
-  <p class="muted small">你还没有 AI 空间。先在 <a href="/agents">AI 空间</a> 创建一个。</p>
+  <p class="muted small">你还没有智能体。先在 <a href="/agents">智能体</a> 创建一个。</p>
   {% endif %}
 </section>
 {% endif %}
@@ -67,7 +68,7 @@
 {% if received %}
 <section class="panel">
   <div class="panel-head">
-    <h2>我的 AI 空间收到的请求（只读）</h2>
+    <h2>我的智能体收到的请求（只读）</h2>
     <span class="muted small">{{ received|length }} 个</span>
   </div>
   <table class="table">

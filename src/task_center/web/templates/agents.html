@@ -1,11 +1,12 @@
 {% extends "base.html" %}
-{% block title %}AI 空间 · Task Center{% endblock %}
-{% block heading %}AI 空间{% endblock %}
+{% block title %}智能体 · Task Center{% endblock %}
+{% block heading %}智能体{% endblock %}
 {% block actions %}
   <a class="btn ghost" href="/requests">我的请求</a>
   <a class="btn ghost" href="/deliveries">收到的投递</a>
 {% endblock %}
 {% block content %}
+{% include "agent_tabs.html" %}
 {% if error %}<div class="alert warn">{{ error }}</div>{% endif %}
 {% if created_token %}
 <section class="panel">
@@ -17,8 +18,8 @@
 {% if current_user and current_user.type == 'human' %}
 <section class="panel">
   <div class="panel-head">
-    <h2>创建 AI 空间</h2>
-    <span class="muted small">AI 账号以 API token 访问，只能读写自己的空间</span>
+    <h2>创建智能体</h2>
+    <span class="muted small">AI 账号（agent）以 API token 访问，只能读写自己的空间</span>
   </div>
   <form method="post" action="/agents" class="filter-bar">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -32,7 +33,7 @@
 
 <section class="panel">
   <div class="panel-head">
-    <h2>我创建的 AI 空间</h2>
+    <h2>我创建的智能体</h2>
     <span class="muted small">{{ agents|length }} 个</span>
   </div>
   {% if agents %}
@@ -47,7 +48,7 @@
         <td>{{ agent.created_at|local }}</td>
         <td>
           <span class="badge status-muted">只读</span>
-          {% if agent.read_only %}<span class="muted small">（人类可读不可写，写操作仅限 AI token）</span>{% endif %}
+          {% if agent.read_only %}<span class="muted small">（人类可读不可写，写操作仅限 AI 账号 token）</span>{% endif %}
         </td>
         <td class="row-actions"><a class="btn small ghost" href="/agents/{{ agent.id }}">进入空间</a></td>
       </tr>
@@ -56,8 +57,8 @@
   </table>
   {% else %}
   <div class="empty">
-    <h2>还没有 AI 空间</h2>
-    <p>创建 AI 账号后，你可以向它发送请求，并只读查看它的每周活动与产出。</p>
+    <h2>还没有智能体</h2>
+    <p>创建智能体（AI 账号）后，你可以向它发送请求，并只读查看它的每周活动与产出。</p>
   </div>
   {% endif %}
 </section>

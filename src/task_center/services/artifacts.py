@@ -21,6 +21,13 @@ PREVIEW_SUFFIXES = {
     ".htm",
     ".xml",
 }
+DOCUMENT_SUFFIXES = PREVIEW_SUFFIXES | {
+    ".docx",
+    ".xlsx",
+    ".pptx",
+    ".pdf",
+}
+BINARY_DOCUMENT_SUFFIXES = {".docx", ".xlsx", ".pptx", ".pdf"}
 
 
 def _within(path: Path, root: Path) -> bool:
@@ -58,25 +65,45 @@ def roots(config: Config, *, upload_roots: tuple[Path, ...] | None = None) -> li
     ]
 
 
+def _resolved_upload_roots(
+    config: Config, upload_roots: tuple[Path, ...] | None = None
+) -> tuple[Path, ...]:
+    raw: list[Path] = []
+    if upload_roots is not None:
+        raw.extend(upload_roots)
+    elif config.artifact_upload_dir is not None:
+        raw.append(config.artifact_upload_dir)
+    resolved: list[Path] = []
+    for candidate in raw:
+        path = candidate.expanduser().resolve()
+        if path not in resolved:
+            resolved.append(path)
+    return tuple(resolved)
+
+
+def _is_upload_path(path: Path, upload_roots: tuple[Path, ...]) -> bool:
+    return any(_within(path, root) for root in upload_roots)
+
+
 def _select_root(
     config: Config, raw_path: str | None, *, upload_roots: tuple[Path, ...] | None = None
 ) -> tuple[Path, Path]:
     candidates = _roots(config, upload_roots=upload_roots)
     if not candidates:
-        raise ValidationError("未配置可用的结果目录", code="artifact_root_missing")
+        raise ValidationError("未配置可用的文件目录", code="artifact_root_missing")
     if not raw_path:
         root = candidates[0]
         return root, root
     path = Path(raw_path).expanduser()
     if not path.is_absolute():
-        raise ValidationError("结果文件路径必须是绝对路径", code="invalid_artifact_path")
+        raise ValidationError("文件中心路径必须是绝对路径", code="invalid_artifact_path")
     try:
         resolved = path.resolve(strict=False)
     except OSError as exc:
-        raise ForbiddenError(f"无法解析结果路径: {exc}", code="artifact_not_allowed") from exc
+        raise ForbiddenError(f"无法解析文件路径: {exc}", code="artifact_not_allowed") from exc
     matches = [root for root in candidates if _within(resolved, root)]
     if not matches:
-        raise ForbiddenError("结果路径不在允许的目录内", code="artifact_not_allowed")
+        raise ForbiddenError("文件路径不在允许的目录内", code="artifact_not_allowed")
     root = max(matches, key=lambda item: len(item.parts))
     return root, resolved
 
@@ -99,12 +126,13 @@ def list_directory(
             "relative": "",
             "parent": None,
             "entries": [],
-            "warnings": [f"结果目录不存在: {path}"],
+            "warnings": [f"文件目录不存在: {path}"],
         }
     if not path.is_dir():
         raise ValidationError(f"不是目录: {path}", code="invalid_artifact_path")
     warnings: list[str] = []
     entries: list[dict[str, Any]] = []
+    upload_dirs = _resolved_upload_roots(config, upload_roots)
     try:
         candidates = sorted(path.iterdir(), key=lambda item: item.name.casefold())
     except OSError as exc:
@@ -127,8 +155,11 @@ def list_directory(
             continue
         kind = "directory" if item.is_dir() else "file" if item.is_file() else "other"
         suffix = item.suffix.lower()
-        if kind == "file" and suffix not in PREVIEW_SUFFIXES:
-            continue
+        is_upload = _is_upload_path(resolved, upload_dirs)
+        if kind == "file":
+            allowed = DOCUMENT_SUFFIXES if is_upload else PREVIEW_SUFFIXES
+            if suffix not in allowed:
+                continue
         if kind == "other":
             continue
         entries.append(
@@ -139,6 +170,8 @@ def list_directory(
                 "suffix": suffix,
                 "size": stat.st_size,
                 "mtime": iso_from_epoch(stat.st_mtime),
+                "is_upload": is_upload,
+                "source": "upload" if is_upload else "artifact",
             }
         )
     entries.sort(key=lambda entry: (entry["kind"] != "directory", str(entry["name"]).casefold()))
@@ -158,6 +191,42 @@ def list_directory(
     }
 
 
+def download_artifact(
+    config: Config, raw_path: str, *, upload_roots: tuple[Path, ...] | None = None
+) -> dict[str, Any]:
+    """Resolve a safe downloadable file (realpath-checked, size-capped)."""
+    _root, path = _select_root(config, raw_path, upload_roots=upload_roots)
+    if not path.is_file():
+        raise NotFoundError(f"文件不存在: {path}")
+    suffix = path.suffix.lower()
+    if suffix not in DOCUMENT_SUFFIXES:
+        raise ValidationError(
+            f"不支持下载该文件类型: {suffix or '(无扩展名)'}", code="unsupported_artifact"
+        )
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        raise ForbiddenError(f"无法读取文件: {exc}", code="artifact_not_allowed") from exc
+    if size > config.artifact_upload_max_bytes:
+        raise ValidationError(
+            f"文件超过下载上限（{config.artifact_upload_max_bytes} 字节）",
+            code="upload_too_large",
+        )
+    import mimetypes
+
+    media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    if suffix in {".md", ".markdown"}:
+        media_type = "text/markdown; charset=utf-8"
+    elif suffix in PREVIEW_SUFFIXES and media_type.startswith("text/"):
+        media_type = f"{media_type}; charset=utf-8"
+    return {
+        "path": path,
+        "filename": path.name,
+        "media_type": media_type,
+        "size": size,
+    }
+
+
 def read_artifact(
     config: Config, raw_path: str, *, upload_roots: tuple[Path, ...] | None = None
 ) -> dict[str, Any]:
@@ -165,29 +234,35 @@ def read_artifact(
     if not path.is_file():
         raise NotFoundError(f"文件不存在: {path}")
     suffix = path.suffix.lower()
-    if suffix not in PREVIEW_SUFFIXES:
+    if suffix not in PREVIEW_SUFFIXES and suffix not in BINARY_DOCUMENT_SUFFIXES:
         raise ValidationError(
             f"不支持预览该文件类型: {suffix or '(无扩展名)'}", code="unsupported_artifact"
         )
     limit = config.artifact_max_bytes
     try:
-        with path.open("rb") as handle:
-            data = handle.read(limit + 1)
         stat = path.stat()
+        data: bytes | None = None
+        if suffix not in BINARY_DOCUMENT_SUFFIXES:
+            with path.open("rb") as handle:
+                data = handle.read(limit + 1)
     except OSError as exc:
         raise ForbiddenError(f"无法读取文件: {exc}", code="artifact_not_allowed") from exc
-    truncated = len(data) > limit
-    text = data[:limit].decode("utf-8", errors="replace")
-    display_text = text
+    truncated = data is not None and len(data) > limit
+    display_text: str | None = None
     rendered_html: str | None = None
-    if suffix in {".md", ".markdown"}:
-        rendered_html = render_markdown(text)
-    elif suffix == ".json" and not truncated:
-        display_text = _pretty_json(text)
+    if data is not None:
+        text = data[:limit].decode("utf-8", errors="replace")
+        display_text = text
+        if suffix in {".md", ".markdown"}:
+            rendered_html = render_markdown(text)
+        elif suffix == ".json" and not truncated:
+            display_text = _pretty_json(text)
     parent = path.parent
     parent_path = (
         str(parent) if path != root and _within(parent.resolve(strict=False), root) else str(root)
     )
+    upload_dirs = _resolved_upload_roots(config, upload_roots)
+    is_upload = _is_upload_path(path, upload_dirs)
     return {
         "roots": roots(config, upload_roots=upload_roots),
         "root": str(root),
@@ -203,6 +278,9 @@ def read_artifact(
         "content": display_text,
         "rendered_html": rendered_html,
         "is_markdown": rendered_html is not None,
+        "is_binary": suffix in BINARY_DOCUMENT_SUFFIXES,
+        "is_upload": is_upload,
+        "source": "upload" if is_upload else "artifact",
     }
 
 
