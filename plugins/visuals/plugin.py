@@ -1,16 +1,16 @@
-"""Built-in visuals plugin (personal, optional).
+"""Thin generic visuals plugin (personal, optional): JSON -> image renderer.
 
 Contributes through the plugin runtime:
 
-* server-rendered pages ``/visuals``, ``POST /visuals/refresh`` and
+* server-rendered pages ``/visuals``, ``POST /visuals/render`` and
   ``/visuals/image/{path}`` (implemented in ``pages.py`` next to this module);
 * navigation UI slot entry (可视化).
 
-Rendering/scene logic remains in ``task_center.services.{visuals_scenes,
-weekly_visuals}`` for compatibility; the kernel app never registers the
-``/visuals*`` routes unless this plugin is enabled.  The optional external
-imagekit tool is only invoked when rendering and is never required to start.
-Trusted in-process code (no sandbox).
+This plugin is domain-agnostic: it only imports the kernel generic renderer
+``task_center.services.visual_render`` (pure-Python SVG default engine, optional
+imagekit engine) and knows nothing about weekly metrics/Garmin.  Weekly data
+visualization is the separate consumer plugin ``weekly-visuals`` which requires
+this plugin.  Trusted in-process code (no sandbox).
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ def _load_sibling(module_file: str, name: str) -> Any:
 
 
 class Plugin:
-    """Lifecycle object registering visuals pages and navigation."""
+    """Lifecycle object registering generic visuals pages and navigation."""
 
     def __init__(self) -> None:
         self.router: Any = None
@@ -45,7 +45,7 @@ class Plugin:
     def register(self, ctx: Any) -> None:
         pages_module = _load_sibling("pages.py", "pages")
         templates = create_templates(ctx.app_config)
-        self.router = pages_module.create_router(templates)
+        self.router = pages_module.create_router(templates, dict(ctx.config))
         ctx.register_api_router(self.router)
         ctx.register_ui_slot("nav", {"title": "可视化", "href": "/visuals"})
 

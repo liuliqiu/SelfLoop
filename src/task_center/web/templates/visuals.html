@@ -2,7 +2,8 @@
 {% block title %}周数据可视化 · Task Center{% endblock %}
 {% block heading %}周数据可视化{% endblock %}
 {% block actions %}
-  <form class="visuals-controls" method="get" action="/visuals">
+  <a class="btn ghost small" href="/visuals">通用渲染</a>
+  <form class="visuals-controls" method="get" action="/visuals/weekly">
     <label class="muted small" for="visuals-weeks">周数</label>
     <select id="visuals-weeks" name="weeks">
       {% for option in weeks_options %}

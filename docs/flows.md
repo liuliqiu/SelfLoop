@@ -33,7 +33,8 @@ flowchart LR
         AU["assistant：/assistant /ai/audit"]
         TR["radar：/results"]
         LP["link-proxy：/links /l/{id} /api/v1/links"]
-        VS["visuals：/visuals*"]
+        VS["visuals：/visuals /visuals/render /visuals/image/{path}"]
+        WV["weekly-visuals：/visuals/weekly /visuals/refresh（requires visuals）"]
         AT["automation：/ /scripts /tasks /runs + automation.argv"]
     end
 
@@ -69,7 +70,7 @@ flowchart LR
 - 启停/配置持久化：`<data_dir>/plugins-state.json`（`{"plugins": {"<id>": true|false}, "configs": {"<id>": {...}}}`；旧格式 `{"plugins": {...}}` 或裸 `{id: bool}` 兼容读取，原子替换写入；**不重写 `task-center.toml`**）；
 - 其它初始化：DB 打开、执行器/调度器启动、设置中心账号/模型写入 `users`/`api_tokens`/`sessions`（账号 Tab）与 `<data_dir>/ai-config.json`（模型 Tab）。
 
-**涉及插件**：全部发现到的插件（项目根 `plugins/<id>/plugin.toml`、`plugins/*.toml`、entry points `task_center.plugins`）；内置 `automation`/`review`/`capture`/`assistant` 与个人/集成 `garmin`/`health-review`/`visuals`/`radar`/`link-proxy`，示例/模板 `example`/`template`。清单可选声明 `provides`/`consumes`/`conflicts_with`：发现后注册表据 `provides` 计算 artifact owner 表并诊断重复提供冲突，`conflicts_with` 声明让位（`health-review` 在 `garmin` 启用时 `disabled` + `conflict_with:garmin`，不加载/不注册）；关系图见 `task-center plugin info <id> --graph` 与 `/settings/plugins/{id}`（[ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md)）。
+**涉及插件**：全部发现到的插件（项目根 `plugins/<id>/plugin.toml`、`plugins/*.toml`、entry points `task_center.plugins`）；内置 `automation`/`review`/`capture`/`assistant` 与个人/集成 `garmin`/`health-review`/`visuals`/`weekly-visuals`/`radar`/`link-proxy`，示例/模板 `example`/`template`。清单可选声明 `provides`/`consumes`/`conflicts_with`：发现后注册表据 `provides` 计算 artifact owner 表并诊断重复提供冲突，`conflicts_with` 声明让位（`health-review` 在 `garmin` 启用时 `disabled` + `conflict_with:garmin`，不加载/不注册）；关系图见 `task-center plugin info <id> --graph` 与 `/settings/plugins/{id}`（[ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md)）。
 
 **默认禁用策略（现状）**：
 - 所有内置插件清单均为 `enabled = false`，**首次安装默认全部禁用**，需管理员显式启用（`task-center plugin enable <id>` 写 `plugins-state.json`，或在 `/settings/plugins` 热启用；CLI `plugin list` 输出 `default_disabled_policy: true`）。
@@ -365,7 +366,7 @@ sequenceDiagram
 | 你想做的事 / 场景 | 首选贡献点 | 注册 API | 参考实现与测试 |
 | --- | --- | --- | --- |
 | 给周期/复盘加页面或 JSON API | `APIRoute` / `APIRouter` | `ctx.register_api_router(router, prefix=...)` 或 `ctx.register_api_route(path, endpoint, methods=...)` | `plugins/review/plugin.py`、`plugins/capture/plugin.py`；`tests/unit/test_plugin_runtime.py`、`tests/api/test_settings_plugins.py` |
-| 增加侧边栏入口 | `UISlot("nav")` | `ctx.register_ui_slot("nav", {"title": "...", "href": "..."})` | `plugins/automation/plugin.py`、`plugins/visuals/plugin.py`；`tests/api/test_navigation.py` |
+| 增加侧边栏入口 | `UISlot("nav")` | `ctx.register_ui_slot("nav", {"title": "...", "href": "..."})` | `plugins/automation/plugin.py`、`plugins/visuals/plugin.py`；`tests/api/test_navigation.py`、`tests/api/test_visuals_generic_pages.py` |
 | 增加管理员设置 Tab（多年块/边界/自定义设置） | `UISlot("settings_section")` + 自己的 admin 路由 | `ctx.register_ui_slot("settings_section", {"title": "周期", "href": "/settings/periods", "widget": "tab"})` | `plugins/review/plugin.py` + `plugins/review/settings_pages.py`；`tests/api/test_settings_pages.py` |
 | 给旧周总结「本周数据」等区块加一行/多行内容 | `ReviewSectionProvider` | `ctx.register_review_section_provider(provider)`（实现 `async def section(ctx) -> ReviewSection \| list[...] \| None`） | `plugins/garmin/plugin.py`、`plugins/health-review/plugin.py`；`tests/unit/test_review_sections.py`、`tests/unit/test_personal_plugins.py` |
 | 定时执行自己的逻辑（轮询/抓取/提醒） | `JobHandler` | `ctx.register_job_handler("my.handler", handler)`（`async def run(ctx) -> JobResult`） | `plugins/automation/plugin.py`、`plugins/capture/plugin.py`；`tests/unit/test_job_handlers.py`、`tests/unit/test_review_plugins.py` |

@@ -221,7 +221,8 @@ task-center doctor                   # 展示已加载/错误/禁用插件与提
 | `assistant` | `plugins/assistant/` | 默认禁用（需显式启用） | 页面 `/assistant`（说明页）、`/ai/audit`（AI 状态/审计/反馈页）、API `/api/v1/plugins/assistant/info`、UI nav（助手） | AI 助手插件：AI Gateway 与工作流由内核 `task_center.ai_gateway` + `services/ai_workflows.py` 提供，插件不直接调用真实 AI |
 | `garmin` | `plugins/garmin/` | 默认禁用（需显式启用） | CLI `health`（`append`/`clean-markers`/`runs`/`register-fetch-task`）、`ReviewSectionProvider` (`garmin.health`) | 个人/集成插件：Garmin 健康/跑步 CLI 与周总结健康区块；禁用后 CLI 消失、周总结无健康行 |
 | `health-review` | `plugins/health-review/` | 默认禁用（需显式启用） | `ReviewSectionProvider` (`garmin.health`) | 独立旧布局/兼容区块；`provides = ["review_section:garmin.health"]`、`conflicts_with = ["garmin"]`：`garmin` 发现且启用时声明式让位（`disabled`，原因 `conflict_with:garmin`）；`garmin` 禁用或不存在时正常加载注册 |
-| `visuals` | `plugins/visuals/` | 默认禁用（需显式启用） | 页面/路由 `/visuals`、`POST /visuals/refresh`、`/visuals/image/{path}`、UI nav（可视化） | 个人插件：周数据可视化（可选 imagekit 外部工具） |
+| `visuals` | `plugins/visuals/` | 默认禁用（需显式启用） | 页面/路由 `/visuals`（通用 JSON → image 渲染页）、`POST /visuals/render`（表单/上传/JSON API）、`/visuals/image/{path}`（安全文件路由）、UI nav（可视化）、`config_schema.engine`（`svg`/`imagekit`，默认 `svg`） + `imagekit_path`/`output_dir` | 瘦身后的通用渲染插件（issue #9）：只做纯 Python SVG（默认、零外部依赖）+ 可选 imagekit 引擎 + `input_hash` 缓存；不依赖周指标/Garmin |
+| `weekly-visuals` | `plugins/weekly-visuals/` | 默认禁用（需显式启用；`requires = ["visuals"]`） | 页面 `/visuals/weekly`、旧 `POST /visuals/refresh` 兼容路径（303 → `/visuals/weekly`）；图片仍由 `visuals` 的 `/visuals/image/{path}` 提供 | 周数据可视化消费者插件（issue #9）：原 `/visuals` 周指标 UI 移到这里，复用内核 `services.visuals_scenes`/`weekly_visuals`（imagekit 场景与缓存）；`visuals` 禁用时因依赖不满足报错/不加载，禁用本插件时通用 `/visuals` 仍正常 |
 | `radar` | `plugins/radar/` | 默认禁用（需显式启用） | 页面 `/results`、CLI `radar`（兼容别名 `tech-radar`）、UI nav（最新结果）、`config_schema.rules_file` | 个人/集成插件（issue #11 由 `tech-radar` 改名）：雷达结果页与 CLI；抓取脚本仍在 `scripts/tech_radar` 独立运行；链接代理已拆到 `link-proxy`，生成周报仍调用内核 `services.links`（未启用 `link-proxy` 时保留原始 URL 降级）。旧配置键 `[plugins.tech-radar]` 与 `plugins-state.json` 旧 key `tech-radar` 仍作为 `radar` 的别名读取（两者同时存在时 `radar` 优先） |
 | `link-proxy` | `plugins/link-proxy/` | 默认禁用（需显式启用） | 页面 `/links`、`/l/{id}` 匿名代理跳转、API `POST|GET /api/v1/links`、UI nav（链接） | 个人/集成插件：链接代理/点击统计入口（issue #10 从 `tech-radar` 拆出）；领域服务与 `links` 表仍在内核 `task_center.services.links`；不依赖 `radar`，禁用后 `/links` `/l/{id}` `/api/v1/links` 404，而 `radar` `/results` 与核心仍正常 |
 | `example` | `plugins/example/` | 默认禁用 | JobHandler / ReviewSectionProvider / CLI / API / UI nav / Event | 可加载示例 |
@@ -229,7 +230,7 @@ task-center doctor                   # 展示已加载/错误/禁用插件与提
 
 **默认禁用策略（issue #3 起）**：仓库内全部内置/示例/模板插件清单均为 `enabled = false`；首次安装默认全部禁用，由管理员在设置页 `/settings/plugins` 热启用或 `task-center plugin enable <id>` 显式启用（无批量开启）。`plugins-state.json` 的 `plugins` 布尔状态优先级最高（见 §7）。README 中「一方通用插件 / 内置个人插件」描述的是**仓库随附、可由管理员启用的默认推荐集合**，不是首次安装即启用。
 
-`automation` / `review` / `capture` / `assistant`（仓库随附的一方通用插件，默认禁用、需显式启用）与 `garmin` / `health-review` / `visuals` / `radar` / `link-proxy`（个人/集成插件，可启用/禁用/卸载）均由项目根 `plugins/` 发现并加载：
+`automation` / `review` / `capture` / `assistant`（仓库随附的一方通用插件，默认禁用、需显式启用）与 `garmin` / `health-review` / `visuals` / `weekly-visuals` / `radar` / `link-proxy`（个人/集成插件，可启用/禁用/卸载）均由项目根 `plugins/` 发现并加载：
 
 - **`automation`**：`/scripts*` `/tasks*` `/runs*` 页面、`/api/v1/scripts|tasks|runs`、`automation.argv` JobHandler 与导航（脚本/任务/运行记录）。禁用后这些页面/API 404，但核心登录/health/links/requests/deliveries 等仍正常；automation 的 Task/周计划链接与导航在 review 禁用时仍工作。
 - **`review`**：`/periods*` 周期中心（`/periods` 本周期、`/periods?tab=timeline|catchup|planner|summaries` 303 跳转、`/periods/calendar` 时间线、`/periods/catchup` 补课、`/periods/{kind}/{key}` 复盘、收件箱入口）与旧 `/planner*` `/summaries*` 页面（周计划/周总结作为周期中心 Tab 复用旧 URL）、设置页 `/settings/periods`（多年块/边界归属/复盘节奏，admin only）、单一导航入口（周期）与设置 Tab（周期）、CLI `review`（`prepare`/`status`/`confirm`/`skip`）与 `metrics set`、`verify-week`。核心 `api/app.py` 不再定义或导入这些路由，`cli/main.py` 不再硬编码这些命令；启用时 URL/行为/owner 隔离与旧测试完全不变。禁用后核心启动、登录、health、plugins、requests、deliveries、automation 正常，`/periods*` `/planner*` `/summaries*` `/settings/periods` 返回 404，导航不显示「周期」、设置页无「周期」Tab（`/settings` 仍可访问并显示空态），`review`/`metrics`/`verify-week` CLI 命令消失；重新启用即恢复。领域服务 `task_center.services.planner*` 保留在 core 供兼容导入与 `planner_summaries` 使用（`ReviewSectionProvider` 聚合仍由 kernel SPI `task_center.review_sections` 提供，健康区块仍参与周总结）。
@@ -237,18 +238,20 @@ task-center doctor                   # 展示已加载/错误/禁用插件与提
 - **`assistant`**：`/assistant` 说明页、`/ai/audit` AI 状态/审计/反馈页（含 `POST /ai/feedback`）与 `/api/v1/plugins/assistant/info` API、导航（助手）。AI Gateway 与 AI 工作流由内核 `task_center.ai_gateway` + `services/ai_workflows.py` 提供，插件页面只读展示/记录反馈，不直接调用真实 AI。禁用/卸载后核心正常，相关页面 404/导航隐藏。
 - **`garmin`**：`health` CLI（`append`/`clean-markers`/`runs`/`register-fetch-task`）与周总结健康 `ReviewSectionProvider`（`garmin.health`）。个人/集成插件，禁用/卸载后 `health` CLI 消失、周总结仍生成但无健康/跑步行，核心正常启动。
 - **`health-review`**：独立旧布局/兼容区块，注册 `garmin.health` `ReviewSectionProvider`；`conflicts_with = ["garmin"]`，当 `garmin` 启用时由注册表声明式让位（`disabled`，`conflict_reason = "conflict_with:garmin"`，不加载/不注册），使 `garmin` 成为唯一健康区块来源；`garmin` 禁用或不存在时本插件正常加载注册（热启停同步切换）。两者都禁用后周总结仍生成但无健康/跑步行。
+- **`visuals`**：通用「JSON → image」渲染插件（issue #9 瘦身）：`/visuals` 页面支持粘贴/上传/选择 `<data_dir>/visuals/*.json` 文档、选择引擎、预览与下载；`POST /visuals/render` 接受表单（`document`/`file`/`source`/`engine`）或 JSON 请求体（`{"document": {...}, "engine": "svg"}`），`?format=json` 或 `Accept: application/json` 返回 `RenderResult` JSON；`/visuals/image/{path}` 安全提供 `visuals.output_dir` 下的 SVG/PNG 文件（realpath 白名单、目录穿越/隐藏文件/非图片 404，SVG `image/svg+xml`）。默认内置纯 Python `svg` 引擎（无 Node/imagekit 也能渲染，转义 XML，中文字体回退）；`imagekit` 为可选引擎，缺失时明确报错但不影响 `svg`；`config_schema.engine`（select `svg`/`imagekit`，默认 `svg`）与 `imagekit_path`/`output_dir` 覆盖 `[visuals]` 配置。插件本身不 import `planner_metrics`/`weekly_visuals`/`visuals_scenes`（AST 守卫见 `tests/api/test_visuals_generic_pages.py`）。
+- **`weekly-visuals`**：周数据可视化消费者（issue #9）：`requires = ["visuals"]`，贡献 `/visuals/weekly`（原 `/visuals` 周数据 UI：周数/周标签/数据表/`combo` + `counts` 图）与旧 `POST /visuals/refresh` 兼容路径（强制重渲染后 303 到 `/visuals/weekly`）；复用内核 `services.{visuals_scenes,weekly_visuals}`（场景 JSON、imagekit 子进程与 `.cache.json` 缓存），不 import 其他插件模块。禁用 `visuals` 时因依赖不满足进入 `error` 不加载（`/visuals*` 404，核心正常）；禁用 `weekly-visuals` 时通用 `/visuals` 与 `/visuals/render` 仍正常，`/visuals/weekly` `/visuals/refresh` 404；两者同时启用时旧周视图与通用渲染均可用。
 - **`radar`**：`/results` 最新结果页与 `radar` CLI（`results`；同时保留 `tech-radar` CLI 兼容别名）、导航（最新结果）。issue #11 由 `tech-radar` 改名：目录 `plugins/radar/`、模块前缀 `task_center_plugin_radar_`；旧配置 `[plugins.tech-radar]`、`[plugins] enabled/disabled` 中的 `tech-radar` 与 `plugins-state.json` 旧 key 均映射为 `radar`（两者并存时 `radar` 优先）；`task-center plugin list` 只显示 `radar`。`config_schema.rules_file`（默认 `radar.toml`）指向分类与规则配置（见 `docs/13-tech-radar.md`）。链接代理路由已拆出到 `link-proxy`（不强制 `requires`）；生成周报的独立脚本仍调用内核 `services.links`，未启用 `link-proxy` 时降级保留原始 URL。禁用/卸载后 `/results` 404、导航与 CLI 消失，核心与 `link-proxy` 仍正常。
 - **`link-proxy`**：`/links` 链接点击统计页（按当前用户可读空间过滤）、匿名 `/l/{id}` 代理跳转与点击计数（`system=True`）、`POST|GET /api/v1/links` API 与导航（链接）。独立于 `radar`：禁用 `radar` 后 `/links` `/l/{id}` `/api/v1/links` 仍可用；禁用 `link-proxy` 后这些路由 404 而 `radar` `/results` 仍可用（原先链接页不可用）。链接服务/表仍在内核 `task_center.services.links`。
 
 **启停方式**（编辑配置或 CLI，重启后生效）：
 
 ```bash
-task-center plugin list                 # 应显示 automation/review/capture/assistant/garmin/health-review/visuals/radar/link-proxy
+task-center plugin list                 # 应显示 automation/review/capture/assistant/garmin/health-review/visuals/weekly-visuals/radar/link-proxy
 task-center plugin disable review       # 持久化到 var/plugins-state.json
 task-center plugin enable review        # 恢复
 # 或 task-center.toml:
 # [plugins]
-# disabled = ["review", "capture", "assistant", "garmin", "health-review", "visuals", "radar", "link-proxy"]
+# disabled = ["review", "capture", "assistant", "garmin", "health-review", "visuals", "weekly-visuals", "radar", "link-proxy"]
 ```
 
 **核心无 review/capture/assistant/个人插件也可启动**：去掉这些插件目录或禁用后，核心仍能启动并完成登录/health/plugins/requests/deliveries/automation；相应页面 404、导航与 CLI 命令消失。
@@ -318,7 +321,7 @@ class Plugin:
 
 ## 10. 边界（当前不做）
 
-- 当前三方分类：内核（SPI/运行时/调度/DB/AI Gateway/审计等）；core 仓库随附的一方通用插件（`automation` / `review` / `capture` / `assistant`，默认禁用、由管理员显式启用）；个人/集成插件（`garmin` / `health-review` / `visuals` / `radar` / `link-proxy`，可启用/禁用/卸载，不影响核心启动）。不存在尚未迁出的个人运行时模块（`scripts/` 下的外部抓取工具仍可独立运行，不由服务核心导入）；
+- 当前三方分类：内核（SPI/运行时/调度/DB/AI Gateway/审计等）；core 仓库随附的一方通用插件（`automation` / `review` / `capture` / `assistant`，默认禁用、由管理员显式启用）；个人/集成插件（`garmin` / `health-review` / `visuals` / `weekly-visuals` / `radar` / `link-proxy`，可启用/禁用/卸载，不影响核心启动）。不存在尚未迁出的个人运行时模块（`scripts/` 下的外部抓取工具仍可独立运行，不由服务核心导入）；
 - 不提供 Web 插件安装/上传，不宣称沙箱或权限隔离；插件间协作通过清单 `provides`/`consumes`/`conflicts_with` 声明、事件与公开服务（`consumes` 仅展示/诊断，缺失不阻止加载；硬依赖用 `requires`；owner 表与让位规则见 [ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md)）；
 - 文件中心（内核，非插件）：侧边栏单一「文件中心」入口（`/artifacts` 文件 Tab + `/uploads` 上传 Tab），上传支持文档格式 `.md/.markdown/.txt/.docx/.xlsx/.pptx/.pdf/.csv/.json/.html/.htm/.xml`（Markdown 渲染，其他文本只读预览，二进制仅保存/下载）；
 - `async register` 仅 best-effort 调度，推荐同步注册；复杂初始化应在首次使用或事件回调中完成；

@@ -107,7 +107,7 @@ async def test_visuals_page_shows_weeks_numbers_and_two_images(
     await _seed_visual_weeks(database)
     monkeypatch.setattr(weekly_visuals, "render_specs", _fake_render_specs)
 
-    page = await client.get("/visuals", params={"weeks": 5, "end": "2026-W49"})
+    page = await client.get("/visuals/weekly", params={"weeks": 5, "end": "2026-W49"})
     assert page.status_code == 200
     assert "周数据可视化" in page.text
     assert "最近 5 周" in page.text
@@ -143,7 +143,7 @@ async def test_visuals_page_keeps_table_when_window_rendering_fails(
         ]
 
     monkeypatch.setattr(weekly_visuals, "render_specs", failing_render_specs)
-    page = await client.get("/visuals", params={"weeks": 5, "end": "2026-W49"})
+    page = await client.get("/visuals/weekly", params={"weeks": 5, "end": "2026-W49"})
     assert page.status_code == 200
     assert "出图失败，页面仍显示数据" in page.text
     assert "imagekit 目录不存在" in page.text
@@ -168,7 +168,7 @@ async def test_visuals_refresh_forces_rerender(
         follow_redirects=False,
     )
     assert response.status_code == 303
-    assert response.headers["location"] == "/visuals?weeks=5&end=2026-W49"
+    assert response.headers["location"] == "/visuals/weekly?weeks=5&end=2026-W49"
     assert calls == [
         ("window-combo", True),
         ("window-counts", True),

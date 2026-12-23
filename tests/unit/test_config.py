@@ -40,6 +40,7 @@ def test_init_and_load_config(tmp_path: Path) -> None:
     assert config.ai.api_key_env == "TASK_CENTER_AI_API_KEY"
     assert config.visuals.imagekit_path == Path("~/code/ai_image").expanduser().resolve()
     assert config.visuals.output_dir == (tmp_path / "output" / "visuals").resolve()
+    assert config.visuals.engine == "svg"
     assert config.health.data_dir == (tmp_path / "var" / "health").resolve()
     assert config.health.weekly_dir == (tmp_path / "var" / "health" / "weekly").resolve()
 
@@ -125,6 +126,17 @@ def test_visuals_config_env_override(tmp_path: Path, monkeypatch: pytest.MonkeyP
     config = load_config(path)
     assert config.visuals.imagekit_path == Path("/env/imagekit")
     assert config.visuals.output_dir == (tmp_path / "env-out").resolve()
+    assert config.visuals.engine == "svg"
+
+    # Engine is configurable via TOML/env; invalid values are rejected.
+    path.write_text('[visuals]\nengine = "imagekit"\n')
+    assert load_config(path).visuals.engine == "imagekit"
+    monkeypatch.setenv("TASK_CENTER_VISUALS_ENGINE", "svg")
+    assert load_config(path).visuals.engine == "svg"
+    monkeypatch.delenv("TASK_CENTER_VISUALS_ENGINE")
+    path.write_text('[visuals]\nengine = "bogus"\n')
+    with pytest.raises(ConfigError):
+        load_config(path)
 
 
 @pytest.mark.parametrize(
