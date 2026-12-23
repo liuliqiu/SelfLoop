@@ -32,7 +32,7 @@
 | SPI 版本 | **api_version** | 内核 SPI 最小版本化接口；当前最小版为 `1`，插件声明兼容范围。 |
 | 贡献点 | **Contribution Point** | `JobHandler` / `CaptureSource` / `ReviewSectionProvider` / `AITool` / `PromptProvider` / `UISlot` / `APIRoute` / `CLICommand` / `ConfigSchema`。 |
 | 一方插件 | **First-party Plugin** | 官方提供、与内核一起开源/维护的插件：automation / capture / review / assistant（开源核心部分）。 |
-| 个人/集成插件 | **Personal / Integration Plugin** | 可选、可私有的插件：tech-radar、garmin、visuals、sync 等；不进入开源核心。 |
+| 个人/集成插件 | **Personal / Integration Plugin** | 可选、可私有的插件：tech-radar（结果页/CLI）、link-proxy（链接代理 `/links` `/l/{id}` `/api/v1/links`）、garmin、visuals、sync 等；不进入开源核心。 |
 | 内核 | **Kernel** | 稳定 SPI 与基础设施：配置、插件清单/启停、Job 运行时、事件总线、调度器、DB/迁移、文件/产物、AI Gateway、审计/doctor。永不 import 插件。 |
 
 ## AI

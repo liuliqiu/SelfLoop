@@ -30,9 +30,9 @@
 | 4. 请求与投递 | 主要订阅事件：`request.created`、`request.status_changed`、`request.delivered`、`delivery.created`；页面/API 由内核提供 | `/agents`、`/requests`、`/deliveries`；`services.requests`、`services.delivery` | `plugins/example/plugin.py`（订阅 `request.created` 示例） | `tests/unit/test_delivery.py`、`tests/unit/test_plugin_runtime.py`（requests 事件）、`tests/api/test_collab_api.py` |
 | 5. AI Gateway 与 AI 工作流 | `register_ai_tool`（`ToolRegistry`）、`register_prompt`（`PromptRegistry`）；页面/审计由 `assistant` 插件与内核提供 | AI Gateway `invoke` 使用插件工具/提示词；`/ai/audit` 展示审计与反馈 | `plugins/assistant/plugin.py`（`/assistant`、`/ai/audit`、`/api/v1/plugins/assistant/info`）；工具/prompt 贡献示例见 `tests/api/test_ai_api.py` | `tests/api/test_ai_api.py`、`tests/unit/test_ai_gateway.py`、`tests/unit/test_prompt_registry.py`、`tests/unit/test_tool_registry.py` |
 | 6. 定时 / Job | `register_job_handler`；导航/页面/API 由 `automation` 提供 | `SchedulerManager.tick` 按 `handler_id_for_schedule` 调用 handler；结果按 `JobResult.status` 记录/跳过/停用 | `plugins/automation/plugin.py`（`automation.argv`）、`plugins/capture/plugin.py`（`capture.poll` 占位返回 `skipped`） | `tests/unit/test_job_handlers.py`、`tests/unit/test_scheduler.py`、`tests/unit/test_plugin_runtime.py` |
-| 个人/集成页面（Garmin/可视化/技术雷达） | `APIRouter`/`APIRoute`、`CLICommand`（Typer 子命令组）、`UISlot("nav")`、`ReviewSectionProvider` | `/visuals*`、`/results` `/links` `/l/{id}`、`/api/v1/links`、`health` / `tech-radar` CLI | `plugins/garmin/`、`plugins/visuals/`、`plugins/tech-radar/` | `tests/unit/test_personal_plugins.py`、`tests/api/test_visuals_pages.py`、`tests/unit/test_garmin_health.py`、`tests/unit/test_garmin_runs.py` |
+| 个人/集成页面（Garmin/可视化/技术雷达/链接代理） | `APIRouter`/`APIRoute`、`CLICommand`（Typer 子命令组）、`UISlot("nav")`、`ReviewSectionProvider` | `/visuals*`、`/results`、`/links` `/l/{id}` `/api/v1/links`、`health` / `tech-radar` CLI | `plugins/garmin/`、`plugins/visuals/`、`plugins/tech-radar/`、`plugins/link-proxy/` | `tests/unit/test_personal_plugins.py`、`tests/unit/test_link_proxy_plugin.py`、`tests/api/test_visuals_pages.py`、`tests/unit/test_garmin_health.py`、`tests/unit/test_garmin_runs.py` |
 
-> 说明：内置 `review`/`capture`/`assistant`/`automation` 是「一方通用插件」，个人/集成插件是 `garmin`/`health-review`/`visuals`/`tech-radar`；领域服务（`services/periods.py` 等）仍在内核中，插件主要贡献入口（页面/API/CLI/导航/设置 Tab/区块/JobHandler）。新插件应优先只调用这些公开 service，不直接写 SQL。
+> 说明：内置 `review`/`capture`/`assistant`/`automation` 是「一方通用插件」，个人/集成插件是 `garmin`/`health-review`/`visuals`/`tech-radar`/`link-proxy`；领域服务（`services/periods.py` 等）仍在内核中，插件主要贡献入口（页面/API/CLI/导航/设置 Tab/区块/JobHandler）。新插件应优先只调用这些公开 service，不直接写 SQL。
 
 ## 2. 从模板到上线
 
@@ -179,7 +179,7 @@ uv run task-center my-cli                     # 若沿用示例命令名，验�
 - 编写/运行测试时可参考：
   - 运行时/贡献/事件/迁移：`tests/unit/test_plugin_runtime.py`；
   - 清单发现/依赖/启停优先级：`tests/unit/test_plugins.py`；
-  - 内置插件：`tests/unit/test_review_plugins.py`（review/capture/assistant）、`tests/unit/test_personal_plugins.py`（garmin/health-review/visuals/tech-radar）；
+  - 内置插件：`tests/unit/test_review_plugins.py`（review/capture/assistant）、`tests/unit/test_personal_plugins.py`（garmin/health-review/visuals/tech-radar/link-proxy）、`tests/unit/test_link_proxy_plugin.py`（link-proxy 独立性与热启停）；
   - 设置页热启停/配置/导航：`tests/api/test_settings_plugins.py`、`tests/api/test_settings_config.py`、`tests/api/test_settings_pages.py`、`tests/api/test_navigation.py`；
   - AI 工具/prompt 贡献：`tests/api/test_ai_api.py`。
 - 仓库级检查：`uv run pytest -q`、`uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy src scripts`。`tests/unit/test_repo_hygiene.py` 会检查模板可复制、README/文档链接存在等。

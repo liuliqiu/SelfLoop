@@ -1,0 +1,35 @@
+id: selfdev-20261224-t10-link-proxy-plugin
+kind: feature
+difficulty: 4
+input: |
+  在 SelfLoop 实现 GitHub issue #10：把链接代理（/links、/l/{id}、/api/v1/links）从 tech-radar 插件抽成独立插件 link-proxy。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $3.0。
+
+  前置：HEAD aa185c2（#1-#7 已完成；插件默认禁用+热启停+设置页，测试 904 全绿）。先读 `plugins/tech-radar/{plugin.toml,plugin.py,pages.py,api.py}`、`src/task_center/services/links.py`、`src/task_center/web/templates/links.html`、`tests/conftest.py`、`tests/plugin_helpers.py`、`tests/unit/test_links.py`、`test_tech_radar_link_proxy.py`、`test_personal_plugins.py`、`test_plugin_runtime.py`、`tests/api/test_api.py` 中 links/artifacts 相关、`docs/plugins.md`、`README.md`。
+
+  需求（issue #10）：
+  1. 新建内置插件 `plugins/link-proxy/`（`plugin.toml` 默认 `enabled = false` 符合默认禁用策略；`id = "link-proxy"`、name「链接代理」、api_version=1、entrypoint="plugin.py:Plugin"、requires=[]、capabilities ui=true、contributions `api_routes = ["/links", "/l/{link_id}", "/api/v1/links"]`、`ui_slots=["nav"]`；`plugin.py` 注册 router + nav「链接」→ `/links`）。
+  2. 迁移实现：
+     - 将 tech-radar 中 `/links` 页面（含 owner/当前用户过滤与现有 links.html 渲染）、`/l/{link_id}` 匿名代理跳转（system=True，302 + record_click）、`POST/GET /api/v1/links` 路由/实现迁到 link-proxy 插件（可新 `pages.py`/`api.py` 或复用/拷贝 tech-radar 对应代码并移除旧实现）；保留链接服务 `task_center.services.links` 与 links 表不变；`/l/{id}` 保持匿名可访问，管理/列表需 auth/owner 隔离不变；`/api/v1/links` 行为/认证/响应完全不变。
+     - tech-radar 插件瘦身：移除 `/links`、`/l/{link_id}`、`/api/v1/links` 路由与 API 注册、移出「链接」nav（只保留 `/results`、tech-radar CLI、nav「最新结果」）；`plugin.toml` contributions 更新；不强制 requires link-proxy；保留 tech-radar 生成链接调用内核 services.links（未启用 link-proxy 时周报降级保留原始 URL 的既有逻辑保持）。
+     - `/links`、`/l/{id}`、`/api/v1/links` URL 不变；禁用 tech-radar 后 `/results` 404 但 `/links` 由 link-proxy 正常；禁用 link-proxy 后 `/links` `/l/{id}` `/api/v1/links` 404，tech-radar `/results` 仍可用（原先链接页不可用），核心正常；AI 只读空间/owner 隔离保持。
+  3. 发现/测试适配：在测试默认插件集合（`tests/conftest.py`、`tests/plugin_helpers.py`、`test_plugin_runtime.py`、`test_personal_plugins.py` 等 DEFAULT_PLUGINS/列出内置插件处）加入 `link-proxy`（默认禁用 manifest 但测试 fixture 显式启用全部内置）；更新原有 tech-radar 断言（`/links` 不再属于 tech-radar；`/l/{id}` `/api/v1/links` 属于 link-proxy；plugin list 含 link-proxy 9 个内置插件）；新增 `tests/unit/test_link_proxy_plugin.py` 或扩展测试：加载/贡献/nav/禁用隔离/启用后 URL 行为/link-proxy 独立于 tech-radar/匿名 `/l/{id}` 跳转与点击统计/owner 列表隔离/插件热启停；现有 904 tests 适配后全绿。
+  4. 文档：`docs/plugins.md` 内置插件表/说明新增 link-proxy（职责 / 与 tech-radar 关系 / 默认禁用），更新 tech-radar 行去掉链接贡献；README 功能/插件描述（结果与链接归属）同步；`docs/flows.md`/`docs/plugin-dev-guide.md` 如提到 tech-radar 负责 links 可顺手更新但不必大改；`docs/glossary.md` 如有链接归属描述更新。
+  5. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件与最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 3.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

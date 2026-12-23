@@ -3,7 +3,7 @@
 SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、自托管的「周期复盘 + 自动化执行 + AI 原生工作流」中心。把通用的「周期 → 意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」内核与个人/集成功能（Garmin 健康/跑步、技术雷达、可视化出图等）通过插件 SPI 与贡献点解耦；AI 作为默认引擎接入闭环，但未配置或关闭时不外发、不阻塞人工流程。
 
 - **当前版本**：`v0.5.0`（包发行名 `task-center`、Python 模块 `task_center`、CLI `task-center`、URL 路径与配置键保持兼容，**不重命名**）。
-- **测试**：当前 **904 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
+- **测试**：当前 **914 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
 - **许可证**：MIT（见 [LICENSE](LICENSE) 与 [docs/open-source-scope.md](docs/open-source-scope.md)）。
 - **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-007`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)），插件见 [docs/plugins.md](docs/plugins.md)，流程见 [docs/flows.md](docs/flows.md)，开发者路径见 [docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
 - **旧名兼容**：旧 Task Center 的包名/CLI `task-center`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
@@ -24,7 +24,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 - 运行时 `task_center.plugin_runtime`：从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现、校验清单、依赖排序、加载、启停、失败隔离；贡献点含 `JobHandler`、`ReviewSectionProvider`、`AITool`、`PromptProvider`、`APIRoute`、`CLICommand`、`UISlot`、事件订阅、迁移登记（`plugin_migrations`）。CLI：`task-center plugin list|info|enable|disable`；`doctor` 提示插件状态。
 - **默认禁用策略**：仓库随附的全部内置/示例/模板插件清单 `enabled = false`，首次安装默认全部禁用；由管理员在 `/settings/plugins` 热启用或 `task-center plugin enable <id>` 显式启用（无批量开启；`<data_dir>/plugins-state.json` 优先级最高，见 [docs/plugins.md](docs/plugins.md)）。下列「一方通用」/「个人/集成」是仓库随附、可由管理员启用的默认推荐集合。
 - **一方通用插件（core 仓库随附、默认禁用、可显式启用）**：`automation`（脚本/任务/运行/调度页面与 API、`automation.argv` JobHandler）、`review`（`/periods*` 周期首页/复盘/收件箱/日历/补课页面、`/planner*` `/summaries*`、`review` / `metrics` / `verify-week` CLI、导航）、`capture`（收件箱 `/capture` 与捕获/归档/转证据入口、`capture.poll` JobHandler）、`assistant`（`/assistant` 说明页、`/ai/audit` 审计与反馈页、info API）。
-- **内置个人/集成插件（随附、默认禁用、完全可选）**：`garmin`（`health` CLI：`append` / `clean-markers` / `runs` / `register-fetch-task`，并贡献周总结健康区块）、`health-review`（独立健康区块插件；当 `garmin` 存在时让位，仅保留旧布局/测试兼容）、`visuals`（`/visuals*` 页面与图片路由、导航）、`tech-radar`（`/results` `/links` `/l/{id}`、`/api/v1/links`、`tech-radar` CLI、导航）。
+- **内置个人/集成插件（随附、默认禁用、完全可选）**：`garmin`（`health` CLI：`append` / `clean-markers` / `runs` / `register-fetch-task`，并贡献周总结健康区块）、`health-review`（独立健康区块插件；当 `garmin` 存在时让位，仅保留旧布局/测试兼容）、`visuals`（`/visuals*` 页面与图片路由、导航）、`tech-radar`（`/results`、`tech-radar` CLI、导航）、`link-proxy`（`/links` `/l/{id}` `/api/v1/links` 链接代理与点击统计、导航；已从 `tech-radar` 拆出，二者互不依赖）。
 - **示例与模板（默认禁用）**：`plugins/example/`（JobHandler/ReviewSectionProvider/CLI/API/UI/Event 全量演示）、`plugins/template/`（可复制最小模板）。
 - 启停：`/settings/plugins`（仅 admin，热生效）；或 `task-center plugin enable|disable <id>`（写入 `<data_dir>/plugins-state.json`，重启/下次创建 app 生效）；或 `[plugins] enabled/disabled` 配置。禁用后相关页面 404、导航/CLI/API 撤销，核心仍可启动。
 - **插件非沙箱**：进程内插件是受信任代码，`capabilities` 仅用于展示/审计；Web 不提供任意安装，只安装可信插件。
@@ -46,7 +46,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 ### 自动化、结果与旧功能兼容
 
 - **脚本/任务/运行**：从命令导入脚本、参数化管理、Web 选择文件/目录执行、历史参数、任务复用、运行记录（stdout/stderr/退出码/耗时/摘要）、任务级 5 段 cron（仅 `serve` 运行时生效，错过不补跑，同任务运行中跳过）。
-- **文件中心与链接**：`/l/{id}` 链接代理与点击统计（`/links`）、`/results` 最新结果、`/artifacts` 文件中心（只读浏览结果目录 + 用户上传文档）、`/uploads` 上传文档（按 owner 隔离，默认 admin 兼容旧目录）；文件中心顶部两 Tab：文件 `/artifacts` / 上传 `/uploads`。
+- **文件中心与链接**：`/l/{id}` 链接代理与点击统计（`/links`，由 `link-proxy` 插件提供）、`/results` 最新结果（由 `tech-radar` 插件提供）、`/artifacts` 文件中心（只读浏览结果目录 + 用户上传文档）、`/uploads` 上传文档（按 owner 隔离，默认 admin 兼容旧目录）；文件中心顶部两 Tab：文件 `/artifacts` / 上传 `/uploads`。
 - **周计划/周总结旧版**：`/planner` 七列看板、`/summaries` 周总结/父总结/追加/AI 汇总（由 `review` 插件提供，旧表与旧 URL 保留）。
 - **Garmin / 可视化**：`health` CLI 与周总结健康/跑步区块；`/visuals` 依赖可选外部 imagekit（不配置也能启动，仅提示无法出图）。
 
@@ -205,7 +205,7 @@ data_dir = "var/health"
 
 [plugins]
 # enabled = ["automation", "review", "capture", "assistant"]
-# disabled = ["garmin", "visuals", "tech-radar", "health-review"]
+# disabled = ["garmin", "visuals", "tech-radar", "link-proxy", "health-review"]
 # [plugins.example]
 # enabled = false
 ```
@@ -296,7 +296,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 
 ```bash
 uv sync --all-groups
-uv run pytest -q                 # 当前 904 tests（含架构守卫与仓库卫生测试）
+uv run pytest -q                 # 当前 914 tests（含架构守卫与仓库卫生测试）
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src scripts
@@ -321,7 +321,7 @@ CI（`.github/workflows/ci.yml`）在 Python 3.11 与 3.13 上执行相同命令
 
 ## 技术雷达（可选辅助工具）
 
-`scripts/` 下有独立于服务运行时的抓取/周报工具（抓取 GitHub Trending、AI Index、掘金、Hacker News、Product Hunt、知乎、华尔街见闻、财联社、凤凰网、中指云房价、易车等），按分类生成周报与过程文档；由 `tech-radar` 插件读取结果（`/results`、`/links`、`/l/{id}`）。用法见 [scripts/README.md](scripts/README.md)、[tech-radar.toml](tech-radar.toml) 与 [docs/13-tech-radar.md](docs/13-tech-radar.md)。
+`scripts/` 下有独立于服务运行时的抓取/周报工具（抓取 GitHub Trending、AI Index、掘金、Hacker News、Product Hunt、知乎、华尔街见闻、财联社、凤凰网、中指云房价、易车等），按分类生成周报与过程文档；由 `tech-radar` 插件读取结果（`/results`），链接代理 `/links`、`/l/{id}`、`/api/v1/links` 由 `link-proxy` 插件提供（周报生成仍调用内核 `services.links`，未启用 `link-proxy` 时保留原始 URL）。用法见 [scripts/README.md](scripts/README.md)、[tech-radar.toml](tech-radar.toml) 与 [docs/13-tech-radar.md](docs/13-tech-radar.md)。
 
 ```bash
 uv run python scripts/fetch/fetch_daily.py           # 每日抓取
@@ -340,7 +340,7 @@ uv run task-center serve --no-open                   # 启用链接代理后重�
 ├── pyproject.toml / uv.lock
 ├── .github/workflows/ci.yml        # CI：ruff/mypy/pytest，Python 3.11 + 3.13
 ├── docs/                           # ADR(001-007)、flows、plugin-dev-guide、plugins、ai-gateway、迁移、术语、历史设计（selfdev 为归档）
-├── plugins/                        # automation/review/capture/assistant + garmin/visuals/tech-radar/health-review + example/template
+├── plugins/                        # automation/review/capture/assistant + garmin/visuals/tech-radar/link-proxy/health-review + example/template
 ├── examples/                       # 虚构样例（配置、captures/review JSON）
 ├── scripts/                        # 技术雷达/健康等独立辅助工具
 ├── tech-radar.toml / tech-radar.local.toml.example

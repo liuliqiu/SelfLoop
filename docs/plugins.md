@@ -212,13 +212,14 @@ task-center doctor                   # 展示已加载/错误/禁用插件与提
 | `garmin` | `plugins/garmin/` | 默认禁用（需显式启用） | CLI `health`（`append`/`clean-markers`/`runs`/`register-fetch-task`）、`ReviewSectionProvider` (`garmin.health`) | 个人/集成插件：Garmin 健康/跑步 CLI 与周总结健康区块；禁用后 CLI 消失、周总结无健康行 |
 | `health-review` | `plugins/health-review/` | 默认禁用（需显式启用） | `ReviewSectionProvider` (`garmin.health`) | 独立旧布局/兼容区块；当发现 `garmin` 插件（启用或禁用）时让位不注册，仅在仅有该插件的旧布局/测试中注册 |
 | `visuals` | `plugins/visuals/` | 默认禁用（需显式启用） | 页面/路由 `/visuals`、`POST /visuals/refresh`、`/visuals/image/{path}`、UI nav（可视化） | 个人插件：周数据可视化（可选 imagekit 外部工具） |
-| `tech-radar` | `plugins/tech-radar/` | 默认禁用（需显式启用） | 页面 `/results` `/links` `/l/{id}`、API `POST|GET /api/v1/links`、CLI `tech-radar`、UI nav（最新结果/链接） | 个人/集成插件：技术雷达结果与链接代理；抓取脚本仍在 `scripts/` 独立运行 |
+| `tech-radar` | `plugins/tech-radar/` | 默认禁用（需显式启用） | 页面 `/results`、CLI `tech-radar`、UI nav（最新结果） | 个人/集成插件：技术雷达结果页与 CLI；抓取脚本仍在 `scripts/` 独立运行；链接代理已拆到 `link-proxy`，生成周报仍调用内核 `services.links`（未启用 `link-proxy` 时保留原始 URL 降级） |
+| `link-proxy` | `plugins/link-proxy/` | 默认禁用（需显式启用） | 页面 `/links`、`/l/{id}` 匿名代理跳转、API `POST|GET /api/v1/links`、UI nav（链接） | 个人/集成插件：链接代理/点击统计入口（issue #10 从 `tech-radar` 拆出）；领域服务与 `links` 表仍在内核 `task_center.services.links`；不依赖 `tech-radar`，禁用后 `/links` `/l/{id}` `/api/v1/links` 404，而 `tech-radar` `/results` 与核心仍正常 |
 | `example` | `plugins/example/` | 默认禁用 | JobHandler / ReviewSectionProvider / CLI / API / UI nav / Event | 可加载示例 |
 | `template` | `plugins/template/` | 默认禁用 | JobHandler / ReviewSectionProvider / CLI | 可复制的最小插件模板 |
 
 **默认禁用策略（issue #3 起）**：仓库内全部内置/示例/模板插件清单均为 `enabled = false`；首次安装默认全部禁用，由管理员在设置页 `/settings/plugins` 热启用或 `task-center plugin enable <id>` 显式启用（无批量开启）。`plugins-state.json` 的 `plugins` 布尔状态优先级最高（见 §7）。README 中「一方通用插件 / 内置个人插件」描述的是**仓库随附、可由管理员启用的默认推荐集合**，不是首次安装即启用。
 
-`automation` / `review` / `capture` / `assistant`（仓库随附的一方通用插件，默认禁用、需显式启用）与 `garmin` / `health-review` / `visuals` / `tech-radar`（个人/集成插件，可启用/禁用/卸载）均由项目根 `plugins/` 发现并加载：
+`automation` / `review` / `capture` / `assistant`（仓库随附的一方通用插件，默认禁用、需显式启用）与 `garmin` / `health-review` / `visuals` / `tech-radar` / `link-proxy`（个人/集成插件，可启用/禁用/卸载）均由项目根 `plugins/` 发现并加载：
 
 - **`automation`**：`/scripts*` `/tasks*` `/runs*` 页面、`/api/v1/scripts|tasks|runs`、`automation.argv` JobHandler 与导航（脚本/任务/运行记录）。禁用后这些页面/API 404，但核心登录/health/links/requests/deliveries 等仍正常；automation 的 Task/周计划链接与导航在 review 禁用时仍工作。
 - **`review`**：`/periods*` 周期中心（`/periods` 本周期、`/periods?tab=timeline|catchup|planner|summaries` 303 跳转、`/periods/calendar` 时间线、`/periods/catchup` 补课、`/periods/{kind}/{key}` 复盘、收件箱入口）与旧 `/planner*` `/summaries*` 页面（周计划/周总结作为周期中心 Tab 复用旧 URL）、设置页 `/settings/periods`（多年块/边界归属/复盘节奏，admin only）、单一导航入口（周期）与设置 Tab（周期）、CLI `review`（`prepare`/`status`/`confirm`/`skip`）与 `metrics set`、`verify-week`。核心 `api/app.py` 不再定义或导入这些路由，`cli/main.py` 不再硬编码这些命令；启用时 URL/行为/owner 隔离与旧测试完全不变。禁用后核心启动、登录、health、plugins、requests、deliveries、automation 正常，`/periods*` `/planner*` `/summaries*` `/settings/periods` 返回 404，导航不显示「周期」、设置页无「周期」Tab（`/settings` 仍可访问并显示空态），`review`/`metrics`/`verify-week` CLI 命令消失；重新启用即恢复。领域服务 `task_center.services.planner*` 保留在 core 供兼容导入与 `planner_summaries` 使用（`ReviewSectionProvider` 聚合仍由 kernel SPI `task_center.review_sections` 提供，健康区块仍参与周总结）。
@@ -226,16 +227,18 @@ task-center doctor                   # 展示已加载/错误/禁用插件与提
 - **`assistant`**：`/assistant` 说明页、`/ai/audit` AI 状态/审计/反馈页（含 `POST /ai/feedback`）与 `/api/v1/plugins/assistant/info` API、导航（助手）。AI Gateway 与 AI 工作流由内核 `task_center.ai_gateway` + `services/ai_workflows.py` 提供，插件页面只读展示/记录反馈，不直接调用真实 AI。禁用/卸载后核心正常，相关页面 404/导航隐藏。
 - **`garmin`**：`health` CLI（`append`/`clean-markers`/`runs`/`register-fetch-task`）与周总结健康 `ReviewSectionProvider`（`garmin.health`）。个人/集成插件，禁用/卸载后 `health` CLI 消失、周总结仍生成但无健康/跑步行，核心正常启动。
 - **`health-review`**：独立旧布局/兼容区块，注册 `garmin.health` `ReviewSectionProvider`；当发现 `garmin` 插件（无论启用或禁用）时让位不注册，使 `garmin` 成为唯一健康区块来源；仅在仅有该插件的旧布局/测试中注册。禁用后周总结仍生成但无健康/跑步行。
+- **`tech-radar`**：`/results` 最新结果页与 `tech-radar` CLI（`results`）、导航（最新结果）。链接代理路由已拆出到 `link-proxy`（不强制 `requires`）；生成周报的独立脚本仍调用内核 `services.links`，未启用 `link-proxy` 时降级保留原始 URL。禁用/卸载后 `/results` 404、导航与 CLI 消失，核心与 `link-proxy` 仍正常。
+- **`link-proxy`**：`/links` 链接点击统计页（按当前用户可读空间过滤）、匿名 `/l/{id}` 代理跳转与点击计数（`system=True`）、`POST|GET /api/v1/links` API 与导航（链接）。独立于 `tech-radar`：禁用 `tech-radar` 后 `/links` `/l/{id}` `/api/v1/links` 仍可用；禁用 `link-proxy` 后这些路由 404 而 `tech-radar` `/results` 仍可用（原先链接页不可用）。链接服务/表仍在内核 `task_center.services.links`。
 
 **启停方式**（编辑配置或 CLI，重启后生效）：
 
 ```bash
-task-center plugin list                 # 应显示 automation/review/capture/assistant/garmin/health-review/visuals/tech-radar
+task-center plugin list                 # 应显示 automation/review/capture/assistant/garmin/health-review/visuals/tech-radar/link-proxy
 task-center plugin disable review       # 持久化到 var/plugins-state.json
 task-center plugin enable review        # 恢复
 # 或 task-center.toml:
 # [plugins]
-# disabled = ["review", "capture", "assistant", "garmin", "health-review", "visuals", "tech-radar"]
+# disabled = ["review", "capture", "assistant", "garmin", "health-review", "visuals", "tech-radar", "link-proxy"]
 ```
 
 **核心无 review/capture/assistant/个人插件也可启动**：去掉这些插件目录或禁用后，核心仍能启动并完成登录/health/plugins/requests/deliveries/automation；相应页面 404、导航与 CLI 命令消失。
@@ -304,7 +307,7 @@ class Plugin:
 
 ## 10. 边界（当前不做）
 
-- 当前三方分类：内核（SPI/运行时/调度/DB/AI Gateway/审计等）；core 仓库随附的一方通用插件（`automation` / `review` / `capture` / `assistant`，默认禁用、由管理员显式启用）；个人/集成插件（`garmin` / `health-review` / `visuals` / `tech-radar`，可启用/禁用/卸载，不影响核心启动）。不存在尚未迁出的个人运行时模块（`scripts/` 下的外部抓取工具仍可独立运行，不由服务核心导入）；
+- 当前三方分类：内核（SPI/运行时/调度/DB/AI Gateway/审计等）；core 仓库随附的一方通用插件（`automation` / `review` / `capture` / `assistant`，默认禁用、由管理员显式启用）；个人/集成插件（`garmin` / `health-review` / `visuals` / `tech-radar` / `link-proxy`，可启用/禁用/卸载，不影响核心启动）。不存在尚未迁出的个人运行时模块（`scripts/` 下的外部抓取工具仍可独立运行，不由服务核心导入）；
 - 不提供 Web 插件安装/上传，不宣称沙箱或权限隔离；插件间协作的 `provides`/`consumes` 字段尚未实现（当前靠 id 约定、事件与公开服务）；
 - 文件中心（内核，非插件）：侧边栏单一「文件中心」入口（`/artifacts` 文件 Tab + `/uploads` 上传 Tab），上传支持文档格式 `.md/.markdown/.txt/.docx/.xlsx/.pptx/.pdf/.csv/.json/.html/.htm/.xml`（Markdown 渲染，其他文本只读预览，二进制仅保存/下载）；
 - `async register` 仅 best-effort 调度，推荐同步注册；复杂初始化应在首次使用或事件回调中完成；

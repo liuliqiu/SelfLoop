@@ -26,6 +26,7 @@ DEFAULT_PLUGINS = (
     "garmin",
     "visuals",
     "tech-radar",
+    "link-proxy",
 )
 
 
