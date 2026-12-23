@@ -527,6 +527,38 @@ def read_plugin_configs(data_dir: Path) -> dict[str, dict[str, Any]]:
     return configs
 
 
+def read_nav_preferences(data_dir: Path) -> dict[str, list[str]]:
+    """Read sidebar navigation preferences from ``<data_dir>/plugins-state.json``.
+
+    Returns ``{"hidden": [...], "order": [...]}`` with href keys.  Missing,
+    corrupt or legacy files (without a ``nav`` key) yield empty lists, which
+    means "show everything in the default order".
+    """
+
+    hidden: list[str] = []
+    order: list[str] = []
+    path = Path(data_dir) / PLUGIN_STATE_FILENAME
+    if not path.is_file():
+        return {"hidden": hidden, "order": order}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"hidden": hidden, "order": order}
+    if not isinstance(raw, dict):
+        return {"hidden": hidden, "order": order}
+    nav = raw.get("nav")
+    if not isinstance(nav, dict):
+        return {"hidden": hidden, "order": order}
+    for key, target in (("hidden", hidden), ("order", order)):
+        values = nav.get(key)
+        if not isinstance(values, list):
+            continue
+        for item in values:
+            if isinstance(item, str) and item and item not in target:
+                target.append(item)
+    return {"hidden": hidden, "order": order}
+
+
 def _load_plugins_config(section: dict[str, Any], data_dir: Path | None = None) -> PluginsConfig:
     enabled = _canonical_plugin_list(section.get("enabled", []), "plugins.enabled")
     disabled = _canonical_plugin_list(section.get("disabled", []), "plugins.disabled")

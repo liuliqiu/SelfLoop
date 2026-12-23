@@ -238,7 +238,8 @@ ctx.register_ui_slot(
 ctx.register_api_router(my_settings_router)
 ```
 
-- `build_context` 的 `plugin_settings_entries = runtime.ui_slot_entries("settings_section")` 注入 `settings_tabs.html`；核心设置页 `/settings` 只对 admin 可访问，Tab 列表包含核心五个（设置/插件/账号/配置/模型）+ 已启用插件贡献的 Tab；热启停时 Tab 随启用/卸载增删；禁用/卸载后路由撤销（404）并回退到空态/其他 Tab。
+- `build_context` 的 `plugin_settings_entries = runtime.ui_slot_entries("settings_section")` 注入 `settings_tabs.html`；核心设置页 `/settings` 只对 admin 可访问，Tab 列表包含核心六个（设置/插件/账号/配置/模型/导航）+ 已启用插件贡献的 Tab；热启停时 Tab 随启用/卸载增删；禁用/卸载后路由撤销（404）并回退到空态/其他 Tab。
+- 插件 `nav` slot 条目会出现在侧边栏与命令面板（`/api/v1/nav`），管理员可在设置中心「导航」Tab（`/settings/nav`）隐藏或调整顺序（偏好写入 `<data_dir>/plugins-state.json` 的 `nav` 键；隐藏仅影响侧边栏/命令面板，不等于禁用插件）。插件无需感知该偏好。
 - 已实现示例：`review` 插件贡献「周期」Tab（`/settings/periods`：多年块新建/删除、边界归属决定、复盘节奏只读展示，admin only，仅操作 admin 自己空间，不接受 `owner_id`）。
 - 插件贡献的设置页面**必须自己校验 admin**（非 admin 403；未登录走登录跳转），并走与核心页面一致的 CSRF 表单。
 

@@ -22,16 +22,9 @@
     </div>
     <nav class="nav">
       {% block nav %}
-      <a class="{{ 'active' if page == 'dashboard' else '' }}" href="/" data-short="概览" title="概览">概览</a>
-      <a class="{{ 'active' if page in ['agents', 'requests', 'deliveries'] else '' }}" href="/agents" data-short="智能体" title="智能体">智能体</a>
-      <a class="{{ 'active' if page in ['artifacts', 'uploads'] else '' }}" href="/artifacts" data-short="文件" title="文件中心">文件中心</a>
-      {% set period_pages = ['periods', 'periods_calendar', 'periods_catchup', 'planner', 'summaries'] %}
-      {% for entry in plugin_nav_entries %}
-      <a class="{{ 'active' if page and (entry.href == '/' + page or (entry.href == '/periods' and page in period_pages)) else '' }}" href="{{ entry.href or '#' }}" data-short="{{ entry.title }}" title="{{ entry.title }}">{{ entry.title }}</a>
+      {% for entry in sidebar_nav %}
+      <a class="{{ 'active' if entry.active else '' }}" href="{{ entry.href }}" data-short="{{ entry.short }}" title="{{ entry.title }}">{{ entry.title }}</a>
       {% endfor %}
-      {% if current_user and current_user.is_admin %}
-      <a class="{{ 'active' if page == 'settings' else '' }}" href="/settings" data-short="设置" title="设置">设置</a>
-      {% endif %}
       {% endblock %}
     </nav>
     <div class="sidebar-foot">
@@ -39,6 +32,7 @@
       {{ config.host }}:{{ config.port }}
       {% if current_user %}
       <br><span class="badge status-muted">{{ current_user.name }} · {{ current_user.role }}</span>
+      <div class="sidebar-hint small">按 <kbd>Ctrl</kbd>+<kbd>K</kbd> 搜索页面与命令</div>
       <form method="post" action="/logout" class="logout-form">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <button class="btn small ghost" type="submit">退出登录</button>
@@ -57,6 +51,24 @@
   </main>
 </div>
 <div id="toast" class="toast" hidden></div>
+{% if current_user %}
+<div id="command-palette" class="palette-backdrop" hidden role="dialog" aria-modal="true"
+     aria-label="命令面板" data-command-palette>
+  <div class="palette-modal" role="document">
+    <div class="palette-head">
+      <input id="command-palette-input" class="palette-input" type="text"
+             placeholder="搜索页面、插件或设置…（Esc 关闭）" autocomplete="off" spellcheck="false"
+             role="combobox" aria-expanded="true" aria-controls="command-palette-list"
+             aria-label="搜索命令" data-command-palette-input>
+      <button type="button" class="btn small ghost" data-command-palette-close aria-label="关闭命令面板">Esc</button>
+    </div>
+    <ul id="command-palette-list" class="palette-list" role="listbox"
+        aria-label="命令结果" data-command-palette-list></ul>
+    <div class="palette-foot muted small">↑↓ 选择 · Enter 打开 · Esc 关闭 · Ctrl/Cmd+K 切换</div>
+  </div>
+</div>
+<script src="/static/command_palette.js" defer></script>
+{% endif %}
 <script src="/static/app.js" defer></script>
 {% block scripts %}{% endblock %}
 </body>

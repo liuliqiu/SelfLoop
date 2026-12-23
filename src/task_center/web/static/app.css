@@ -481,3 +481,48 @@ dialog.entry-dialog .modal, dialog.week-dialog .modal { width: 100%; max-height:
 .tabs .tab { padding: 6px 12px; border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 600; }
 .tabs .tab:hover { color: var(--text); text-decoration: none; background: var(--surface-2); }
 .tabs .tab.active { color: #fff; background: var(--accent); }
+
+/* Command palette (Ctrl/Cmd+K) and settings nav management. */
+.sidebar-hint { margin-top: 6px; color: #98a2b3; }
+.sidebar-hint kbd, .palette-foot kbd {
+  display: inline-block; padding: 0 5px; border-radius: 4px;
+  border: 1px solid #344054; background: #1d2939; color: #d0d5dd;
+  font-family: inherit; font-size: 11px; line-height: 1.6;
+}
+.palette-backdrop {
+  position: fixed; inset: 0; background: rgba(16, 24, 40, .45);
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: 12vh 20px 20px; z-index: 60;
+}
+.palette-modal {
+  background: var(--surface); border-radius: 12px; width: min(620px, 100%);
+  max-height: 70vh; display: flex; flex-direction: column;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .25); overflow: hidden;
+}
+.palette-head {
+  display: flex; align-items: center; gap: 8px; padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+}
+.palette-input {
+  flex: 1; border: 0; outline: none; font-size: 15px; background: transparent;
+  color: var(--text); padding: 4px 2px;
+}
+.palette-list {
+  list-style: none; margin: 0; padding: 6px; overflow: auto; flex: 1;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.palette-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 9px 10px; border-radius: 8px; cursor: pointer;
+}
+.palette-item.active { background: var(--accent-2); }
+.palette-item-title { font-weight: 600; }
+.palette-item-meta { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.palette-empty { padding: 14px 10px; }
+.palette-foot {
+  padding: 8px 14px; border-top: 1px solid var(--border);
+  background: var(--surface-2);
+}
+.nav-prefs-table { margin-top: 10px; }
+.nav-order-input { width: 76px; }
+.nav-prefs-form .row { margin-top: 12px; }

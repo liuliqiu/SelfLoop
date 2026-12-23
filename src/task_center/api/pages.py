@@ -162,8 +162,11 @@ def ai_state_summary(state: Any) -> dict[str, Any]:
 
 
 def build_context(request: Request, page: str, **extra: Any) -> dict[str, Any]:
+    from task_center.navigation import effective_nav
+
     state = request.app.state.tc
     actor = getattr(request.state, "current_user", None)
+    nav = effective_nav(state, actor, page)
     context: dict[str, Any] = {
         "request": request,
         "page": page,
@@ -175,7 +178,9 @@ def build_context(request: Request, page: str, **extra: Any) -> dict[str, Any]:
         "today": planner.local_today(state.config).isoformat(),
         "current_user": actor,
         "csrf_token": getattr(request.state, "csrf_token", ""),
-        "plugin_nav_entries": plugin_nav_entries(state),
+        "sidebar_nav": nav["sidebar_nav"],
+        "nav_preferences": nav["nav_preferences"],
+        "plugin_nav_entries": nav["plugin_nav_entries"],
         "plugin_settings_entries": plugin_settings_entries(state),
         "loaded_plugins": loaded_plugin_ids(state),
         "ai_state": ai_state_summary(state),

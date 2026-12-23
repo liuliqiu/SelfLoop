@@ -36,6 +36,7 @@ from task_center.api.routes import router as api_router
 from task_center.api.settings_accounts import create_router as create_settings_accounts_router
 from task_center.api.settings_config import create_router as create_settings_config_router
 from task_center.api.settings_models import create_router as create_settings_models_router
+from task_center.api.settings_nav import create_router as create_settings_nav_router
 from task_center.api.state import AppState, uptime
 from task_center.api.welcome import create_router as create_welcome_router
 from task_center.config import Config
@@ -357,6 +358,7 @@ def create_app(config: Config) -> FastAPI:
     app.include_router(create_settings_accounts_router(templates))
     app.include_router(create_settings_config_router(templates))
     app.include_router(create_settings_models_router(templates))
+    app.include_router(create_settings_nav_router(templates))
     app.include_router(create_welcome_router(templates))
     # Load enabled plugins when the app is constructed so their API routes and
     # other contributions are available to TestClient/ASGI clients immediately.
