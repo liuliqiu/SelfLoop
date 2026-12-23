@@ -82,11 +82,18 @@ def test_review_capture_assistant_load_and_contribute(tmp_path: Path) -> None:
         assert commands["verify-week"]["plugin_id"] == "review"
 
         nav = {entry["href"]: entry["plugin_id"] for entry in runtime.ui_slot_entries("nav")}
-        assert nav["/planner"] == "review"
-        assert nav["/summaries"] == "review"
+        review_nav = [
+            entry for entry in runtime.ui_slot_entries("nav") if entry["plugin_id"] == "review"
+        ]
+        assert [entry["href"] for entry in review_nav] == ["/periods"]
+        assert review_nav[0]["title"] == "周期"
+        assert nav["/periods"] == "review"
         assert nav["/capture"] == "capture"
         assert nav["/assistant"] == "assistant"
         assert nav["/tasks"] == "automation"
+        settings = {entry["href"]: entry for entry in runtime.ui_slot_entries("settings_section")}
+        assert settings["/settings/periods"]["plugin_id"] == "review"
+        assert settings["/settings/periods"]["title"] == "周期"
 
         assert runtime.job_handlers()["capture.poll"] == "capture"
         assert get_job_handler("capture.poll") is not None
@@ -97,6 +104,7 @@ def test_review_capture_assistant_load_and_contribute(tmp_path: Path) -> None:
     assert "metrics" not in runtime.cli_commands()
     assert "verify-week" not in runtime.cli_commands()
     assert runtime.ui_slot_entries("nav") == []
+    assert runtime.ui_slot_entries("settings_section") == []
     assert get_job_handler("capture.poll") is None
 
 
@@ -174,8 +182,19 @@ async def test_disabled_review_core_starts_pages_404_and_nav_hidden(config) -> N
                     entry["href"]
                     for entry in application.state.plugin_runtime.ui_slot_entries("nav")
                 }
+                assert "/periods" not in nav
                 assert "/planner" not in nav and "/summaries" not in nav
                 assert "/tasks" in nav
+                assert application.state.plugin_runtime.ui_slot_entries("settings_section") == []
+                # Settings center remains accessible with empty state; review settings 404.
+                settings = await client.get("/settings")
+                assert settings.status_code == 200
+                assert "/settings/periods" not in settings.text
+                assert "暂无插件设置" in settings.text
+                assert (await client.get("/settings/periods")).status_code == 404
+                periods_page = await client.get("/tasks")
+                assert 'href="/periods"' not in periods_page.text
+                assert (await client.get("/periods")).status_code == 404
     finally:
         cli._invalidate_plugin_cli_cache()
 
@@ -194,7 +213,11 @@ async def test_reenabling_review_restores_pages_and_nav(config) -> None:
             nav = {
                 entry["href"] for entry in application.state.plugin_runtime.ui_slot_entries("nav")
             }
-            assert {"/planner", "/summaries"} <= nav
+            assert "/periods" in nav
+            assert "/settings/periods" in {
+                entry["href"]
+                for entry in application.state.plugin_runtime.ui_slot_entries("settings_section")
+            }
     finally:
         cli._invalidate_plugin_cli_cache()
 

@@ -3,10 +3,10 @@
 {% block heading %}复盘节奏 / 补课{% endblock %}
 {% block actions %}
   {% if owner_id %}<span class="badge status-muted">只读空间</span>{% endif %}
-  <a class="btn ghost" href="{{ home_href }}">本周期</a>
-  <a class="btn ghost" href="{{ calendar_href }}">日历</a>
 {% endblock %}
 {% block content %}
+{% set period_active_tab = 'catchup' %}
+{% include "period_tabs.html" %}
 {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
 {% if notice %}<div class="alert warn">{{ notice }}</div>{% endif %}
 

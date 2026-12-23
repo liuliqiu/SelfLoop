@@ -28,9 +28,13 @@
       <a class="{{ 'active' if page == 'deliveries' else '' }}" href="/deliveries" data-short="投递" title="投递">投递</a>
       <a class="{{ 'active' if page == 'uploads' else '' }}" href="/uploads" data-short="上传" title="上传 Markdown">上传 Markdown</a>
       <a class="{{ 'active' if page == 'artifacts' else '' }}" href="/artifacts" data-short="结果" title="结果文件">结果文件</a>
+      {% set period_pages = ['periods', 'periods_calendar', 'periods_catchup', 'planner', 'summaries'] %}
       {% for entry in plugin_nav_entries %}
-      <a class="{{ 'active' if page and entry.href == '/' + page else '' }}" href="{{ entry.href or '#' }}" data-short="{{ entry.title }}" title="{{ entry.title }}">{{ entry.title }}</a>
+      <a class="{{ 'active' if page and (entry.href == '/' + page or (entry.href == '/periods' and page in period_pages)) else '' }}" href="{{ entry.href or '#' }}" data-short="{{ entry.title }}" title="{{ entry.title }}">{{ entry.title }}</a>
       {% endfor %}
+      {% if current_user and current_user.is_admin %}
+      <a class="{{ 'active' if page == 'settings' else '' }}" href="/settings" data-short="设置" title="设置">设置</a>
+      {% endif %}
       {% endblock %}
     </nav>
     <div class="sidebar-foot">

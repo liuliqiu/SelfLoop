@@ -1,0 +1,128 @@
+{% extends "base.html" %}
+{% block title %}设置 · 周期 · Task Center{% endblock %}
+{% block heading %}设置 · 周期{% endblock %}
+{% block content %}
+{% include "settings_tabs.html" %}
+{% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+{% if notice %}<div class="alert warn">{{ notice }}</div>{% endif %}
+
+<section class="panel" id="multi-year">
+  <div class="panel-head">
+    <h2>多年块</h2>
+    <span class="muted small">3 / 4 / 5 年 + 起始年/锚点日期；已有复盘/上卷数据的多年块不可删除</span>
+  </div>
+  <form method="post" action="/settings/periods/multi-year" class="filter-bar">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>长度
+      <select name="length">
+        {% for n in multi_year_lengths %}
+        <option value="{{ n }}" {{ 'selected' if n == 5 else '' }}>{{ n }} 年</option>
+        {% endfor %}
+      </select>
+    </label>
+    <label>起始年
+      <input type="number" name="start_year" min="1900" max="2200" value="{{ default_start_year }}">
+    </label>
+    <label>锚点日期（可选）
+      <input type="date" name="anchor_date" value="">
+    </label>
+    <button class="btn primary" type="submit">创建多年块</button>
+  </form>
+  {% if multi_year_rows %}
+  <table class="table compact">
+    <thead><tr><th>多年块</th><th>范围</th><th>状态</th><th>操作</th></tr></thead>
+    <tbody>
+      {% for row in multi_year_rows %}
+      <tr>
+        <td>{{ row.key }}</td>
+        <td>{{ row.start_date }} ~ {{ row.end_date }}</td>
+        <td><span class="badge {{ 'status-success' if row.status == 'open' else 'status-muted' }}">{{ row.status_label }}</span></td>
+        <td>
+          <form method="post" action="/settings/periods/multi-year/{{ row.id }}/delete"
+                data-confirm="删除多年块 {{ row.key }}？">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <button class="btn small danger ghost" type="submit">删除</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">尚无多年块。</p>
+  {% endif %}
+</section>
+
+<section class="panel" id="boundary">
+  <div class="panel-head">
+    <h2>边界归属</h2>
+    <span class="muted small">仅影响上卷归属，不改变子周期数据；重置回默认（周一所在月）</span>
+  </div>
+  <form method="post" action="/settings/periods/boundary" class="filter-bar">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <label>子周期类型
+      <select name="child_kind">
+        <option value="week" {{ 'selected' if boundary_kind == 'week' else '' }}>周</option>
+        <option value="month" {{ 'selected' if boundary_kind == 'month' else '' }}>月</option>
+        <option value="quarter" {{ 'selected' if boundary_kind == 'quarter' else '' }}>季</option>
+      </select>
+    </label>
+    <label>子周期 key
+      <input name="child_key" value="{{ boundary_key }}" placeholder="2026-W49">
+    </label>
+    <label>决定
+      <select name="decision">
+        <option value="prev" {{ 'selected' if boundary_decision == 'prev' else '' }}>prev（前一个月/季/年）</option>
+        <option value="next" {{ 'selected' if boundary_decision == 'next' else '' }}>next（后一个月/季/年）</option>
+      </select>
+    </label>
+    <label>备注
+      <input name="note" value="{{ boundary_note }}" placeholder="可选">
+    </label>
+    <button class="btn primary" type="submit">保存决定</button>
+  </form>
+  {% if decisions %}
+  <table class="table compact">
+    <thead><tr><th>子周期</th><th>决定</th><th>父周期</th><th>备注</th><th>操作</th></tr></thead>
+    <tbody>
+      {% for d in decisions %}
+      <tr>
+        <td>{{ d.child_kind }} {{ d.child_key }}</td>
+        <td>{{ d.decision }}</td>
+        <td>{{ d.parent_kind }} {{ d.parent_key }}</td>
+        <td>{{ d.note or '—' }}</td>
+        <td>
+          <form method="post" action="/settings/periods/boundary/reset">
+            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+            <input type="hidden" name="child_kind" value="{{ d.child_kind }}">
+            <input type="hidden" name="child_key" value="{{ d.child_key }}">
+            <button class="btn small ghost" type="submit">重置默认</button>
+          </form>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted">尚无显式边界决定（全部使用默认：周一所在月）。</p>
+  {% endif %}
+</section>
+
+<section class="panel" id="rhythm">
+  <div class="panel-head">
+    <h2>复盘节奏</h2>
+    <span class="muted small">当前为固定节奏（只读）：周日预备 · 周一截止 · +{{ rhythm_constants.grace_days }} 天宽限 · skipped 无惩罚</span>
+  </div>
+  <ul class="plain-list">
+    <li>预备日 = 周期结束日（周日）</li>
+    <li>截止日 = 次日（周一）</li>
+    <li>宽限期 = 截止日 + {{ rhythm_constants.grace_days }} 天（周四止），之后进入补课（逾期）</li>
+    <li>跳过/已跳过（skipped）无惩罚、无红点，下一周照常进行</li>
+    <li>阶段：{% for stage in rhythm_constants.stages %}{{ stage.label }}（{{ stage.key }}）{{ '、' if not loop.last else '' }}{% endfor %}</li>
+  </ul>
+  <p class="muted small">本周示例（{{ current_week }}，今日 {{ today }}）：{{ rhythm_example.label }}
+    · {{ rhythm_example.prepare_date }} 预备 / {{ rhythm_example.due_date }} 截止 / {{ rhythm_example.grace_until }} 宽限止
+    · 阶段 {{ rhythm_example.stage }}</p>
+  <p class="muted small">说明：当前节奏常量固定，不提供配置存储（后续 issue 另做）。</p>
+</section>
+{% endblock %}

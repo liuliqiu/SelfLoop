@@ -6,6 +6,8 @@
   <a class="btn primary" href="/summaries/new">新建独立总结</a>
 {% endblock %}
 {% block content %}
+{% set period_active_tab = 'summaries' %}
+{% include "period_tabs.html" %}
 {% if suggestions %}
 <section class="panel">
   <div class="panel-head">

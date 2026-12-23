@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}设置 · Task Center{% endblock %}
+{% block heading %}设置{% endblock %}
+{% block content %}
+{% include "settings_tabs.html" %}
+{% if plugin_settings_entries %}
+<section class="panel">
+  <div class="panel-head">
+    <h2>插件设置</h2>
+    <span class="muted small">由已启用插件贡献的设置分区</span>
+  </div>
+  <p class="muted">请选择上方设置分区进行配置。</p>
+</section>
+{% else %}
+<section class="panel">
+  <div class="panel-head"><h2>设置</h2></div>
+  <div class="empty">
+    <h2>暂无插件设置</h2>
+    <p class="muted">当前没有已启用插件贡献设置分区。</p>
+  </div>
+</section>
+{% endif %}
+{% endblock %}

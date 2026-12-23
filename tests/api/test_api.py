@@ -1088,8 +1088,8 @@ async def test_login_required_instead_of_safe_mode_allowlist(config) -> None:
             page = await logged_in.get("/results")
             assert "最新结果" in page.text
             assert "上传 Markdown" in page.text
-            assert "周计划" in page.text
-            assert "周总结" in page.text
+            assert "周期" in page.text
+            assert 'data-short="周期"' in page.text
             assert "任务" in page.text
 
 

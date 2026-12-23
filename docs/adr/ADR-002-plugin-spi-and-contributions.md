@@ -154,6 +154,13 @@ config_schema = "review"
 - 禁用降级：以上个人/集成插件均可用 `[plugins] disabled` 或 `task-center plugin disable <id>` 禁用；禁用/卸载后对应页面 404、导航/CLI/API 撤销，核心登录/health/plugins/requests/deliveries/automation/review 等正常启动。
 - 当前三方分类：内核；core 仓库默认启用的一方通用插件（automation/review/capture/assistant）；个人/集成插件（garmin/health-review/visuals/tech-radar，可禁用/卸载）。不存在尚未迁出的个人运行时模块。
 
+### 2.13 issue #6 落地：周期中心 Tab 与内核设置框架（`settings_section` SPI）
+
+- **周期入口收敛**：`plugins/review/plugin.py` 只注册 1 条 `nav`（「周期」→ `/periods`），`base.html` 对 `/periods/*` `/planner*` `/summaries*` 页面统一 `page='periods'` 高亮「周期」；review 页面中时间线/补课/周计划/周总结共享 `period_tabs.html` 五个 Tab（本周期/时间线/补课/周计划/周总结），旧 URL 仍直接可访问（200），`/periods?tab=timeline|catchup|planner|summaries` 以 303 跳转对应旧 URL；`/periods/calendar` 不再包含多年块创建与边界归属表单（迁移至设置页）。
+- **内核设置框架**：新增 admin-only `GET /settings`（非 admin 403，未登录走既有登录跳转）与 `settings.html`；`build_context` 增加 `plugin_settings_entries = runtime.ui_slot_entries("settings_section")`（随插件加载/卸载热生效）；侧边栏对 admin 显示「设置」入口。设置页仅提供插件贡献 Tab 与空态，不伪造插件/账号/模型配置（issue #3/#5 另做）。
+- **review 设置 Tab**：review 插件注册 `settings_section`（「周期」→ `/settings/periods`，`widget: "tab"`），新增 `plugins/review/settings_pages.py`（GET/POST，admin only；禁用后路由 404）与 `settings_periods.html`：多年块列表/新建/删除（`periods.delete_multi_year_period` 校验 owner/kind，有 Review/计划项数据时拒绝并提示，删除时清理关联边界决定并解绑子周期）、边界归属决定（复用 `set_boundary_decision`/`delete_boundary_decision`/`list_boundary_decisions`，旧 `/periods/calendar/boundary*` POST 保留兼容）、复盘节奏只读展示（`review_cadence` 常量与本周 rhythm 示例）。设置路由只操作 admin 自己空间，不接受 `owner_id`。
+- 文档：`docs/plugins.md` 补充 `settings_section` 注册示例与 admin 权限说明；README 描述 `/settings` 与设置里的「周期」Tab。
+
 ## 3. 后果
 
 - P1：定义 `ReviewSectionProvider`、`JobHandler` 协议；把周总结的 Garmin 健康行/跑步动态改为贡献点；调度器改为调用 handler 而非仅 `Task`（保持现有任务行为一致）；加 import 扫描测试与“无 Garmin/visuals 插件也能启动”的基线测试（先用开关模拟）。

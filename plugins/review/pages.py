@@ -149,7 +149,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             state.database, state.config, start=start, tag=tag, actor=actor
         )
         return templates.TemplateResponse(
-            request, "planner.html", _context(request, "planner", data=data)
+            request, "planner.html", _context(request, "periods", data=data)
         )
 
     @router.post("/planner/metrics")
@@ -421,7 +421,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         return templates.TemplateResponse(
             request,
             "summaries.html",
-            _context(request, "summaries", summaries=roots, suggestions=suggestions),
+            _context(request, "periods", summaries=roots, suggestions=suggestions),
         )
 
     @router.get("/summaries/new")

@@ -141,7 +141,7 @@ async def test_disabled_personal_plugins_core_pages_404_nav_hidden(config) -> No
                 assert "/results" not in nav
                 assert "/links" not in nav
                 assert "/tasks" in nav
-                assert "/planner" in nav
+                assert "/periods" in nav
     finally:
         cli._invalidate_plugin_cli_cache()
 
