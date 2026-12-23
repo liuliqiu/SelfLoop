@@ -1,0 +1,46 @@
+id: selfdev-20261224-t20b-assistant-ui
+kind: feature
+difficulty: 4
+input: |
+  在 SelfLoop 实现 GitHub issue #20 part B：assistant 插件 `/assistant` 升级为 AI 助手对话页面（历史会话/消息、工具调用展示、AI 生成标记与来源、写入建议确认采纳/拒绝、删除会话、AI 不可用提示），接入 T20a 后端服务。最多 100 轮；读必要文件后尽快动手；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $3.8。**测试只用 mock provider/假响应，不发起真实 AI 调用。**
+
+  前置：HEAD 2193f51（#20 part A 已完成：`src/task_center/services/assistant.py` 会话存储/run_turn/adopt_action/reject_action/工具循环，tool_registry 新只读/写工具，prompt assistant.chat，tests 1069 全绿；assistant 插件目前 `/assistant` 占位页 + `/ai/audit` + info API）。先读 `src/task_center/services/assistant.py`、`tool_registry.py` 新工具、`ai_gateway.py`、`plugins/assistant/plugin.py`/`plugin.toml`、`web/templates/assistant.html`/`ai_audit.html`、`web/templates/base.html`、`api/app.py`/`api/pages.py`、`api/deps.py`、`web/static/app.css`、`tests/unit/test_assistant_service.py`、`test_assistant_tools.py`、`tests/unit/test_review_plugins.py`（placeholder route 断言）、`tests/conftest.py`、`README.md`、`docs/assistant.md`、`docs/plugins.md`。
+
+  需求（按 issue #20 v1 页面验收）：
+  1. **assistant 插件路由/页面升级**（保持 `/ai/audit`、`/api/v1/plugins/assistant/info`、nav 助手、owner/auth/CSRF 隔离不变；插件默认禁用 manifest 不变）：
+     - `GET /assistant`（可 `?c=<conversation_id>&notice=...&error=...`）：聊天页：
+       * 顶部 AI 状态提示：从 `state.ai_gateway`（如 None 用 AIGateway(config.ai, db)）取 status；若 `disabled`/`unconfigured`/`missing_key` 显示明确提示（不隐藏输入框也可，但提交后显示清晰不可用错误不 500；可给去 `/settings/models` 链接）。
+       * 左侧/顶部历史会话列表（当前 actor owner 的会话，按 updated_at 倒序，标题/更新时间、当前会话高亮、删除按钮 POST + CSRF）；无会话空态说明可开始对话。
+       * 消息区（选中会话时）：user/assistant 消息按时间顺序；assistant 消息显示「AI 生成」badge/元数据（profile/model/prompt/usage/cost/invocation 摘要，不泄露敏感信息）；显示本次使用的工具列表（name/status/摘要）；来源/引用如 context/sources 显示（若服务返回）；`proposed_actions` 卡片显示工具名、summary、arguments（pretty JSON/键值），按钮「确认执行」POST adopt /「忽略」POST reject，仅 pending 可操作，已处理显示状态；AI 不可用/错误消息显示清晰提示。
+       * 输入表单 POST `/assistant/messages`（message textarea，hidden conversation_id if selected，CSRF），提交后 303 回 `/assistant?c=...`（或错误时渲染/redirect 带 error）；可新建对话（无 conversation_id 提交时自动创建）。
+     - `POST /assistant/messages`：仅登录（现有 auth 中间件）；actor=get_current_user；gateway = getattr(state,"ai_gateway",None)（测试可注入 mock AIGateway/自定义 provider）；调用 `assistant_service.run_turn(db, config, actor, message, conversation_id, gateway=gateway)`；处理 ValidationError/AppError 清晰错误；重定向到会话（notice/error）；AI disabled/unavailable/timeout 不 500，页面显示状态。
+     - `POST /assistant/actions/{conversation_id}/{action_id}/adopt`：调 adopt_action；成功/失败 redirect 回会话带 notice/error（确认后业务表写入 capture/plan item/intent）；`/reject` 调 reject_action；owner 隔离（他人会话/action 404/403 不执行）；CSRF 全局。
+     - `POST /assistant/conversations/{conversation_id}/delete`：调删除；owner only；redirect `/assistant?notice=...`；不存在/他人 404/403。
+     - `GET /assistant` 未登录按现有跳转登录；非 owner 直接访问他人 conversation id 404/403 不泄露；AI 空间只读/actor 权限保持（不要放宽）。
+  2. **模板/样式**：重写 `assistant.html` 为中文简洁聊天界面（表单/会话列表/消息气泡/工具/建议卡片/状态提示/空态，复用现有 panel/badge/btn/table 样式，CSS 必要时少量补充）；保持 base 导航/布局；现有 placeholder 测试更新为新聊天页断言（旧占位文本移除）。
+  3. **测试** `tests/api/test_assistant_pages.py` 等（mock gateway/无真实调用）：
+     - 未登录跳转登录；登录空页 200 含聊天输入/空态/历史列表；插件禁用时 /assistant 404 正常。
+     - 设置 `application.state.ai_gateway = AIGateway(config.ai, db=database, mock_responses=[...])`（或等效注入）测试：发送问题 → mock 返回 tool_calls（如 list_periods）→ 再返回最终 answer → 303 后页面显示用户问题、AI 回答、AI 生成标记、工具列表 list_periods、会话创建/持久化；`ai_invocations` 有审计行；多轮对话追加。
+     - proposed_actions（create_capture 等）→ 页面显示建议与参数、未确认前业务表无新增；POST adopt → 业务数据创建成功、action 状态 adopted、重复 adopt 不再创建；POST reject → rejected 不落库；好友/其他用户不能看/采纳/删除该会话（404/403）；删除会话后列表消失/文件删除。
+     - AI disabled / missing_key（mock 状态或 config enabled=false）：页面显示明确提示，提交不 500 给清晰错误；CSRF 缺失 403；XSS 转义（消息含 `<script>` 渲染转义）。
+     - 现有 1069 tests 适配（assistant placeholder 旧断言、插件信息等）后全绿。
+  4. 文档：README（AI 助手 `/assistant` 对话/工具/建议确认/会话存储位置/owner 隔离/无真实 key 提示）、docs/assistant.md 更新 UI/路由说明、docs/plugins.md assistant 行；`plugin.toml` name/description 从「占位」更新为实际（manifest id/contributions 保持兼容）。
+  5. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 3.8
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

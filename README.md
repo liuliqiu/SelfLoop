@@ -3,7 +3,7 @@
 SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、自托管的「周期复盘 + 自动化执行 + AI 原生工作流」中心。把通用的「周期 → 意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」内核与个人/集成功能（Garmin 健康/跑步、技术雷达、可视化出图等）通过插件 SPI 与贡献点解耦；AI 作为默认引擎接入闭环，但未配置或关闭时不外发、不阻塞人工流程。
 
 - **当前版本**：`v0.5.0`（包发行名 `task-center`、Python 模块 `task_center`、CLI `task-center`、URL 路径与配置键保持兼容，**不重命名**）。
-- **测试**：当前 **1043 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
+- **测试**：当前 **1078 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
 - **许可证**：MIT（见 [LICENSE](LICENSE) 与 [docs/open-source-scope.md](docs/open-source-scope.md)）。
 - **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-008`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)，插件所有权/冲突让位见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)），插件见 [docs/plugins.md](docs/plugins.md)，流程见 [docs/flows.md](docs/flows.md)，开发者路径见 [docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
 - **旧名兼容**：旧 Task Center 的包名/CLI `task-center`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
@@ -31,7 +31,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 
 - 运行时 `task_center.plugin_runtime`：从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现、校验清单、依赖排序、加载、启停、失败隔离；贡献点含 `JobHandler`、`ReviewSectionProvider`、`AITool`、`PromptProvider`、`APIRoute`、`CLICommand`、`UISlot`、事件订阅、迁移登记（`plugin_migrations`）。清单可选声明 `provides`/`consumes`/`conflicts_with`（artifact id 约定 `kind:id`；重复提供与 `conflicts_with` 声明式让位在 `plugin list`/`plugin info`/`doctor`/设置页可见；owner 表见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)）。CLI：`task-center plugin list|info|enable|disable`（`plugin info <id> --graph` 输出依赖/被依赖/提供/消费/冲突 ASCII 图）；`doctor` 提示插件状态与关系诊断。
 - **默认禁用策略**：仓库随附的全部内置/示例/模板插件清单 `enabled = false`，首次安装默认全部禁用；由管理员在 `/settings/plugins` 热启用或 `task-center plugin enable <id>` 显式启用（无批量开启；`<data_dir>/plugins-state.json` 优先级最高，见 [docs/plugins.md](docs/plugins.md)）。下列「一方通用」/「个人/集成」是仓库随附、可由管理员启用的默认推荐集合。
-- **一方通用插件（core 仓库随附、默认禁用、可显式启用）**：`automation`（脚本/任务/运行/调度页面与 API、`automation.argv` JobHandler）、`review`（`/periods*` 周期首页/复盘/收件箱/日历/补课页面、`/planner*` `/summaries*`、`review` / `metrics` / `verify-week` CLI、导航）、`capture`（收件箱 `/capture` 与捕获/归档/转证据入口、`capture.poll` JobHandler）、`assistant`（`/assistant` 说明页、`/ai/audit` 审计与反馈页、info API）。
+- **一方通用插件（core 仓库随附、默认禁用、可显式启用）**：`automation`（脚本/任务/运行/调度页面与 API、`automation.argv` JobHandler）、`review`（`/periods*` 周期首页/复盘/收件箱/日历/补课页面、`/planner*` `/summaries*`、`review` / `metrics` / `verify-week` CLI、导航）、`capture`（收件箱 `/capture` 与捕获/归档/转证据入口、`capture.poll` JobHandler）、`assistant`（`/assistant` AI 助手对话页、`/ai/audit` 审计与反馈页、info API）。
 - **内置个人/集成插件（随附、默认禁用、完全可选）**：`garmin`（`health` CLI：`append` / `clean-markers` / `runs` / `register-fetch-task`，并贡献周总结健康区块）、`health-review`（独立健康区块插件；当 `garmin` 存在时让位，仅保留旧布局/测试兼容）、`visuals`（通用「JSON → image」渲染：`/visuals` 页面、`POST /visuals/render`、`/visuals/image/{path}`、导航；默认内置零依赖 SVG 引擎，imagekit 可选）、`weekly-visuals`（周数据可视化消费者，`requires = ["visuals"]`，贡献 `/visuals/weekly` 与旧 `/visuals/refresh` 兼容路径）、`radar`（原 `tech-radar`，`/results`、`radar` CLI（兼容别名 `tech-radar`）、导航；分类/规则由仓库根 `radar.toml` 配置）、`link-proxy`（`/links` `/l/{id}` `/api/v1/links` 链接代理与点击统计、导航；已从 `tech-radar` 拆出，二者互不依赖）。
 - **示例与模板（默认禁用）**：`plugins/example/`（JobHandler/ReviewSectionProvider/CLI/API/UI/Event 全量演示）、`plugins/template/`（可复制最小模板）。
 - 启停：`/settings/plugins`（仅 admin，热生效）；或 `task-center plugin enable|disable <id>`（写入 `<data_dir>/plugins-state.json`，重启/下次创建 app 生效）；或 `[plugins] enabled/disabled` 配置。禁用后相关页面 404、导航/CLI/API 撤销，核心仍可启动。
@@ -49,7 +49,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 - **AI Gateway**（`task_center.ai_gateway`，内核能力）：provider 抽象（OpenAI-compatible + `mock`）、`[ai.profiles.*]` 模型 profile、PromptRegistry（7 个内置版本化提示词）、ToolRegistry（只读内置工具 + 写确认 + 审计）、ContextBuilder（最小必要、来源引用、信任分级、untrusted 清洗、脱敏、显式截断）、预算/限流/重试/超时、`ai_invocations` 审计（不存原始 prompt/response）。
 - **默认开启 + 应急关闭**：`[ai].enabled` 默认 `true`；未配置 `model` 或缺少 key 时不外发，返回 `unavailable`；应急关闭用 `[ai].enabled = false` 或 `TASK_CENTER_AI_ENABLED=false`；`provider = "mock"` 可离线/测试。密钥只从环境变量读取。设置中心「模型」Tab 可改 profile/model/base_url/api_key_env 等，保存到 `<data_dir>/ai-config.json` 并热生效（优先级 `ai-config.json` > `task-center.toml [ai]`，env 仍最高优先；绝不落盘明文密钥）。
 - **AI 工作流**：周复盘预备（AI 草稿 + 规则回退）、输出陪练、上卷草稿（规则回退）、捕获整理（仅建议）、计划建议（人工采纳才创建计划项）、维护提醒（只读建议）；AI 输出带 `ai_generated` 标记，**人写字段不被静默改写**，AI 不可用时降级且不阻塞人工流程。
-- **AI 助手对话（issue #20 后端）**：`services/assistant.py` 提供 owner 隔离会话存储（`<data_dir>/spaces/<owner_id>/assistant/<conversation_id>.json`，0700 目录、原子写、id 校验、历史裁剪）、`run_turn`（最多 `max_steps` 步只读工具循环，只执行白名单只读工具；`assistant.chat` 提示词 v1；`ai_invocations` 审计；AI disabled/unavailable/error/timeout 均结构化返回不崩溃）、`proposed_actions` 写建议只生成 `pending` 不自动执行，以及 `adopt_action`/`reject_action`（仅 owner；采纳经 ToolRegistry 写确认执行 `create_capture`/`update_review_intent`/`create_plan_item`；拒绝不改业务数据）。ToolRegistry 新增只读 `list_requests`/`list_deliveries`/`get_recent_runs`/`get_run_summary`/`get_ai_status`/`list_plugins` 与写工具 `create_capture`/`update_review_intent`/`create_plan_item`（严格 schema、owner 隔离）。UI 接入为后续 part B；契约见 [docs/assistant.md](docs/assistant.md)。
+- **AI 助手对话（issue #20，后端 + 插件 UI）**：`services/assistant.py` 提供 owner 隔离会话存储（`<data_dir>/spaces/<owner_id>/assistant/<conversation_id>.json`，0700 目录、原子写、id 校验、历史裁剪）、`run_turn`（最多 `max_steps` 步只读工具循环，只执行白名单只读工具；`assistant.chat` 提示词 v1；`ai_invocations` 审计；AI disabled/unavailable/error/timeout 均结构化返回不崩溃）、`proposed_actions` 写建议只生成 `pending` 不自动执行，以及 `adopt_action`/`reject_action`（仅 owner；采纳经 ToolRegistry 写确认执行 `create_capture`/`update_review_intent`/`create_plan_item`；拒绝不改业务数据）。ToolRegistry 新增只读 `list_requests`/`list_deliveries`/`get_recent_runs`/`get_run_summary`/`get_ai_status`/`list_plugins` 与写工具 `create_capture`/`update_review_intent`/`create_plan_item`（严格 schema、owner 隔离）。**assistant 插件 `/assistant` 对话页**（启用 assistant 插件后可用）：展示 AI 状态提示（`disabled`/`unconfigured`/`missing_key` 时明确提示并可去 `/settings/models` 配置；无真实 key 时不外发、提交返回清晰错误不 500）、当前 owner 的历史会话列表（按更新时间倒序、新建对话、删除会话）、消息气泡与「AI 生成」元数据（profile/model/prompt/usage/成本/invocation 摘要）、本次工具调用列表（name/status/结果摘要）、`proposed_actions` 写入建议卡片（参数 JSON、仅 `pending` 可「确认执行」/「忽略」，采纳后才落库业务表，重复采纳不重复创建）、输入表单（`POST /assistant/messages`，303 回会话）；采纳/拒绝/删除分别走 `POST /assistant/actions/{conversation_id}/{action_id}/adopt|reject` 与 `POST /assistant/conversations/{conversation_id}/delete`（登录 + 全局 CSRF + owner 隔离，他人会话/动作 404 不泄露，AI 空间只读规则不变）。路由契约与测试见 [docs/assistant.md](docs/assistant.md)。
 - **AI 用量/成本看板**：`services/ai_usage.py` 聚合当前 owner 指定月份（`month=YYYY-MM`，默认本地月）的 `ai_invocations`：调用次数（成功/回退/失败）、输入/输出/总 tokens、花费、预算/剩余/使用率、告警（>=80% 接近、>=100% 超预算、`budget_usd=0` 不限制），并按 profile/模型/天拆分；只读、owner 隔离。API `GET /api/v1/ai/usage?month=YYYY-MM`（未登录 401，非法月份 400）；CLI `task-center ai usage [--month] [--json]`；`/ai/audit` 顶部「本月 AI 用量」区块支持月份切换与无调用空态。
 - 页面 `/ai/audit`（AI 用量/状态/审计/反馈）、入口按钮位于周期/复盘/收件箱页；CLI `task-center ai status|prompts|tools|invocations|usage|purge`；API `/api/v1/ai/*` 与 `/api/v1/periods|reviews|captures/*/ai/*`。详见 [docs/ai-gateway.md](docs/ai-gateway.md) 与 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)。
 
@@ -308,7 +308,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 
 ```bash
 uv sync --all-groups
-uv run pytest -q                 # 当前 1043 tests（含架构守卫与仓库卫生测试）
+uv run pytest -q                 # 当前 1078 tests（含架构守卫与仓库卫生测试）
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src scripts
@@ -324,7 +324,7 @@ CI（`.github/workflows/ci.yml`）在 Python 3.11 与 3.13 上执行相同命令
 - [docs/flows.md](docs/flows.md)：六条主流程（启动与插件加载、周期与上卷、捕获→证据→周复盘、请求与投递、AI Gateway 与工作流、定时/Job）、Mermaid 全景/时序图、贡献点决策表与术语↔代码符号对照表。
 - [docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)：插件开发者从模板到上线、钩子对照表、配置/设置 Tab、降级与插件间协作约定。
 - [docs/plugins.md](docs/plugins.md)：插件运行时、清单字段、贡献点、内置插件、示例与模板（事实来源）。
-- [docs/ai-gateway.md](docs/ai-gateway.md)：AI Gateway 配置、profile、prompt/tool、审计/预算与 AI 工作流；[docs/assistant.md](docs/assistant.md)：AI 助手会话/工具循环/写建议确认的后端契约。
+- [docs/ai-gateway.md](docs/ai-gateway.md)：AI Gateway 配置、profile、prompt/tool、审计/预算与 AI 工作流；[docs/assistant.md](docs/assistant.md)：AI 助手会话/工具循环/写建议确认与 `/assistant` 页面/路由契约。
 - [docs/adr/](docs/adr/)：ADR-001 ~ ADR-007（领域边界、插件 SPI、边界决定与上卷、空间与隔离、认证与智能体、投递副本与请求、AI Gateway 与工作流）。
 - [docs/README.md](docs/README.md)：设计文档总索引（含新文档与旧 `docs/01`–`docs/21` 历史设计）。
 - [docs/migration-strategy.md](docs/migration-strategy.md)、[docs/open-source-scope.md](docs/open-source-scope.md)、[docs/glossary.md](docs/glossary.md)。

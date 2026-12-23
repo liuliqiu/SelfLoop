@@ -1,11 +1,165 @@
 {% extends "base.html" %}
-{% block title %}助手 · Task Center{% endblock %}
+{% block title %}AI 助手 · Task Center{% endblock %}
 {% block heading %}AI 助手{% endblock %}
 {% block content %}
-<section class="panel">
-  <div class="panel-head">
-    <h2>AI 助手</h2>
-  </div>
-  <p class="muted">AI Gateway / 助手将在 P4 实现（P4A/P4B）。当前为插件壳占位页面，不调用真实 AI。</p>
-</section>
+{% if error %}<div class="alert error" data-assistant-error>{{ error }}</div>{% endif %}
+{% if notice %}<div class="alert warn" data-assistant-notice>{{ notice }}</div>{% endif %}
+{% if ai_status.state in ['disabled', 'unconfigured', 'missing_key'] %}
+<div class="alert warn" data-assistant-ai-hint data-assistant-ai-state="{{ ai_status.state }}">
+  AI 当前状态：{{ ai_state_label }}。未就绪时助手不会外发请求，提交消息会返回明确提示。
+  {% if current_user and current_user.is_admin %}
+  前往 <a href="/settings/models">设置 → 模型</a> 配置模型与 API key（密钥只从环境变量读取）。
+  {% else %}
+  请联系管理员在 设置 → 模型 配置；密钥只从环境变量读取。
+  {% endif %}
+  <a href="/ai/audit">查看 AI 审计与用量</a>
+</div>
+{% endif %}
+
+<div class="assistant-layout" data-assistant-page>
+  <aside class="panel assistant-sidebar">
+    <div class="panel-head">
+      <h2>历史会话</h2>
+      <a class="btn small primary" href="/assistant" data-assistant-new>新建对话</a>
+    </div>
+    {% if conversations %}
+    <ul class="assistant-conversations" data-assistant-conversations>
+      {% for item in conversations %}
+      <li class="assistant-conversation {{ 'active' if item.id == selected_id else '' }}" data-conversation-id="{{ item.id }}">
+        <a class="assistant-conversation-link" href="/assistant?c={{ item.id }}">
+          <span class="assistant-conversation-title">{{ item.title or '新对话' }}</span>
+          <span class="muted small">{{ item.updated_at|local }} · {{ item.message_count }} 条消息{% if item.pending_actions %} · <span class="badge status-warn">{{ item.pending_actions }} 条待确认</span>{% endif %}</span>
+        </a>
+        <form method="post" action="/assistant/conversations/{{ item.id }}/delete" class="assistant-conversation-delete">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="btn small danger ghost" type="submit" title="删除会话">删除</button>
+        </form>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div class="empty" data-assistant-conversations-empty>
+      <p>还没有历史会话。<br>在右侧输入问题即可开始新的对话。</p>
+    </div>
+    {% endif %}
+    <p class="hint">会话按当前账号空间隔离存储（owner 隔离），仅本人可见。</p>
+  </aside>
+
+  <section class="panel assistant-main">
+    <div class="panel-head">
+      <h2>{% if conversation %}{{ conversation.title or '新对话' }}{% else %}新对话{% endif %}</h2>
+      <span class="badge {{ 'status-success' if ai_status.state == 'ready' else ('status-warn' if ai_status.enabled else 'status-muted') }}">AI：{{ ai_state_label }}</span>
+    </div>
+
+    {% if conversation and messages %}
+    <div class="assistant-messages" data-assistant-messages>
+      {% for msg in messages %}
+      <article class="assistant-message assistant-message-{{ msg.role }}" data-message-role="{{ msg.role }}">
+        <header class="assistant-message-head">
+          <span class="strong">{{ '你' if msg.role == 'user' else 'AI 助手' }}</span>
+          {% if msg.role == 'assistant' %}
+          <span class="ai-badge" data-ai-generated-badge>AI 生成</span>
+          {% if msg.ai_generated and msg.ai_generated.status and msg.ai_generated.status != 'ok' %}
+          <span class="badge status-warn">{{ msg.ai_generated.status }}</span>
+          {% endif %}
+          {% endif %}
+          <span class="muted small">{{ msg.created_at|local }}</span>
+        </header>
+        <div class="assistant-message-body">{{ msg.content }}</div>
+        {% if msg.role == 'assistant' %}
+          {% if msg.ai_generated %}
+          <div class="assistant-meta muted small" data-ai-meta>
+            {% if msg.ai_generated.profile %}profile={{ msg.ai_generated.profile }}{% endif %}
+            {% if msg.ai_generated.model %} · model={{ msg.ai_generated.model }}{% endif %}
+            {% if msg.ai_generated.prompt_id %} · prompt={{ msg.ai_generated.prompt_id }} v{{ msg.ai_generated.prompt_version or 1 }}{% endif %}
+            {% if msg.ai_generated.usage %} · tokens={{ msg.ai_generated.usage.input_tokens or 0 }}/{{ msg.ai_generated.usage.output_tokens or 0 }}{% endif %}
+            {% if msg.ai_generated.costUsd is defined and msg.ai_generated.costUsd is not none %} · 成本 ${{ '%.6f'|format(msg.ai_generated.costUsd) }}{% endif %}
+            {% if msg.ai_generated.invocation_id %} · 调用 {{ msg.ai_generated.invocation_id }}{% endif %}
+          </div>
+          {% endif %}
+          {% if msg.ai_generated and msg.ai_generated.source_ids %}
+          <div class="assistant-sources muted small" data-ai-sources>来源：{{ msg.ai_generated.source_ids|join(', ') }}</div>
+          {% endif %}
+          {% if msg.sources %}
+          <div class="assistant-sources muted small" data-ai-sources>引用：
+            {% for source in msg.sources %}
+            <span class="pill">{{ source.title or source.id or source }}</span>
+            {% endfor %}
+          </div>
+          {% endif %}
+          {% if msg.context %}
+          <details class="assistant-context"><summary class="muted small">上下文</summary><pre class="code-block">{{ msg.context }}</pre></details>
+          {% endif %}
+          {% if msg.tools %}
+          <div class="assistant-tools" data-assistant-tools>
+            <h3>工具调用</h3>
+            <ul class="assistant-tool-list">
+              {% for tool in msg.tools %}
+              <li class="assistant-tool" data-tool-name="{{ tool.name }}">
+                <span class="strong">{{ tool.name }}</span>
+                <span class="badge {{ 'status-success' if tool.ok else ('status-warn' if tool.status in ['rejected', 'invalid_args'] else 'status-failed') }}">{{ tool.status }}</span>
+                {% if tool.args_keys %}<span class="muted small">参数：{{ tool.args_keys|join(', ') }}</span>{% endif %}
+                {% if tool.error %}<span class="muted small">错误：{{ tool.error }}</span>{% endif %}
+                {% if tool.result %}<pre class="code-block assistant-tool-result">{{ tool.result|pretty }}</pre>{% endif %}
+              </li>
+              {% endfor %}
+            </ul>
+          </div>
+          {% endif %}
+          {% if msg.actions %}
+          <div class="assistant-actions" data-assistant-actions>
+            <h3>写入建议（确认后才会执行）</h3>
+            {% for action in msg.actions %}
+            <div class="assistant-action-card" data-action-id="{{ action.id }}" data-action-status="{{ action.status }}">
+              <div class="assistant-action-head">
+                <span class="strong">{{ action.tool }}</span>
+                <span class="badge {{ 'status-warn' if action.status == 'pending' else ('status-success' if action.status == 'adopted' else 'status-muted') }}">{{ {'pending': '待确认', 'adopted': '已采纳', 'rejected': '已忽略'}.get(action.status, action.status) }}</span>
+              </div>
+              <p>{{ action.summary }}</p>
+              <pre class="code-block assistant-action-args">{{ action.arguments|pretty }}</pre>
+              {% if action.error %}<div class="alert error">执行失败：{{ action.error }}</div>{% endif %}
+              {% if action.result %}<details><summary class="muted small">执行结果</summary><pre class="code-block">{{ action.result|pretty }}</pre></details>{% endif %}
+              {% if action.status == 'pending' and conversation %}
+              <div class="row">
+                <form method="post" action="/assistant/actions/{{ conversation.id }}/{{ action.id }}/adopt">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                  <button class="btn small primary" type="submit" data-action-adopt>确认执行</button>
+                </form>
+                <form method="post" action="/assistant/actions/{{ conversation.id }}/{{ action.id }}/reject">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                  <button class="btn small ghost" type="submit" data-action-reject>忽略</button>
+                </form>
+              </div>
+              {% elif action.decided_at %}
+              <div class="muted small">处理时间：{{ action.decided_at|local }}</div>
+              {% endif %}
+            </div>
+            {% endfor %}
+          </div>
+          {% endif %}
+        {% endif %}
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty" data-assistant-empty>
+      <h2>开始对话</h2>
+      <p>向 AI 助手提问学习数据、周期、捕获与计划；助手只读查询你的数据，写入操作只会以「建议」出现并由你确认后才执行。</p>
+    </div>
+    {% endif %}
+
+    <form method="post" action="/assistant/messages" class="assistant-form" data-assistant-form>
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      {% if conversation %}<input type="hidden" name="conversation_id" value="{{ conversation.id }}">{% endif %}
+      <div class="field">
+        <label for="assistant-message">输入消息</label>
+        <textarea id="assistant-message" name="message" rows="3" required maxlength="8000" placeholder="例如：总结一下我最近的捕获与计划安排"></textarea>
+      </div>
+      <div class="row">
+        <button class="btn primary" type="submit">发送</button>
+        {% if not conversation %}<span class="muted small">发送后将自动创建新会话</span>{% endif %}
+      </div>
+    </form>
+  </section>
+</div>
 {% endblock %}

@@ -1,0 +1,21 @@
+{
+  "task": "T20b",
+  "traceId": "run-20261223200700-37be33",
+  "outcome": "success",
+  "turns": 50,
+  "tokens": {
+    "input": 6829866,
+    "output": 60180
+  },
+  "costUsd": 2.000916,
+  "latencyMs": 999497,
+  "preEstimate": {
+    "source": "rules",
+    "difficulty": 4,
+    "expectedTurns": 72,
+    "expectedCostUsd": 2.5320340000000003,
+    "expectedLatencyMs": 1278389
+  },
+  "verification": "uv sync --all-groups && uv run pytest -q (1078 passed); ruff check/format; mypy src scripts",
+  "accepted": true
+}

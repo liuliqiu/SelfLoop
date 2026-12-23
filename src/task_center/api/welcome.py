@@ -56,7 +56,7 @@ WELCOME_CATALOG: tuple[dict[str, str], ...] = (
         "id": "assistant",
         "group": "核心功能",
         "title": "AI 助手",
-        "description": "助手入口与 AI 状态/审计/反馈页（AI 模型可在 设置 → 模型 配置）。",
+        "description": "AI 助手对话页（/assistant）与 AI 状态、审计、反馈页；模型在设置中配置。",
     },
     {
         "id": "garmin",

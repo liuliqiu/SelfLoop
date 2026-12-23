@@ -139,7 +139,7 @@ def test_review_capture_assistant_load_and_contribute(tmp_path: Path) -> None:
     assert get_job_handler("capture.poll") is None
 
 
-async def test_capture_and_assistant_placeholder_routes(tmp_path: Path) -> None:
+async def test_capture_and_assistant_routes(tmp_path: Path) -> None:
     _copy_defaults(tmp_path)
     config_path = init_project(tmp_path)
     config = replace(
@@ -167,7 +167,10 @@ async def test_capture_and_assistant_placeholder_routes(tmp_path: Path) -> None:
 
             assistant = await client.get("/assistant")
             assert assistant.status_code == 200
-            assert "P4" in assistant.text
+            # issue #20 part B: /assistant is the real AI chat page.
+            assert "历史会话" in assistant.text
+            assert "输入消息" in assistant.text
+            assert "P4" not in assistant.text
             ainfo = await client.get("/api/v1/plugins/assistant/info")
             assert ainfo.status_code == 200
             assert ainfo.json()["plugin"] == "assistant"

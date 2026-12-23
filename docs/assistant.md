@@ -1,6 +1,6 @@
-# AI 助手对话（issue #20，后端契约）
+# AI 助手对话（issue #20）
 
-本文说明 **AI 助手会话与工具循环** 后端（`task_center.services.assistant`，part A）。UI 页面/插件接入为 part B，`plugins/assistant` 占位页本阶段未改。
+本文说明 **AI 助手会话与工具循环** 后端（`task_center.services.assistant`，part A）与 **assistant 插件 UI/路由**（part B，`plugins/assistant/plugin.py` + `web/templates/assistant.html`）。
 
 ## 1. 提示词 `assistant.chat`
 
@@ -68,8 +68,26 @@ run_turn(db, config, actor, message, conversation_id=None, *,
 - `reject_action(config, actor, conversation_id, action_id)`：标记 `rejected`，不落库任何业务改动；已采纳的不能拒绝（`ConflictError`）。
 - 采纳前业务表无变化；采纳后创建 capture/plan item 或更新 review intent（保留其他人工栏）。
 
-## 6. 测试
+## 6. 插件 UI 与路由（part B）
+
+`plugins/assistant`（默认禁用，需在 `/settings/plugins` 或 `task-center plugin enable assistant` 显式启用）：
+
+| 路由 | 方法 | 说明 |
+| --- | --- | --- |
+| `/assistant` | GET | AI 助手聊天页；可选 `?c=<conversation_id>&notice=...&error=...`。顶部 AI 状态提示（`disabled`/`unconfigured`/`missing_key` 时提示并提供 `/settings/models` 链接）；左侧历史会话列表（当前 actor 的会话，按 `updated_at` 倒序，高亮当前会话，POST 删除 + CSRF）；消息区展示 user/assistant 消息、assistant 的「AI 生成」徽标与元数据（profile/model/prompt/usage/成本/invocation）、工具调用列表（name/status/参数键/结果摘要/错误）、写入建议卡片（工具名/summary/arguments，仅 `pending` 显示「确认执行」/「忽略」）；底部输入表单（textarea + hidden `conversation_id` + CSRF）。 |
+| `/assistant/messages` | POST | 调用 `assistant.run_turn(db, config, actor, message, conversation_id, gateway=...)`（gateway 取 `state.ai_gateway`，未注入时按 `config.ai` 构造）；303 回 `/assistant?c=<id>`；校验错误/NotFound 之外以 `?error=` 回跳（AI disabled/unavailable/timeout 不 500）；无 `conversation_id` 时自动创建会话。 |
+| `/assistant/actions/{conversation_id}/{action_id}/adopt` | POST | 调 `adopt_action`（仅 owner；采纳后业务表写入 capture/plan item/intent）；303 回会话带 `notice`/`error`；不存在的会话/动作返回 404。 |
+| `/assistant/actions/{conversation_id}/{action_id}/reject` | POST | 调 `reject_action`（不写业务表）；303 回会话带 `notice`/`error`。 |
+| `/assistant/conversations/{conversation_id}/delete` | POST | 删除 owner 会话文件；303 回 `/assistant?notice=...`；不存在/他人会话 404。 |
+| `/ai/audit`、`/ai/feedback`、`/api/v1/plugins/assistant/info` | GET/POST | 保持不变（AI 用量/审计/反馈与只读 info）。 |
+
+- owner/auth/CSRF 隔离：所有路由需登录（未登录 303 跳 `/login`）、写请求走全局 CSRF 校验；会话与动作都按认证 actor 的 owner 目录解析，非 owner 访问/采纳/拒绝/删除返回 404（不泄露是否存在）。AI 账号空间只读规则不变（不额外放宽）。
+- 模板/样式：`web/templates/assistant.html`（中文聊天界面，复用 `panel`/`badge`/`btn`/`empty`/`code-block` 与少量 `.assistant-*` 样式）；无真实 API key/未配置模型时页面显示状态提示，提交返回明确错误消息，不阻塞人工流程。
+- 测试：`tests/api/test_assistant_pages.py`（mock gateway/无真实调用）覆盖登录跳转、空态、工具循环与审计、写建议确认/忽略、owner 隔离、删除会话、AI disabled/missing_key 提示、CSRF、XSS 转义、插件禁用 404。
+
+## 7. 测试
 
 - `tests/unit/test_assistant_tools.py`：工具注册/schema/permission/owner 隔离/写确认/错误处理/审计。
 - `tests/unit/test_assistant_service.py`：会话 CRUD/owner 隔离/路径穿越/列表排序/持久化/历史裁剪；`run_turn` 工具循环、max_steps、非法/写工具拒绝、pending 建议、adopt/reject、AI disabled/unavailable/error/timeout。
+- `tests/api/test_assistant_pages.py`：`/assistant` 页面与对话/采纳/拒绝/删除路由（见上）。
 - 全部使用 mock provider/假响应，不发起真实 AI 调用。

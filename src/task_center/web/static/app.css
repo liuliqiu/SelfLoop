@@ -524,5 +524,27 @@ dialog.entry-dialog .modal, dialog.week-dialog .modal { width: 100%; max-height:
   background: var(--surface-2);
 }
 .nav-prefs-table { margin-top: 10px; }
+.assistant-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 900px) { .assistant-layout { grid-template-columns: 1fr; } }
+.assistant-conversations { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.assistant-conversation { display: flex; align-items: flex-start; gap: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; }
+.assistant-conversation.active { border-color: var(--accent); background: var(--accent-2); }
+.assistant-conversation-link { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; color: var(--text); }
+.assistant-conversation-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.assistant-messages { display: flex; flex-direction: column; gap: 12px; margin-bottom: 14px; }
+.assistant-message { border: 1px solid var(--border); border-radius: 9px; padding: 12px; }
+.assistant-message-user { background: #fbfcfd; }
+.assistant-message-assistant { background: var(--surface); border-color: #cfd8ea; }
+.assistant-message-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; }
+.assistant-message-body { white-space: pre-wrap; overflow-wrap: anywhere; }
+.assistant-meta, .assistant-sources { margin-top: 6px; }
+.assistant-context { margin-top: 8px; }
+.assistant-tool-list { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.assistant-tool { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+.assistant-tool-result { width: 100%; max-height: 160px; overflow: auto; margin: 4px 0 0; font-size: 12px; }
+.assistant-action-card { border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; margin-top: 8px; background: #fbfcfd; }
+.assistant-action-head { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.assistant-action-args { max-height: 180px; overflow: auto; margin: 6px 0; font-size: 12px; }
+.assistant-form { border-top: 1px solid var(--border); padding-top: 12px; }
 .nav-order-input { width: 76px; }
 .nav-prefs-form .row { margin-top: 12px; }
