@@ -2,13 +2,12 @@
 {% block title %}本周期 · Task Center{% endblock %}
 {% block heading %}本周期{% endblock %}
 {% block actions %}
-  <a class="btn ghost" href="{{ home.calendar_href }}">周期日历</a>
-  <a class="btn ghost" href="{{ home.catchup_href }}">补课</a>
-  <a class="btn ghost" href="/planner">周计划（旧）</a>
-  <a class="btn ghost" href="/summaries">周总结（旧）</a>
+  {% if owner_id %}<span class="badge status-muted">只读空间</span>{% endif %}
 {% endblock %}
 {% block content %}
 {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
+{% include "period_tabs.html" %}
+{% if home and home.week is defined %}
 {% include "period_breadcrumb.html" %}
 
 <section class="panel period-card">
@@ -108,4 +107,9 @@
   </ul>
   {% endif %}
 </section>
+{% else %}
+<section class="panel">
+  <div class="empty"><p>无法加载本周期数据。</p></div>
+</section>
+{% endif %}
 {% endblock %}

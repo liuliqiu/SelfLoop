@@ -475,3 +475,9 @@ dialog.entry-dialog .modal, dialog.week-dialog .modal { width: 100%; max-height:
   color: var(--muted); font-size: 12px;
 }
 .visual-metrics strong { color: var(--text); font-weight: 600; }
+
+/* Period center tabs and settings tabs. */
+.tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 14px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
+.tabs .tab { padding: 6px 12px; border-radius: 999px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.tabs .tab:hover { color: var(--text); text-decoration: none; background: var(--surface-2); }
+.tabs .tab.active { color: #fff; background: var(--accent); }

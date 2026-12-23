@@ -1,0 +1,8 @@
+<nav class="tabs settings-tabs" aria-label="设置分区">
+  <a class="tab {{ 'active' if active_settings_href == '/settings' else '' }}" href="/settings">设置</a>
+  {% for entry in plugin_settings_entries %}
+  <a class="tab {{ 'active' if entry.href and entry.href == active_settings_href else '' }}"
+     href="{{ entry.href or '#' }}" data-settings-tab="{{ entry.title }}"
+     title="{{ entry.title }}">{{ entry.title }}</a>
+  {% endfor %}
+</nav>

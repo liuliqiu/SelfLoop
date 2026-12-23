@@ -33,7 +33,7 @@ from task_center.errors import ConflictError, NotFoundError, ValidationError
 from task_center.services import access
 from task_center.services.auth import AuthUser
 from task_center.storage.db import Database
-from task_center.storage.models import BoundaryDecision, Period
+from task_center.storage.models import BoundaryDecision, Period, PlanItem, Review
 from task_center.timeutil import now_iso
 from task_center.weekutil import parse_date, parse_week_label, week_end, week_label
 
@@ -486,6 +486,66 @@ async def archive_period(
     db: Database, period_id: str, *, actor: AuthUser | None = None, owner_id: str | None = None
 ) -> dict[str, Any]:
     return await set_period_status(db, period_id, "archived", actor=actor, owner_id=owner_id)
+
+
+async def delete_multi_year_period(
+    db: Database, period_id: str, *, actor: AuthUser | None = None, owner_id: str | None = None
+) -> dict[str, Any]:
+    """Delete an empty multi_year block (own space only).
+
+    Refuses to delete blocks that already carry review/rollup data (a Review on
+    the block or plan items linked to it) so user data is never silently lost.
+    Child periods that referenced the block are detached and boundary decisions
+    pointing at the block are cleaned up.
+    """
+    _acting, target = await _owner_for_write(db, actor, owner_id)
+    async with db.write_lock, db.session() as session:
+        period = await session.get(Period, period_id)
+        if period is None or period.owner_id != target:
+            raise NotFoundError("周期不存在", code="period_not_found")
+        if period.kind != "multi_year":
+            raise ValidationError("仅支持删除多年块周期", code="invalid_period")
+        review_exists = await session.scalar(
+            select(Review.id)
+            .where(Review.owner_id == target, Review.period_id == period_id)
+            .limit(1)
+        )
+        plan_exists = await session.scalar(
+            select(PlanItem.id)
+            .where(PlanItem.owner_id == target, PlanItem.period_id == period_id)
+            .limit(1)
+        )
+        if review_exists is not None or plan_exists is not None:
+            raise ConflictError(
+                "该多年块已有复盘/上卷数据，无法删除；请先清理相关复盘。",
+                code="period_has_data",
+            )
+        now = now_iso()
+        children = (
+            await session.execute(
+                select(Period).where(Period.owner_id == target, Period.parent_id == period_id)
+            )
+        ).scalars()
+        for child in children:
+            child.parent_kind = None
+            child.parent_key = None
+            child.parent_id = None
+            child.updated_at = now
+        decisions = (
+            await session.execute(
+                select(BoundaryDecision).where(
+                    BoundaryDecision.owner_id == target,
+                    BoundaryDecision.parent_kind == "multi_year",
+                    BoundaryDecision.parent_key == period.key,
+                )
+            )
+        ).scalars()
+        for decision in decisions:
+            await session.delete(decision)
+        deleted = period_dict(period)
+        await session.delete(period)
+        await session.commit()
+        return deleted
 
 
 async def period_breadcrumb(

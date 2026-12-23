@@ -1,0 +1,21 @@
+{% set period_tabs_owner = owner_id if owner_id is defined and owner_id else '' %}
+{% set period_tabs_query = '?owner_id=' ~ period_tabs_owner if period_tabs_owner else '' %}
+{% if period_active_tab is not defined %}
+  {% if page == 'periods_calendar' %}{% set period_active_tab = 'timeline' %}
+  {% elif page == 'periods_catchup' %}{% set period_active_tab = 'catchup' %}
+  {% elif page == 'planner' %}{% set period_active_tab = 'planner' %}
+  {% elif page == 'summaries' %}{% set period_active_tab = 'summaries' %}
+  {% else %}{% set period_active_tab = 'home' %}{% endif %}
+{% endif %}
+<nav class="tabs period-tabs" aria-label="周期中心">
+  <a class="tab {{ 'active' if period_active_tab == 'home' else '' }}" data-period-tab="home"
+     href="/periods{{ period_tabs_query }}">本周期</a>
+  <a class="tab {{ 'active' if period_active_tab == 'timeline' else '' }}" data-period-tab="timeline"
+     href="/periods/calendar{{ period_tabs_query }}">时间线</a>
+  <a class="tab {{ 'active' if period_active_tab == 'catchup' else '' }}" data-period-tab="catchup"
+     href="/periods/catchup{{ period_tabs_query }}">补课</a>
+  <a class="tab {{ 'active' if period_active_tab == 'planner' else '' }}" data-period-tab="planner"
+     href="/planner">周计划</a>
+  <a class="tab {{ 'active' if period_active_tab == 'summaries' else '' }}" data-period-tab="summaries"
+     href="/summaries">周总结</a>
+</nav>

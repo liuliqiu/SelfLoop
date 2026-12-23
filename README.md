@@ -32,7 +32,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 
 - 领域模型（schema v10）：`periods`（`week`/`month`/`quarter`/`year`/`multi_year`）、`reviews`（四栏 + `intent` + `next_steps`，状态 `draft|confirmed|skipped`，人写字段与 `ai_meta` 分离）、`captures`（收件箱：来源/链接/文件/手动等，状态 `inbox|linked|archived`）、`evidence`（挂到复盘角色并保存文本快照）、`plan_items`、`boundary_decisions`（跨月周 `prev/next` 归属、可审计历史）。
 - 上卷：覆盖率/缺口/过期标记/父草稿；只汇总已确认子复盘，不覆盖人工内容；`multi_year` 只含完整年份并标记未完整覆盖。
-- UI：`/periods` 周期首页（本周卡片、快速捕获、Intent/收件箱/证据、AI 预备与待办）、`/periods/{kind}/{key}` 复盘页（四栏、证据、计划项、陪练、上卷）、`/capture` 收件箱（筛选、编辑、归档、关联周期、转证据、AI 分类建议）、`/periods/calendar` 周期日历（周/月/季/年/多年块、边界决定）、`/periods/catchup` 补课（批量预备/确认/跳过；`skipped` 不惩罚）。
+- UI：`/periods` 周期中心（本周期/时间线/补课/周计划/周总结 Tab；`/periods` 首页含本周卡片、快速捕获、Intent/收件箱/证据、AI 预备与待办；`/periods/{kind}/{key}` 复盘页四栏、证据、计划项、陪练、上卷；`/periods/calendar` 时间线含周/月/季/年周期列表与覆盖缺口；`/periods/catchup` 补课批量预备/确认/跳过，`skipped` 不惩罚）、`/capture` 收件箱（筛选、编辑、归档、关联周期、转证据、AI 分类建议）、`/settings` 设置中心（admin only，插件贡献设置 Tab；review 插件贡献「周期」Tab `/settings/periods`：多年块新建/删除、边界归属决定、复盘节奏只读展示）。
 - 旧 `/planner`、`/summaries` 与旧 `planner_*` 表保持兼容，由 `services/period_migration.py` 提供只读 dry-run 与幂等适配（`POST /api/v1/periods/adapt-legacy`）。
 
 ### AI Gateway 与 AI 工作流（P4A/P4B）
@@ -99,7 +99,7 @@ kill $PID; rm -rf "$TMP"
 
 ### 首次登录后的常用步骤
 
-1. 用创建的 admin 账号登录 `/login`，侧边栏可进入「本周期」「周期日历」「补课」「周计划」「周总结」。
+1. 用创建的 admin 账号登录 `/login`，侧边栏可进入「周期」中心（内含本周期/时间线/补课/周计划/周总结 Tab）与 admin 专属「设置」（`/settings`，含 review 插件贡献的「周期」设置 Tab `/settings/periods`）。
 2. 在 `/periods` 写本周 Intent、粘贴链接/文本快速捕获到收件箱；在 `/capture` 整理捕获、关联周期或转为证据。
 3. 在 `/periods/week/<ISO 周>` 填写四栏复盘并确认；在 `/periods/catchup` 批量补课或跳过。
 4. 在 `/agents` 创建 AI 空间（可同时生成 token），在 `/requests` 发请求并按需投递副本到 `/deliveries`。

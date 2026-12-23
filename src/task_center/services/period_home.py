@@ -71,9 +71,16 @@ def calendar_href(owner_id: str | None = None, **params: Any) -> str:
     return "/periods/calendar" + (f"?{query}" if query else "")
 
 
-async def existing_multi_year(db: Database, *, owner_id: str, day: date) -> dict[str, Any] | None:
+async def existing_multi_year(
+    db: Database,
+    *,
+    owner_id: str,
+    day: date,
+    actor: AuthUser | None = None,
+) -> dict[str, Any] | None:
     blocks = await periods.list_periods(
         db,
+        actor=actor,
         owner_id=owner_id,
         kind="multi_year",
         date_value=day.isoformat(),
@@ -90,10 +97,13 @@ async def breadcrumb_for(
     key: str,
     owner_id: str,
     href_owner: str | None = None,
+    actor: AuthUser | None = None,
 ) -> list[dict[str, Any]]:
     """Clickable chain week -> month -> quarter -> year (+ multi_year)."""
     if kind == "multi_year":
-        block = await periods.get_period_by_key(db, "multi_year", key, owner_id=owner_id)
+        block = await periods.get_period_by_key(
+            db, "multi_year", key, actor=actor, owner_id=owner_id
+        )
         return [
             {
                 "kind": "multi_year",
@@ -116,7 +126,9 @@ async def breadcrumb_for(
         specs.append(("year", periods.year_key(start)))
     crumbs: list[dict[str, Any]] = []
     for index, (spec_kind, spec_key) in enumerate(specs):
-        row = await periods.get_period_by_key(db, spec_kind, spec_key, owner_id=owner_id)
+        row = await periods.get_period_by_key(
+            db, spec_kind, spec_key, actor=actor, owner_id=owner_id
+        )
         crumbs.append(
             {
                 "kind": spec_kind,
@@ -127,7 +139,7 @@ async def breadcrumb_for(
                 "exists": row is not None,
             }
         )
-    multi_block = await existing_multi_year(db, owner_id=owner_id, day=start)
+    multi_block = await existing_multi_year(db, owner_id=owner_id, day=start, actor=actor)
     if multi_block is not None:
         crumbs.append(
             {
@@ -163,7 +175,7 @@ async def build_home_context(
     end = week_end(start)
     rhythm = review_cadence.week_rhythm(week_key, today)
 
-    period = await periods.get_period_by_key(db, "week", week_key, owner_id=target)
+    period = await periods.get_period_by_key(db, "week", week_key, actor=acting, owner_id=target)
     review: dict[str, Any] | None = None
     evidence_count = 0
     if period is not None:
@@ -178,7 +190,7 @@ async def build_home_context(
     recent_captures = await captures.list_captures(db, actor=acting, owner_id=target, limit=5)
 
     crumbs = await breadcrumb_for(
-        db, kind="week", key=week_key, owner_id=target, href_owner=href_owner
+        db, kind="week", key=week_key, owner_id=target, href_owner=href_owner, actor=acting
     )
 
     next_week_start = week_start(today) + timedelta(days=7)

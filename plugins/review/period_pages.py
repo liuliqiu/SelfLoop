@@ -84,7 +84,19 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
     # ------------------------------------------------------------------
     # Home / period list page
     @router.get("/periods")
-    async def periods_home(request: Request, owner_id: str | None = None) -> Response:
+    async def periods_home(
+        request: Request, owner_id: str | None = None, tab: str | None = None
+    ) -> Response:
+        tab_targets = {
+            "timeline": "/periods/calendar",
+            "catchup": "/periods/catchup",
+            "planner": "/planner",
+            "summaries": "/summaries",
+        }
+        if tab in tab_targets:
+            target = tab_targets[tab]
+            owner_query = _owner_query(owner_id) if tab in ("timeline", "catchup") else ""
+            return RedirectResponse(target + owner_query, status_code=303)
         state = _state(request)
         actor = get_current_user(request)
         today = local_today(state.config)
@@ -279,7 +291,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             "error": request.query_params.get("error", ""),
         }
         return templates.TemplateResponse(
-            request, "period_calendar.html", _context(request, "periods_calendar", **context)
+            request, "period_calendar.html", _context(request, "periods", **context)
         )
 
     @router.post("/periods/calendar/multi-year")
@@ -423,7 +435,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             "error": "",
         }
         return templates.TemplateResponse(
-            request, "period_catchup.html", _context(request, "periods_catchup", **context)
+            request, "period_catchup.html", _context(request, "periods", **context)
         )
 
     async def _catchup_action(
@@ -522,6 +534,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             key=str(period["key"]),
             owner_id=target,
             href_owner=owner_id,
+            actor=actor,
         )
         rhythm = None
         if kind == "week":

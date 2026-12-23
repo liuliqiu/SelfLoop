@@ -1,0 +1,56 @@
+id: selfdev-20261223-i6-period-ux-settings
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 GitHub issue #6：周期 UX 重设计——侧边栏只留一个「周期」入口；周期中心 Tab（本周期/时间线/补课/周计划/周总结）；内核设置中心支持插件贡献 Tab（settings_section slot），review 插件贡献「周期」设置 Tab（多年块/边界归属/复盘节奏）。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $4.0。
+
+  前置/现状：827 tests 全绿；U1-U4 认证/归属/AI 投递、P2A-D 插件运行时、P3A/B 周期 UI、P4 AI、P5 个人插件已完成。**注意：仓库尚未实现 issue #3/#5 的设置中心**（无 `/settings`、无 plugin/account/model Tab），所以本任务需先建立最小但完整可扩展的内核设置框架，再实现 issue #6 设置 Tab；不要伪造插件/账号/模型功能，不要实现 #3 的默认禁用/热启停/配置保存（后续 issue 另做）。当前 `plugins/review/plugin.py` 注册 5 条 nav（/periods /periods/calendar /periods/catchup /planner /summaries）；`/periods/calendar` 含创建多年块与边界归属设置；`src/task_center/api/pages.py` `build_context` 提供 `plugin_nav_entries`；`src/task_center/web/templates/base.html` 侧边栏；`api/app.py` 核心页面路由；`services/periods.py` 周期/边界服务但无删除多年块服务；`services/review_cadence.py` 节奏写死（周日预备/周一截止/+3 天宽限）；`tests/auth_helpers.py` 登录帮助；`tests/unit/test_review_plugins.py` 旧 nav 断言；`tests/api/test_period_pages.py` 周页面测试；`docs/plugins.md` UISlot 文档。先读这些必要片段。
+
+  要求：
+  1. **侧边栏只留一个「周期」入口**：
+     - `plugins/review/plugin.py` 删除 5 条 nav，改为 1 条：`{"title": "周期", "href": "/periods"}`（仍走 `register_ui_slot("nav", ...)`，不写死）。
+     - 登录后 admin 侧边栏增加「设置」入口 `/settings`（核心页面，仅 admin 可见；page='settings' 高亮；非 admin 不显示）。可放在 base.html 核心导航里，保留现有其他导航不变（issue #2/#4 以后再做）。
+     - base.html 导航 active 高亮：review 只有「周期」时 `/periods/*`、`/planner*`、`/summaries*` 都应高亮「周期」；注意当前模板用 `entry.href == '/' + page`，可把 review 页面 `page` 统一设为 `periods` 或增加匹配逻辑（`plugins/review/pages.py` 中 planner/summaries 的 `_context` page 值要适配，但测试仍可断言标题/内容）。插件禁用后「周期」与设置里的周期 Tab 同时消失。
+  2. **周期中心 Tab（/periods 内）：本周期 / 时间线 / 补课 / 周计划 / 周总结**：
+     - 新增共享 partial `period_tabs.html`（或等价）并在 `period_home.html`、`period_calendar.html`、`period_catchup.html`、`planner.html`、`summaries.html` 顶部渲染；Tab：本周期 `/periods`、时间线 `/periods/calendar`、补课 `/periods/catchup`、周计划 `/planner`、周总结 `/summaries`（保留 owner_id query 参数如果当前是只读 AI 空间）；当前 Tab 高亮。
+     - 旧 URL `/periods/calendar`、`/periods/catchup`、`/planner`、`/summaries` 必须仍可直接访问（200，不强制重定向到 /periods）；`/periods` 支持 `?tab=timeline|catchup|planner|summaries`（可 303 跳转到对应旧 URL，或直接渲染对应内容；保证浏览器可切换 Tab，测试覆盖）。`period_home` 顶部的旧快捷按钮可简化为 Tab 导航，避免重复；保留快速捕获、本周卡片等既有功能。
+     - `/periods/calendar`（时间线）**移除**「创建多年块」与「边界归属设置」区块/表单（迁移到设置页），保留周期切换/选择周/上一周/本周/下一周/打开周复盘、周期列表（父/子、状态、复盘、覆盖率、过期）、覆盖/缺口；可给 admin 一个链接到 `/settings/periods`（非 admin 不显示）。
+     - 首页/日历/补课/planner/summaries 原有功能/测试保持可用；`period_home` 错误分支注意不要引入 `home={}` 模板崩溃（可顺手修复 issue #1 也可保持，但别扩大范围）。
+  3. **内核设置框架 + 插件贡献 `settings_section` SPI**：
+     - `build_context` 增加 `plugin_settings_entries`（读 runtime `ui_slot_entries("settings_section")`，类似 plugin_nav_entries；热生效随插件加载/卸载）。
+     - 新增核心页面 `GET /settings`（仅 admin；admin 判断用 `AuthUser.is_admin()`/role == 'admin'；非 admin 返回 403，未登录按现有 auth 跳转/401 规则），模板 `settings.html`：标题「设置」、显示 admin 才有的插件贡献 Tab 导航（每个 entry 用 `title`/`href`，widget 默认 tab；可用 `settings_section` slot）；暂无插件设置时给空态提示；不伪造插件/账号/模型功能。`page='settings'`。
+     - 确保非 admin 访问 `/settings` 403；插件禁用后其 settings tab 消失且 `/settings` 仍可访问（空态）。
+     - 更新 `docs/plugins.md` UISlot 说明加入 `settings_section` 注册示例与权限说明（设置页仅 admin）；README 提及 `/settings` 与设置里的「周期」Tab；相关 ADR 可简述。
+  4. **review 插件「周期」设置 Tab**：
+     - `plugins/review/plugin.py` 注册 `ctx.register_ui_slot("settings_section", {"title": "周期", "href": "/settings/periods", "widget": "tab"})`；新增 review 插件路由 `GET /settings/periods`（admin only，非 admin 403）及 POST 处理，模板 `settings_periods.html`（沿用 base 布局 + 设置 Tab 高亮，风格与现有页面一致）。
+     - 页面包含三类内容：
+       a) **多年块**：当前 admin 自己空间的 `multi_year` 周期列表（key/范围/状态）、新建表单（长度 3/4/5、起始年、锚点日期可选，复用 `periods.ensure_period`）、删除操作。实现删除服务（如 `services/periods.py` 的 `delete_multi_year_period` 或等价）：验证 owner/kind；若该多年块已有 Review/上卷数据（如 review 存在或相关 evidence/rollup 数据）则拒绝删除并提示，否则删除 period（清理关联的边界决定如适用）；返回/重定向提示；测试覆盖删除成功与有数据时拒绝提示。
+       b) **边界归属**：已存决定表（子周期/决定/父周期/备注/重置）、新增表单（子周期类型 week/month/quarter、key、prev/next、备注）与重置默认；复用 `periods.set_boundary_decision/delete_boundary_decision/list_boundary_decisions`，操作当前 admin 自己空间，表单带 CSRF，错误/保存提示；原 `/periods/calendar/boundary*` POST 路由保留兼容（旧表单/测试不破）或也可指向同一服务；页面当前决定列表实时显示。
+       c) **复盘节奏**：展示当前固定节奏（周日预备 = 周期结束日、周一截止、+3 天宽限、skipped 无惩罚；展示 `review_cadence` 的常量/说明与当前周 rhythm 示例）。只读展示即可（issue 允许只读），不要求配置存储。
+     - 权限：非 admin 访问 `/settings/periods` 与 POST 均 403；插件禁用后 `/settings/periods` 404（路由撤销）；owner 隔离保持（仅操作 admin 自己空间，不泄漏他人数据；可传 owner_id? 不需要）。
+  5. **测试（新增/扩展 tests/api/test_period_pages.py、tests/unit/test_review_plugins.py、新增 test_settings_pages.py 等）**：
+     - review nav 只有 1 条 `/periods`（无 /planner /summaries /periods/calendar /periods/catchup nav），旧 nav 断言更新；admin 侧边栏有「设置」，member 无。
+     - `/periods` 页面含 5 个 Tab 文案且可切换（测试 GET /periods、/periods?tab=timeline 等及 /periods/calendar /periods/catchup /planner /summaries 均 200 且当前 Tab active 标记合理）；旧 URL 内容仍在。
+     - `/settings` admin 200 含「周期」Tab 链接 `/settings/periods`；member 403；未登录按 auth；`/settings/periods` admin 200 含多年块/边界归属/复盘节奏；member 403。
+     - `/settings/periods` POST：创建多年块成功并出现在列表；删除无数据多年块成功；有 review/上卷数据多年块删除被拒绝且有提示；边界决定设置/重置列表更新；CSRF 缺失 403；AI 空间/其他用户数据不串。
+     - 禁用 review 插件后：`/settings` admin 200 且无「周期」Tab；`/settings/periods` 404；`/periods` 404、侧边栏无「周期」；重新启用恢复（可用现有 disabled config/test helper）。
+     - 时间线 `/periods/calendar` 不再含「创建多年块」/「边界归属设置」表单（移至设置页），仍含周期列表/覆盖率等。
+     - 现有 827 tests 适配更新后全绿；`uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件如 output/、临时脚本）。完成后列出改动文件 + 测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 4.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

@@ -15,6 +15,8 @@
   </div>
 {% endblock %}
 {% block content %}
+{% set period_active_tab = 'planner' %}
+{% include "period_tabs.html" %}
 <div id="planner-workspace"
      data-week="{{ data.week_label }}"
      data-tag="{{ data.tag }}"

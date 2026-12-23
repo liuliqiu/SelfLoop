@@ -33,7 +33,7 @@ from task_center.api.period_routes import router as period_router
 from task_center.api.routes import router as api_router
 from task_center.api.state import AppState, uptime
 from task_center.config import Config
-from task_center.errors import AppError
+from task_center.errors import AppError, ForbiddenError
 from task_center.executor.manager import ExecutorManager
 from task_center.plugin_runtime import PluginRuntime
 from task_center.scheduler.manager import SchedulerManager
@@ -576,6 +576,17 @@ def create_app(config: Config) -> FastAPI:
             "uptime_seconds": round(uptime(state), 1),
             "running": state.executor.active_count,
         }
+
+    @app.get("/settings")
+    async def settings_page(request: Request) -> Response:
+        actor = get_current_user(request)
+        if not actor.is_admin:
+            raise ForbiddenError("仅管理员可访问设置", code="admin_required")
+        return templates.TemplateResponse(
+            request,
+            "settings.html",
+            _context(request, "settings", active_settings_href="/settings"),
+        )
 
     @app.get("/uploads")
     async def uploads_page(request: Request, uploaded: str | None = None) -> Response:

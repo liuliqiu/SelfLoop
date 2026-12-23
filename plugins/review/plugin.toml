@@ -21,4 +21,4 @@ ai = false
 [plugin.contributions]
 api_routes = ["/planner", "/summaries"]
 cli_commands = ["metrics", "verify-week"]
-ui_slots = ["nav"]
+ui_slots = ["nav", "settings_section"]
