@@ -41,7 +41,8 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 - **AI Gateway**（`task_center.ai_gateway`，内核能力）：provider 抽象（OpenAI-compatible + `mock`）、`[ai.profiles.*]` 模型 profile、PromptRegistry（6 个内置版本化提示词）、ToolRegistry（只读内置工具 + 写确认 + 审计）、ContextBuilder（最小必要、来源引用、信任分级、untrusted 清洗、脱敏、显式截断）、预算/限流/重试/超时、`ai_invocations` 审计（不存原始 prompt/response）。
 - **默认开启 + 应急关闭**：`[ai].enabled` 默认 `true`；未配置 `model` 或缺少 key 时不外发，返回 `unavailable`；应急关闭用 `[ai].enabled = false` 或 `TASK_CENTER_AI_ENABLED=false`；`provider = "mock"` 可离线/测试。密钥只从环境变量读取。设置中心「模型」Tab 可改 profile/model/base_url/api_key_env 等，保存到 `<data_dir>/ai-config.json` 并热生效（优先级 `ai-config.json` > `task-center.toml [ai]`，env 仍最高优先；绝不落盘明文密钥）。
 - **AI 工作流**：周复盘预备（AI 草稿 + 规则回退）、输出陪练、上卷草稿（规则回退）、捕获整理（仅建议）、计划建议（人工采纳才创建计划项）、维护提醒（只读建议）；AI 输出带 `ai_generated` 标记，**人写字段不被静默改写**，AI 不可用时降级且不阻塞人工流程。
-- 页面 `/ai/audit`（AI 状态/审计/反馈）、入口按钮位于周期/复盘/收件箱页；CLI `task-center ai status|prompts|tools|invocations|purge`；API `/api/v1/ai/*` 与 `/api/v1/periods|reviews|captures/*/ai/*`。详见 [docs/ai-gateway.md](docs/ai-gateway.md) 与 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)。
+- **AI 用量/成本看板**：`services/ai_usage.py` 聚合当前 owner 指定月份（`month=YYYY-MM`，默认本地月）的 `ai_invocations`：调用次数（成功/回退/失败）、输入/输出/总 tokens、花费、预算/剩余/使用率、告警（>=80% 接近、>=100% 超预算、`budget_usd=0` 不限制），并按 profile/模型/天拆分；只读、owner 隔离。API `GET /api/v1/ai/usage?month=YYYY-MM`（未登录 401，非法月份 400）；CLI `task-center ai usage [--month] [--json]`；`/ai/audit` 顶部「本月 AI 用量」区块支持月份切换与无调用空态。
+- 页面 `/ai/audit`（AI 用量/状态/审计/反馈）、入口按钮位于周期/复盘/收件箱页；CLI `task-center ai status|prompts|tools|invocations|usage|purge`；API `/api/v1/ai/*` 与 `/api/v1/periods|reviews|captures/*/ai/*`。详见 [docs/ai-gateway.md](docs/ai-gateway.md) 与 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)。
 
 ### 自动化、结果与旧功能兼容
 

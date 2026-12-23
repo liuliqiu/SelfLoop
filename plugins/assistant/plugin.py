@@ -50,7 +50,7 @@ class Plugin:
         async def ai_audit_page(request: Request) -> Response:
             from task_center import ai_gateway
             from task_center.api.deps import get_current_user
-            from task_center.services import ai_workflows, period_actions
+            from task_center.services import ai_usage, ai_workflows, period_actions
 
             state = request.app.state.tc
             actor = get_current_user(request)
@@ -62,6 +62,14 @@ class Plugin:
             if gateway is None:
                 gateway = ai_gateway.AIGateway(state.config.ai, db=state.database)
             status = gateway.status()
+            month = request.query_params.get("month") or None
+            usage = await ai_usage.ai_usage(
+                state.database,
+                actor=acting,
+                owner_id=target,
+                month=month,
+                config=state.config,
+            )
             invocations = await ai_gateway.list_ai_invocations(
                 state.database, actor=acting, owner_id=target, limit=50
             )
@@ -75,6 +83,8 @@ class Plugin:
                 actor=actor,
                 can_write=can_write,
                 ai_status=status,
+                ai_usage=usage,
+                month=month or usage["month"],
                 invocations=invocations,
                 feedback=feedback,
                 notice=request.query_params.get("notice", ""),
