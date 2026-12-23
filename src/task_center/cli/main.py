@@ -21,7 +21,7 @@ from task_center.api.app import create_app
 from task_center.config import ConfigError, canonical_plugin_id, init_project, load_config
 from task_center.errors import AppError
 from task_center.plugin_runtime import PluginRuntime
-from task_center.plugins import PluginRecord, set_plugin_enabled
+from task_center.plugins import PluginRecord, format_relationship_graph, set_plugin_enabled
 from task_center.services import (
     access,
     auth,
@@ -875,6 +875,8 @@ def plugin_list(
                 {
                     "plugins": rows,
                     "errors": runtime.errors(),
+                    "conflicts": runtime.conflicts(),
+                    "artifact_owners": runtime.artifact_owners(),
                     "loaded": runtime.loaded_ids(),
                     "contributions": runtime.contributions(),
                     "default_disabled_policy": True,
@@ -886,13 +888,25 @@ def plugin_list(
     if not rows:
         typer.echo("未发现插件（plugins/ 目录或 task_center.plugins entry points 为空）")
         return
-    header = f"{'ID':<24} {'VERSION':<10} {'API':<5} {'STATUS':<9} {'SOURCE':<12} ERROR"
+    header = (
+        f"{'ID':<24} {'VERSION':<10} {'API':<5} {'STATUS':<9} {'SOURCE':<12} "
+        f"{'PROVIDES':<32} ERROR/NOTE"
+    )
     typer.echo(header)
     for row in rows:
+        provides = ",".join(row.get("provides", [])) or "-"
+        note = row.get("error") or row.get("conflict_reason") or ""
         typer.echo(
             f"{row['id']:<24} {row['version']:<10} {row['api_version']:<5} "
-            f"{row['status']:<9} {row['source']:<12} {row['error'] or ''}".rstrip()
+            f"{row['status']:<9} {row['source']:<12} {provides:<32} {note}".rstrip()
         )
+    conflicts = runtime.conflicts()
+    if conflicts:
+        typer.echo("冲突/让位诊断:")
+        for item in conflicts:
+            typer.echo(f"  - {item.get('message', '')}")
+    else:
+        typer.echo("冲突/让位诊断: 无")
     typer.echo(
         "默认禁用策略: 所有插件需显式启用（manifest 默认 enabled=false）；"
         "服务中可在 设置 → 插件 热启停，或 task-center plugin enable <id>。"
@@ -910,6 +924,9 @@ def _print_plugin_info(record: PluginRecord) -> None:
             typer.echo(f"description: {manifest.description}")
         if manifest.requires:
             typer.echo(f"requires: {', '.join(manifest.requires)}")
+        typer.echo(f"provides: {', '.join(manifest.provides) or '-'}")
+        typer.echo(f"consumes: {', '.join(manifest.consumes) or '-'}")
+        typer.echo(f"conflicts_with: {', '.join(manifest.conflicts_with) or '-'}")
         capabilities = manifest.capabilities
         if capabilities:
             typer.echo(f"capabilities: {json.dumps(capabilities, ensure_ascii=False)}")
@@ -921,6 +938,8 @@ def _print_plugin_info(record: PluginRecord) -> None:
     typer.echo(f"source: {record.source}")
     if record.path:
         typer.echo(f"path: {record.path}")
+    if record.conflict_reason:
+        typer.echo(f"conflict_reason: {record.conflict_reason}")
     if record.error:
         typer.echo(f"error: {record.error}")
 
@@ -929,25 +948,35 @@ def _print_plugin_info(record: PluginRecord) -> None:
 def plugin_info(
     plugin_id: Annotated[str, typer.Argument(help="插件 id，例如 example")],
     json_output: Annotated[bool, typer.Option("--json", help="以 JSON 输出")] = False,
+    graph: Annotated[
+        bool,
+        typer.Option("--graph", "--tree", help="输出依赖/被依赖/提供/消费关系图"),
+    ] = False,
 ) -> None:
-    """Show details for one discovered plugin."""
+    """Show details for one discovered plugin (optionally its relationship graph)."""
     runtime, _config = _plugin_runtime_or_exit()
     plugin_id = canonical_plugin_id(plugin_id)
     record = runtime.get(plugin_id)
     if record is None:
         typer.echo(f"错误: 未找到插件 {plugin_id}", err=True)
         raise typer.Exit(1)
+    relationships = runtime.relationships(plugin_id)
     if json_output:
         data = record.to_dict()
         data["loaded"] = runtime.is_loaded(plugin_id)
+        data["relationships"] = relationships
         data["contributions_runtime"] = runtime.contributions()
         data["errors"] = runtime.errors()
+        data["conflicts"] = runtime.conflicts()
         typer.echo(json.dumps(data, ensure_ascii=False))
         return
     _print_plugin_info(record)
     if runtime.is_loaded(plugin_id):
         cli_names = ", ".join(runtime.contributions().get("cli_commands", [])) or "no cli"
         typer.echo(f"runtime: loaded ({cli_names})")
+    if graph:
+        typer.echo("")
+        typer.echo(format_relationship_graph(relationships))
 
 
 @plugin_app.command("enable")
@@ -1075,9 +1104,23 @@ def doctor() -> None:
                     typer.echo(f"[OK] 插件 {record.id} v{version}: 已加载")
             for plugin_id, message in sorted(errors.items()):
                 typer.echo(f"[WARN] 插件 {plugin_id}: {message}（已隔离，不影响服务启动）")
+            for conflict in runtime.conflicts():
+                typer.echo(f"[WARN] 插件关系: {conflict.get('message', '')}")
+            for record in records:
+                if record.status != "enabled":
+                    continue
+                if record.manifest is not None and (
+                    record.manifest.provides or record.manifest.consumes
+                ):
+                    provides = ", ".join(record.manifest.provides) or "-"
+                    consumes = ", ".join(record.manifest.consumes) or "-"
+                    typer.echo(
+                        f"[INFO] 插件关系 {record.id}: provides=[{provides}] consumes=[{consumes}]"
+                    )
             for record in disabled:
+                reason = f"，让位原因: {record.conflict_reason}" if record.conflict_reason else ""
                 typer.echo(
-                    f"[WARN] 插件 {record.id}: 已禁用"
+                    f"[WARN] 插件 {record.id}: 已禁用{reason}"
                     f"（在 设置 → 插件 或 task-center plugin enable {record.id} 启用）"
                 )
 

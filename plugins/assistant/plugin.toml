@@ -11,6 +11,9 @@ description = "AI 助手插件壳：占位页面 /assistant 与只读 info 路�
 entrypoint = "plugin.py:Plugin"
 enabled = false
 requires = []
+provides = ["api:assistant", "nav:assistant"]
+consumes = []
+conflicts_with = []
 
 [plugin.capabilities]
 storage = false

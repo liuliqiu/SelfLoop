@@ -15,6 +15,13 @@ description = "可复制的最小插件模板：JobHandler / ReviewSectionProvid
 entrypoint = "plugin.py:Plugin"
 enabled = false
 requires = []
+# 可选自描述字段（旧清单缺省为空，向后兼容）：
+#   provides       = ["kind:id"] 本插件拥有的 artifact（如 "review_section:my-plugin.weekly"）
+#   consumes       = ["kind:id"] 期望其他插件提供的 artifact（仅展示/诊断，缺失不阻止加载）
+#   conflicts_with = ["other-plugin"] 互斥插件 id；对方启用时本插件让位（disabled，不加载）
+provides = ["job_handler:template.echo", "review_section:template.weekly", "cli:template-hello"]
+consumes = []
+conflicts_with = []
 
 [plugin.capabilities]
 storage = false

@@ -69,7 +69,7 @@ flowchart LR
 - 启停/配置持久化：`<data_dir>/plugins-state.json`（`{"plugins": {"<id>": true|false}, "configs": {"<id>": {...}}}`；旧格式 `{"plugins": {...}}` 或裸 `{id: bool}` 兼容读取，原子替换写入；**不重写 `task-center.toml`**）；
 - 其它初始化：DB 打开、执行器/调度器启动、设置中心账号/模型写入 `users`/`api_tokens`/`sessions`（账号 Tab）与 `<data_dir>/ai-config.json`（模型 Tab）。
 
-**涉及插件**：全部发现到的插件（项目根 `plugins/<id>/plugin.toml`、`plugins/*.toml`、entry points `task_center.plugins`）；内置 `automation`/`review`/`capture`/`assistant` 与个人/集成 `garmin`/`health-review`/`visuals`/`radar`/`link-proxy`，示例/模板 `example`/`template`。
+**涉及插件**：全部发现到的插件（项目根 `plugins/<id>/plugin.toml`、`plugins/*.toml`、entry points `task_center.plugins`）；内置 `automation`/`review`/`capture`/`assistant` 与个人/集成 `garmin`/`health-review`/`visuals`/`radar`/`link-proxy`，示例/模板 `example`/`template`。清单可选声明 `provides`/`consumes`/`conflicts_with`：发现后注册表据 `provides` 计算 artifact owner 表并诊断重复提供冲突，`conflicts_with` 声明让位（`health-review` 在 `garmin` 启用时 `disabled` + `conflict_with:garmin`，不加载/不注册）；关系图见 `task-center plugin info <id> --graph` 与 `/settings/plugins/{id}`（[ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md)）。
 
 **默认禁用策略（现状）**：
 - 所有内置插件清单均为 `enabled = false`，**首次安装默认全部禁用**，需管理员显式启用（`task-center plugin enable <id>` 写 `plugins-state.json`，或在 `/settings/plugins` 热启用；CLI `plugin list` 输出 `default_disabled_policy: true`）。
@@ -183,7 +183,7 @@ sequenceDiagram
 
 **写哪些表**：`captures`、`evidence`、`reviews`、`plan_items`、`periods`（`ensure_period`/链）；旧 `/planner` `/summaries` 写旧 `planner_entries`/`planner_summaries`/`planner_meta`（保留兼容，不迁移新表，除非显式 `POST /api/v1/periods/adapt-legacy`）。
 
-**涉及插件**：`capture`（`/capture`、`/api/v1/plugins/capture/info`、`capture.poll`、导航）；`review`（`/periods*`、`/planner*`、`/summaries*`、`review`/`metrics`/`verify-week` CLI、导航、设置 Tab）；`garmin`（`health` CLI + `garmin.health` `ReviewSectionProvider`，参与旧周总结「本周数据」区块）；`health-review`（当 `garmin` 被发现时让位不注册，仅在无 `garmin` 的旧布局/测试中注册同一 provider）；`assistant`（`/ai/audit` 展示 AI 调用/反馈）。
+**涉及插件**：`capture`（`/capture`、`/api/v1/plugins/capture/info`、`capture.poll`、导航）；`review`（`/periods*`、`/planner*`、`/summaries*`、`review`/`metrics`/`verify-week` CLI、导航、设置 Tab）；`garmin`（`health` CLI + `garmin.health` `ReviewSectionProvider`，参与旧周总结「本周数据」区块）；`health-review`（`conflicts_with = ["garmin"]`，`garmin` 启用时声明式让位不注册，仅在 `garmin` 禁用或不存在的旧布局/测试中加载注册同一 provider）；`assistant`（`/ai/audit` 展示 AI 调用/反馈）。
 
 **失败降级**：
 - 捕获校验/越权/未找到返回 4xx，页面回显错误；无写权限的只读空间（如创建者查看 AI 空间）拒绝写入；

@@ -1,0 +1,50 @@
+id: selfdev-20261224-t1419-plugin-provides-consumes-graph
+kind: feature
+difficulty: 4
+input: |
+  在 SelfLoop 实现 GitHub issue #14 + #19（合并）：插件自描述 manifest `provides/consumes/conflicts_with`、跨插件 artifact owner 表/声明式 health-review 让位、冲突诊断、依赖图 CLI/设置展示。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $3.5。
+
+  前置：HEAD 8cad1a4（#7 docs、#10 link-proxy、#11 radar 改名已完成；942 tests 全绿；插件运行时/默认禁用/热启停/配置 schema/settings 插件详情已有）。先读 `src/task_center/plugins.py`（PluginManifest from_mapping/to_dict、PluginRegistry discover/_finalize/dependency status）、`plugin_runtime.py`（load_all/load_plugin/enable_plugin/disable_plugin/_load_record/register_review_provider 等冲突处理）、`api/app.py` 设置插件详情/上下文、`cli/main.py` plugin list/info/doctor、`plugins/*/plugin.toml` 与 `plugins/health-review/{plugin.toml,plugin.py}`、`plugins/garmin/plugin.toml`、`tests/unit/test_plugins.py`、`test_plugin_runtime.py`、`test_review_plugins.py`、`test_personal_plugins.py`、`tests/api/test_settings_plugins.py`、`docs/plugins.md`、`docs/adr/ADR-002-plugin-spi-and-contributions.md`、`docs/flows.md`、`docs/plugin-dev-guide.md`。
+
+  需求（#14 + #19 合并）：
+  1. **Manifest 自描述字段**（可选，向后兼容）：
+     - `PluginManifest` 增加 `provides: tuple[str, ...] = ()`、`consumes: tuple[str, ...] = ()`、`conflicts_with: tuple[str, ...] = ()`（解析 `[plugin] provides = [...]` / consumes / conflicts_with；校验字符串数组、id 格式非空字符串、不允许重复项；from_mapping/to_dict 包含；旧 manifest 不填默认为空）。
+     - 为内置插件 manifest 填写合理 declaration（至少）：
+       * `garmin`: provides `["review_section:garmin.health", "cli:health"]`
+       * `health-review`: provides `["review_section:garmin.health"]`，`conflicts_with = ["garmin"]`
+       * `automation`: provides `["job_handler:automation.argv", "api:scripts", "api:tasks", "api:runs"]`（或等价 id 约定，文档统一说明格式 `kind:id`）
+       * `review`: provides `["settings_tab:periods", "nav:periods"]` 等（可含 pages/cli 合理条目）
+       * `capture`/`assistant`/`link-proxy`/`radar`/`visuals` 按职责填 provides；`consumes` 可填依赖的 artifact（例如无则空；example/template 可加示例并在模板文档说明）。
+     - 插件注册表发现/状态：`plugin list`/`plugin list --json`/`plugin info` 展示 provides/consumes/conflicts；JSON row/Record.to_dict 包含这些字段。
+  2. **冲突与声明式让位（health-review）**：
+     - `PluginRegistry` 校验冲突：
+       * 两个**启用**插件提供同一 artifact id（除声明 conflicts_with 的允许让位外）产生清晰诊断（如 `conflicts`/`errors` 记录: `artifact 'review_section:garmin.health' 同时由 A 与 B 提供`），`plugin list/info` 与 doctor/settings 页面能显示；不静默。
+       * `conflicts_with`：若插件 A 声明 conflicts_with 包含插件 B，且 B 在发现中且启用（enabled/loaded），则 A 被声明式抑制/标记 disabled/conflict-shadowed（不加载、不运行 register、不注册 provider），并记录原因（如 `conflict_with:garmin`）可诊断；B 禁用/不存在时 A 正常启用加载。若 B 与 A 同时显式强制启用，仍按上述规则让位（或报错清晰，选一致可靠行为并文档说明）。
+       * 移除 `plugins/health-review/plugin.py` 的 `_garmin_discovered` 特例，只保留正常注册 provider；由 manifest conflicts_with 声明式让位。验证：garmin 启用时 health-review 不加载/不重复注册 review provider，健康 section 由 garmin 提供；garmin 禁用/不存在时 health-review 正常加载注册（现有用户单独 health-review 测试行为保留）；两者切换（热启停）后状态正确。
+       * 若提供同一 artifact 且无 conflicts_with 声明：注册表记录冲突；运行时若两个插件都尝试注册相同 review_section id/CLI 等已有重复注册逻辑保持失败隔离并记录，不崩溃；测试冲突诊断可见。
+  3. **依赖/影响图（#19）**：
+     - CLI：`task-center plugin info <id> --graph`（或 `--tree`）输出该插件的依赖/被依赖/提供/消费关系图（ASCII 树或 Mermaid 文本均可，清晰含 requires 依赖、被哪些插件依赖、provides/consumes、冲突）；`plugin info` 非 graph 输出也显示 provides/consumes/conflicts；`plugin list` 显示摘要/冲突诊断（不破坏原有列测试？可扩展列或保留表列并在行/额外信息；测试更新）。
+     - 设置页插件详情 `/settings/plugins/{id}` 展示 provides/consumes/conflicts 与依赖/被依赖图/列表（服务端 HTML，无需图表库，ASCII/pre 或列表均可），settings 插件列表显示冲突摘要；`doctor` 显示冲突/关系提示。
+     - 测试覆盖：manifest 解析/invalid 校验/to_dict；provides/consumes 展示；重复 provide 冲突诊断；conflicts_with 声明式让位（garmin/health-review 加载/卸载/热切换）；plugin info --graph 输出含依赖关系；设置插件详情显示关系/冲突；现有 942 tests 适配（health-review 在 garmin 启用时可能不再 loaded 的旧断言按新行为更新，但 health-review 单独/garmin 禁用场景必须验证）。**注意 conftest 默认全部插件启用包含 garmin 与 health-review；依赖旧 `runtime.is_loaded("health-review")` 的测试请适配到新声明式行为，不要削弱 health 功能验证（garmin 提供健康区块/health-review 单独启用均测试）。**
+  4. **文档**：
+     - 新增/更新 ADR（在 `docs/adr/ADR-002-plugin-spi-and-contributions.md` 增加 owner 表；或新增 `docs/adr/ADR-008-plugin-ownership-and-dependencies.md` 并更新 ADR 索引/README/docs/README.md）：明确 artifact id 约定（`kind:id`）与 owner 表（garmin owns garmin.health / health CLI；automation owns automation.argv；review owns settings/periods；link-proxy owns links；radar owns results；visuals 等），provides/consumes/conflicts_with 语义与冲突/让位规则。
+     - 更新 `docs/plugins.md`、`docs/plugin-dev-guide.md`、`docs/flows.md`（如提及）、README（插件开发/CLI 命令）说明新字段、示例与 `plugin info --graph`；`plugins/template/plugin.toml` 加 provides/consumes 示例注释；`plugins/example` 可选演示。
+  5. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 3.5
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

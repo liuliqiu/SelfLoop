@@ -19,6 +19,7 @@ the service from starting.
 
 from __future__ import annotations
 
+import builtins
 import importlib.metadata
 import json
 import logging
@@ -58,6 +59,9 @@ _MODULE_RE = re.compile(
 _PY_ENTRYPOINT_RE = re.compile(
     r"^(?:\./)?[A-Za-z0-9_][A-Za-z0-9_./-]*\.py(?::[A-Za-z_][A-Za-z0-9_.]*)?$"
 )
+# Artifact ids use the ``kind:id`` convention (e.g. ``review_section:garmin.health``)
+# or a bare lowercase id (e.g. ``links``); whitespace is never allowed.
+_ARTIFACT_ID_RE = re.compile(r"^[a-z][a-z0-9_-]*(?::[A-Za-z0-9][A-Za-z0-9_.:/-]*)?$")
 
 
 def _valid_entrypoint(value: str) -> bool:
@@ -81,6 +85,7 @@ class PluginRecord:
     enabled: bool = False
     loaded: bool = False
     entry_point_name: str | None = None
+    conflict_reason: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         manifest = self.manifest
@@ -101,6 +106,10 @@ class PluginRecord:
             "error": self.error,
             "path": self.path,
             "requires": list(manifest.requires) if manifest is not None else [],
+            "provides": list(manifest.provides) if manifest is not None else [],
+            "consumes": list(manifest.consumes) if manifest is not None else [],
+            "conflicts_with": list(manifest.conflicts_with) if manifest is not None else [],
+            "conflict_reason": self.conflict_reason,
             "capabilities": dict(manifest.capabilities) if manifest is not None else {},
             "contributions": _contributions_to_json(manifest) if manifest is not None else {},
         }
@@ -199,6 +208,53 @@ def _normalize_contributions(value: Any) -> dict[str, Any] | list[Any]:
     if isinstance(value, list):
         return list(value)
     raise PluginManifestError("contributions 必须是表或数组")
+
+
+def _normalize_artifacts(value: Any, field_name: str) -> tuple[str, ...]:
+    """Validate ``provides``/``consumes``: non-empty ``kind:id`` strings, no duplicates."""
+
+    if isinstance(value, str) or not isinstance(value, (list, tuple)):
+        raise PluginManifestError(f"{field_name} 必须是字符串数组")
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, str):
+            raise PluginManifestError(f"{field_name} 必须是字符串数组")
+        clean = item.strip()
+        if not clean or _ARTIFACT_ID_RE.fullmatch(clean) is None:
+            raise PluginManifestError(
+                f"无效的 {field_name} 条目: {item!r}（须为非空 artifact id，推荐 kind:id，"
+                "例如 'review_section:garmin.health'）"
+            )
+        if clean in seen:
+            raise PluginManifestError(f"{field_name} 存在重复条目: {clean!r}")
+        seen.add(clean)
+        normalized.append(clean)
+    return tuple(normalized)
+
+
+def _normalize_conflicts(value: Any, plugin_id: str) -> tuple[str, ...]:
+    """Validate ``conflicts_with``: kebab-case plugin ids, no duplicates/self."""
+
+    if isinstance(value, str) or not isinstance(value, (list, tuple)):
+        raise PluginManifestError("conflicts_with 必须是字符串数组")
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, str):
+            raise PluginManifestError("conflicts_with 必须是字符串数组")
+        clean = item.strip()
+        if not clean or _ID_RE.fullmatch(clean) is None:
+            raise PluginManifestError(
+                f"无效的 conflicts_with 条目: {item!r}（须为 kebab-case 插件 id）"
+            )
+        if clean == plugin_id:
+            raise PluginManifestError("conflicts_with 不能包含插件自身")
+        if clean in seen:
+            raise PluginManifestError(f"conflicts_with 存在重复条目: {clean!r}")
+        seen.add(clean)
+        normalized.append(clean)
+    return tuple(normalized)
 
 
 CONFIG_FIELD_TYPES = ("string", "text", "boolean", "integer", "number", "path", "select")
@@ -310,6 +366,9 @@ class PluginManifest:
     entrypoint: str | None = None
     module: str | None = None
     requires: tuple[str, ...] = ()
+    provides: tuple[str, ...] = ()
+    consumes: tuple[str, ...] = ()
+    conflicts_with: tuple[str, ...] = ()
     capabilities: dict[str, Any] = field(default_factory=dict)
     contributions: dict[str, Any] | list[Any] = field(default_factory=dict)
     config_schema: dict[str, Any] = field(default_factory=dict)
@@ -348,6 +407,9 @@ class PluginManifest:
         requires = tuple(self.requires)
         for item in requires:
             parse_requirement(item)
+        provides = _normalize_artifacts(self.provides, "provides")
+        consumes = _normalize_artifacts(self.consumes, "consumes")
+        conflicts_with = _normalize_conflicts(self.conflicts_with, self.id)
         capabilities = _normalize_capabilities(self.capabilities)
         contributions = _normalize_contributions(self.contributions)
         config_schema = _normalize_config_schema(self.config_schema)
@@ -358,6 +420,9 @@ class PluginManifest:
         object.__setattr__(self, "api_version", self.api_version.strip())
         object.__setattr__(self, "description", description.strip())
         object.__setattr__(self, "requires", requires)
+        object.__setattr__(self, "provides", provides)
+        object.__setattr__(self, "consumes", consumes)
+        object.__setattr__(self, "conflicts_with", conflicts_with)
         object.__setattr__(self, "capabilities", capabilities)
         object.__setattr__(self, "contributions", contributions)
         object.__setattr__(self, "config_schema", config_schema)
@@ -415,6 +480,16 @@ class PluginManifest:
             isinstance(item, str) for item in requires_value
         ):
             raise PluginManifestError(f"{prefix}requires 必须是字符串数组")
+
+        def _list_field(field_name: str) -> list[str]:
+            value = raw.get(field_name, [])
+            if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+                raise PluginManifestError(f"{prefix}{field_name} 必须是字符串数组")
+            return value
+
+        provides_value = _list_field("provides")
+        consumes_value = _list_field("consumes")
+        conflicts_value = _list_field("conflicts_with")
         try:
             return cls(
                 id=plugin_id.strip(),
@@ -425,6 +500,9 @@ class PluginManifest:
                 entrypoint=_optional_str(raw, "entrypoint"),
                 module=_optional_str(raw, "module"),
                 requires=tuple(requires_value),
+                provides=tuple(provides_value),
+                consumes=tuple(consumes_value),
+                conflicts_with=tuple(conflicts_value),
                 capabilities=raw.get("capabilities", {}),
                 contributions=raw.get("contributions", {}),
                 config_schema=raw.get("config_schema", {}),
@@ -443,6 +521,9 @@ class PluginManifest:
             "entrypoint": self.entrypoint,
             "module": self.module,
             "requires": list(self.requires),
+            "provides": list(self.provides),
+            "consumes": list(self.consumes),
+            "conflicts_with": list(self.conflicts_with),
             "capabilities": dict(self.capabilities),
             "contributions": _contributions_to_json(self),
             "config_schema": _config_schema_to_json(self.config_schema),
@@ -500,6 +581,8 @@ class PluginRegistry:
         self._base_records: dict[str, PluginRecord] = {}
         self._base_errors: dict[str, str] = {}
         self._runtime_failures: dict[str, str] = {}
+        self._conflicts: list[dict[str, Any]] = []
+        self._artifact_owners: dict[str, str] = {}
 
     @classmethod
     def from_config(cls, config: Config) -> PluginRegistry:
@@ -529,6 +612,8 @@ class PluginRegistry:
         self._base_records.clear()
         self._base_errors.clear()
         self._runtime_failures.clear()
+        self._conflicts.clear()
+        self._artifact_owners.clear()
 
         candidates: dict[str, _Candidate] = {}
         for path in self._iter_local_manifest_paths():
@@ -600,6 +685,8 @@ class PluginRegistry:
         self._records.clear()
         self._errors.clear()
         self._order.clear()
+        self._conflicts.clear()
+        self._artifact_owners.clear()
         self._records.update(self._base_records)
         self._errors.update(self._base_errors)
         for key in sorted(self._base_records):
@@ -744,8 +831,40 @@ class PluginRegistry:
 
     def _finalize(self, candidates: dict[str, _Candidate]) -> None:
         manifests = {plugin_id: cand.manifest for plugin_id, cand in candidates.items()}
-        enabled_map = {
+        requested_enabled = {
             plugin_id: self._is_enabled(manifest) for plugin_id, manifest in manifests.items()
+        }
+        # Declarative conflict surrender: if plugin A declares ``conflicts_with``
+        # including plugin B and B is discovered and requested enabled, A steps
+        # aside (shadowed/disabled) and does not load or register providers.
+        # Symmetric mutual declarations are resolved deterministically: the
+        # plugin that explicitly declares the conflict steps aside unless both
+        # declare each other, in which case only the lexicographically greater
+        # id steps aside (one owner remains active).
+        shadowed_by: dict[str, str] = {}
+        changed = True
+        while changed:
+            changed = False
+            for plugin_id in sorted(manifests):
+                if plugin_id in shadowed_by or not requested_enabled.get(plugin_id, False):
+                    continue
+                active_blockers: list[str] = []
+                for blocker in manifests[plugin_id].conflicts_with:
+                    if blocker not in manifests or not requested_enabled.get(blocker, False):
+                        continue
+                    if blocker in shadowed_by:
+                        continue
+                    mutual = plugin_id in manifests[blocker].conflicts_with
+                    if mutual and plugin_id < blocker:
+                        # Both declare the conflict: keep the smaller id active.
+                        continue
+                    active_blockers.append(blocker)
+                if active_blockers:
+                    shadowed_by[plugin_id] = active_blockers[0]
+                    changed = True
+        enabled_map = {
+            plugin_id: requested_enabled[plugin_id] and plugin_id not in shadowed_by
+            for plugin_id in manifests
         }
         problems: dict[str, str] = {}
 
@@ -852,8 +971,46 @@ class PluginRegistry:
                 )
             )
 
+        # Artifact ownership conflicts among *enabled* plugins: two plugins
+        # providing the same artifact id without a conflicts_with declaration
+        # are diagnosed (never silent); runtime duplicate-registration
+        # isolation still keeps the service running.
+        for plugin_id in ordered:
+            for artifact in manifests[plugin_id].provides:
+                owner = self._artifact_owners.get(artifact)
+                if owner is not None and owner != plugin_id:
+                    self._conflicts.append(
+                        {
+                            "kind": "duplicate_artifact",
+                            "artifact": artifact,
+                            "plugin": plugin_id,
+                            "owner": owner,
+                            "message": (
+                                f"artifact '{artifact}' 同时由 {owner} 与 {plugin_id} 提供"
+                            ),
+                        }
+                    )
+                else:
+                    self._artifact_owners[artifact] = plugin_id
+        for plugin_id in sorted(shadowed_by):
+            shadow_blocker = shadowed_by[plugin_id]
+            reason = f"conflict_with:{shadow_blocker}"
+            self._conflicts.append(
+                {
+                    "kind": "conflict_shadowed",
+                    "plugin": plugin_id,
+                    "blocker": blocker,
+                    "reason": reason,
+                    "message": (
+                        f"插件 {plugin_id} 因 conflicts_with 声明让位给已启用插件 {shadow_blocker}"
+                        f"（{reason}）"
+                    ),
+                }
+            )
+
         for plugin_id in sorted(set(manifests) - set(ordered) - set(problems)):
             candidate = candidates[plugin_id]
+            disabled_blocker = shadowed_by.get(plugin_id)
             self._add_record(
                 PluginRecord(
                     id=plugin_id,
@@ -864,6 +1021,9 @@ class PluginRegistry:
                     path=candidate.path,
                     enabled=False,
                     entry_point_name=candidate.entry_point_name,
+                    conflict_reason=(
+                        f"conflict_with:{disabled_blocker}" if disabled_blocker else None
+                    ),
                 )
             )
 
@@ -1042,6 +1202,89 @@ class PluginRegistry:
         """Return ``{plugin id or source key: error message}`` for failed loads."""
 
         return dict(self._errors)
+
+    def conflicts(self) -> builtins.list[dict[str, Any]]:
+        """Return relationship diagnostics (duplicate artifacts, shadowed plugins)."""
+
+        return [dict(item) for item in self._conflicts]
+
+    def artifact_owners(self) -> dict[str, str]:
+        """Return ``{artifact id: owning enabled plugin id}`` for unique owners."""
+
+        return dict(self._artifact_owners)
+
+    def required_by(self, plugin_id: str) -> builtins.list[str]:
+        """Return sorted plugin ids whose ``requires`` references ``plugin_id``."""
+
+        dependents: builtins.list[str] = []
+        for other_id, candidate in sorted(self._candidates.items()):
+            if other_id == plugin_id:
+                continue
+            if any(
+                parse_requirement(item).plugin_id == plugin_id
+                for item in candidate.manifest.requires
+            ):
+                dependents.append(other_id)
+        return dependents
+
+    def relationships(self, plugin_id: str) -> dict[str, Any]:
+        """Describe one plugin's dependency / artifact / conflict relationships."""
+
+        candidate = self._candidates.get(plugin_id)
+        manifest = candidate.manifest if candidate is not None else None
+        record = self._records.get(plugin_id)
+        conflict_messages = [
+            str(item.get("message", ""))
+            for item in self._conflicts
+            if plugin_id in {item.get("plugin"), item.get("owner"), item.get("blocker")}
+        ]
+        blocker: str | None = None
+        if record is not None and record.conflict_reason:
+            prefix, _, value = record.conflict_reason.partition(":")
+            if prefix == "conflict_with":
+                blocker = value
+        return {
+            "id": plugin_id,
+            "requires": list(manifest.requires) if manifest is not None else [],
+            "required_by": self.required_by(plugin_id) if manifest is not None else [],
+            "provides": list(manifest.provides) if manifest is not None else [],
+            "consumes": list(manifest.consumes) if manifest is not None else [],
+            "conflicts_with": list(manifest.conflicts_with) if manifest is not None else [],
+            "conflict_reason": record.conflict_reason if record is not None else None,
+            "blocker": blocker,
+            "conflicts": conflict_messages,
+        }
+
+
+def format_relationship_graph(relationships: Mapping[str, Any]) -> str:
+    """Render :meth:`PluginRegistry.relationships` as an ASCII tree."""
+
+    plugin_id = str(relationships.get("id", ""))
+    lines = [f"plugin {plugin_id}"]
+
+    def branch(label: str, items: list[str], *, last: bool) -> None:
+        connector = "└─" if last else "├─"
+        lines.append(f"{connector} {label}")
+        indent = "   " if last else "│  "
+        if not items:
+            lines.append(f"{indent}└─ (无)")
+            return
+        for index, item in enumerate(items):
+            prefix = "└─" if index == len(items) - 1 else "├─"
+            lines.append(f"{indent}{prefix} {item}")
+
+    branch("requires", list(relationships.get("requires", [])), last=False)
+    branch("required_by", list(relationships.get("required_by", [])), last=False)
+    branch("provides", list(relationships.get("provides", [])), last=False)
+    branch("consumes", list(relationships.get("consumes", [])), last=False)
+    conflicts = list(relationships.get("conflicts_with", []))
+    branch("conflicts_with", conflicts, last=False)
+    notes = []
+    if relationships.get("conflict_reason"):
+        notes.append(f"conflict_reason: {relationships['conflict_reason']}")
+    notes.extend(str(message) for message in relationships.get("conflicts", []))
+    branch("conflicts", notes, last=True)
+    return "\n".join(lines)
 
 
 def manifest_from_object(target: Any, *, context: str = "") -> PluginManifest | None:

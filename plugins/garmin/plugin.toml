@@ -13,6 +13,11 @@ description = "Garmin 健康/跑步 CLI 与周总结健康区块（个人集成�
 entrypoint = "plugin.py:Plugin"
 enabled = false
 requires = []
+# 自描述声明：本插件拥有的 artifact（kind:id 约定，见 docs/adr/ADR-008）。
+# health-review 声明 conflicts_with = ["garmin"]，故 garmin 启用时让位。
+provides = ["review_section:garmin.health", "cli:health"]
+consumes = []
+conflicts_with = []
 
 [plugin.capabilities]
 storage = false

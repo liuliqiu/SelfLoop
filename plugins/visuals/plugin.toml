@@ -12,6 +12,9 @@ description = "周数据可视化页面、图片路由与导航入口（个人�
 entrypoint = "plugin.py:Plugin"
 enabled = false
 requires = []
+provides = ["page:visuals", "api:visuals", "nav:visuals"]
+consumes = []
+conflicts_with = []
 
 [plugin.capabilities]
 storage = false

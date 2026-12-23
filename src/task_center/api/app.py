@@ -45,6 +45,7 @@ from task_center.plugin_runtime import (
     PluginNotFoundError,
     PluginRuntime,
 )
+from task_center.plugins import format_relationship_graph
 from task_center.scheduler.manager import SchedulerManager
 from task_center.services import (
     access,
@@ -85,13 +86,27 @@ def _settings_plugin_status_label(record: Any) -> str:
     return str(record.status)
 
 
-def _plugin_requirement_issues(records: list[Any]) -> list[str]:
-    """Summarize dependency conflicts visible in the current registry."""
+def _plugin_requirement_issues(
+    records: list[Any], conflicts: list[dict[str, Any]] | None = None
+) -> list[str]:
+    """Summarize dependency/artifact conflicts visible in the current registry."""
 
     issues: list[str] = []
+    seen: set[str] = set()
+
+    def add(message: str) -> None:
+        if message and message not in seen:
+            seen.add(message)
+            issues.append(message)
+
     for record in records:
         if record.error:
-            issues.append(f"{record.id}: {record.error}")
+            add(f"{record.id}: {record.error}")
+        reason = getattr(record, "conflict_reason", None)
+        if reason:
+            add(f"{record.id}: 已让位（{reason}）")
+    for item in conflicts or []:
+        add(str(item.get("message", "")).strip())
     return issues
 
 
@@ -688,10 +703,11 @@ def create_app(config: Config) -> FastAPI:
             data["status_label"] = _settings_plugin_status_label(record)
             data["loaded"] = runtime.is_loaded(record.id) or record.loaded
             data["manifest"] = record.manifest.to_dict() if record.manifest is not None else None
+            data["relationships"] = runtime.relationships(record.id)
             rows.append(data)
         return {
             "plugin_rows": rows,
-            "plugin_issues": _plugin_requirement_issues(records),
+            "plugin_issues": _plugin_requirement_issues(records, runtime.conflicts()),
             "error": error or request.query_params.get("error", ""),
             "warn": warn or request.query_params.get("warn", ""),
             "notice": notice or request.query_params.get("notice", ""),
@@ -722,6 +738,7 @@ def create_app(config: Config) -> FastAPI:
         data = record.to_dict()
         data["status_label"] = _settings_plugin_status_label(record)
         data["loaded"] = runtime.is_loaded(plugin_id) or record.loaded
+        relationships = runtime.relationships(plugin_id)
         return templates.TemplateResponse(
             request,
             "settings_plugin_detail.html",
@@ -731,6 +748,8 @@ def create_app(config: Config) -> FastAPI:
                 active_settings_href=SETTINGS_PLUGINS_HREF,
                 plugin=data,
                 manifest=record.manifest.to_dict(),
+                relationships=relationships,
+                relationship_graph=format_relationship_graph(relationships),
                 contributions=runtime.contributions(),
             ),
         )
@@ -752,6 +771,14 @@ def create_app(config: Config) -> FastAPI:
                 f"{SETTINGS_PLUGINS_HREF}?error={quote(record.error or '插件加载失败')}",
                 status_code=303,
             )
+        if record.conflict_reason:
+            message = (
+                f"插件 {plugin_id} 已记录启用，但因 {record.conflict_reason} 声明式让位"
+                "（未加载；需先禁用冲突插件）"
+            )
+            return RedirectResponse(
+                f"{SETTINGS_PLUGINS_HREF}?warn={quote(message)}", status_code=303
+            )
         return RedirectResponse(
             f"{SETTINGS_PLUGINS_HREF}?notice={quote(f'已启用插件 {plugin_id}')}",
             status_code=303,
@@ -765,6 +792,8 @@ def create_app(config: Config) -> FastAPI:
             affected = runtime.disable_plugin(plugin_id)
         except PluginNotFoundError as exc:
             raise NotFoundError(f"未找到插件: {plugin_id}", code="plugin_not_found") from exc
+        # A conflict-shadowed plugin (e.g. garmin vs health-review) does not need
+        # to persist state; disabling the blocker is enough.
         dependents = [item for item in affected if item != plugin_id]
         if dependents:
             message = f"已禁用插件 {plugin_id}；同时禁用受依赖影响的插件: {', '.join(dependents)}"

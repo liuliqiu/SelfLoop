@@ -349,7 +349,13 @@ class PluginRuntime:
                 )
 
     def enable_plugin(self, plugin_id: str, *, persist: bool = True) -> PluginRecord:
-        """Persistently enable and hot-load one plugin (no app restart)."""
+        """Persistently enable and hot-load one plugin (no app restart).
+
+        If another enabled plugin is declared in this plugin's
+        ``conflicts_with``, the persisted state is recorded but the plugin
+        steps aside (declarative surrender) and is returned disabled with
+        ``conflict_reason`` set; no code or providers are registered.
+        """
 
         record = self.registry.get(plugin_id)
         if record is None or record.manifest is None:
@@ -364,6 +370,7 @@ class PluginRuntime:
         self.registry.clear_failure(plugin_id)
         self._sync_plugins_config(state_overrides)
         self.registry.recompute()
+        self._reconcile_loaded()
         updated = self.registry.get(plugin_id)
         if updated is None:
             raise PluginNotFoundError(plugin_id)
@@ -380,6 +387,27 @@ class PluginRuntime:
         self._refresh_week_card()
         final = self.registry.get(plugin_id)
         return final if final is not None else updated
+
+    def _reconcile_loaded(self, *, skip: set[str] | None = None) -> None:
+        """Unload now-disabled plugins and load newly enabled ones.
+
+        Used after hot enable/disable so declarative conflict surrender
+        (e.g. garmin vs health-review) switches ownership without a restart.
+        """
+
+        excluded = skip or set()
+        for loaded_id in list(self._loaded):
+            if loaded_id in excluded:
+                continue
+            record = self.registry.get(loaded_id)
+            if record is None or record.status != STATUS_ENABLED:
+                self._rollback(loaded_id, call_unload=True)
+        for current in self.registry.list():
+            if current.id in excluded:
+                continue
+            if current.status != STATUS_ENABLED or self.is_loaded(current.id):
+                continue
+            self._load_record(current)
 
     def _dependent_ids(self, plugin_id: str) -> builtins.list[str]:
         manifests = self.registry.manifests()
@@ -423,6 +451,7 @@ class PluginRuntime:
             self._errors.pop(item, None)
         self._sync_plugins_config(state_overrides)
         self.registry.recompute()
+        self._reconcile_loaded(skip=set(to_disable))
         self._suppress_disabled_defaults(self.registry.list())
         self._refresh_week_card()
         return to_disable
@@ -1039,6 +1068,19 @@ class PluginRuntime:
         merged = dict(self.registry.errors())
         merged.update(self._errors)
         return merged
+
+    def conflicts(self) -> builtins.list[dict[str, Any]]:
+        """Relationship diagnostics from the registry (duplicates, shadowed plugins)."""
+
+        return self.registry.conflicts()
+
+    def relationships(self, plugin_id: str) -> dict[str, Any]:
+        """Dependency/artifact/conflict relationships for one plugin."""
+
+        return self.registry.relationships(plugin_id)
+
+    def artifact_owners(self) -> dict[str, str]:
+        return self.registry.artifact_owners()
 
     def loaded_ids(self) -> builtins.list[str]:
         return list(self._loaded)

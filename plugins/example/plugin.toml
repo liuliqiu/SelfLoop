@@ -11,6 +11,13 @@ description = "可加载示例插件：JobHandler/ReviewSectionProvider/CLI/API/
 entrypoint = "plugin.py:Plugin"
 enabled = false
 requires = []
+# 自描述声明示例（kind:id 约定，见 docs/plugins.md / ADR-008）：
+# provides 列出本插件拥有的 artifact；consumes 列出期望其他插件提供的 artifact
+# （仅用于展示/诊断，缺失不阻止加载）；conflicts_with 列出互斥插件 id
+# （对方已启用时本插件声明式让位，不加载）。
+provides = ["job_handler:example.run", "review_section:example.weekly", "cli:example-hello", "api:example"]
+consumes = []
+conflicts_with = []
 
 [plugin.capabilities]
 storage = false

@@ -41,11 +41,34 @@
       <tr><th>状态</th><td>{{ plugin.status_label }}（{{ plugin.status }}{% if plugin.loaded %} · loaded{% endif %}）</td></tr>
       <tr><th>来源</th><td>{{ plugin.source }}{% if plugin.path %} · {{ plugin.path }}{% endif %}</td></tr>
       <tr><th>描述</th><td>{{ plugin.description or '—' }}</td></tr>
-      <tr><th>依赖</th><td>{% if plugin.requires %}{{ plugin.requires|join(', ') }}{% else %}—{% endif %}</td></tr>
+      <tr><th>依赖（requires）</th><td>{% if plugin.requires %}{{ plugin.requires|join(', ') }}{% else %}—{% endif %}</td></tr>
+      <tr><th>被依赖（required_by）</th><td>{% if relationships.required_by %}{{ relationships.required_by|join(', ') }}{% else %}—{% endif %}</td></tr>
+      <tr><th>提供（provides）</th><td>{% if plugin.provides %}{{ plugin.provides|join(', ') }}{% else %}—{% endif %}</td></tr>
+      <tr><th>消费（consumes）</th><td>{% if plugin.consumes %}{{ plugin.consumes|join(', ') }}{% else %}—{% endif %}</td></tr>
+      <tr><th>冲突（conflicts_with）</th><td>{% if plugin.conflicts_with %}{{ plugin.conflicts_with|join(', ') }}{% else %}—{% endif %}</td></tr>
+      {% if plugin.conflict_reason %}<tr><th>让位原因</th><td>{{ plugin.conflict_reason }}</td></tr>{% endif %}
       <tr><th>入口</th><td>{{ plugin.entrypoint or '—' }}</td></tr>
       <tr><th>Manifest 默认 enabled</th><td>{{ manifest.enabled }}</td></tr>
     </tbody>
   </table>
+</section>
+
+<section class="panel" id="plugin-relationships">
+  <div class="panel-head">
+    <div>
+      <h2>依赖 / 被依赖 / 提供 / 消费关系</h2>
+      <span class="muted small">ASCII 关系图（等价于 <code>task-center plugin info {{ plugin.id }} --graph</code>）</span>
+    </div>
+  </div>
+  {% if relationships.conflicts %}
+  <div class="alert warn" data-plugin-conflicts>
+    <strong>冲突诊断</strong>
+    <ul>
+      {% for message in relationships.conflicts %}<li>{{ message }}</li>{% endfor %}
+    </ul>
+  </div>
+  {% endif %}
+  <pre class="code-block" data-plugin-graph>{{ relationship_graph }}</pre>
 </section>
 
 <section class="panel">

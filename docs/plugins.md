@@ -27,6 +27,9 @@ description = "..."             # 可选
 entrypoint = "plugin.py:Plugin" # 可选；module:attr、module 或 plugin.py[:attr]
 module = "pkg.mod"              # 可选；点分模块路径（等价入口写法）
 requires = ["base>=1.0"]        # 可选；依赖声明
+provides = ["cli:example-hello"] # 可选；本插件拥有的 artifact（kind:id，非空、无重复）
+consumes = ["job_handler:base.run"] # 可选；期望其他插件提供的 artifact（仅展示/诊断，缺失不阻止加载）
+conflicts_with = ["other-plugin"]   # 可选；互斥插件 id（kebab-case，不含自身）；对方启用时本插件让位
 enabled = false                 # 可选；清单默认启停（字段缺省为 true，但仓库内置/示例/模板清单均显式 false；实际启停受 plugins-state.json 等覆盖，见 §7）
 
 [plugin.capabilities]           # 可选；仅展示/审计，不是沙箱
@@ -55,6 +58,11 @@ type = "select"
 options = ["fast", "slow"]   # select 必填的非空字符串数组
 default = "fast"
 ```
+
+`provides` / `consumes` / `conflicts_with` 均可选（旧清单缺省为空，向后兼容）：`provides`/`consumes`
+接受 `kind:id` 形式的非空字符串数组（不允许重复），`conflicts_with` 接受 kebab-case 插件 id 数组
+（不允许重复或指向自身）；非法值在清单校验阶段抛 `PluginManifestError`（按插件隔离）。artifact id
+约定与内置 owner 表见 [ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md)。
 
 `config_schema` 也可写在顶层扁平清单中；旧清单不含该字段时默认为空 dict（兼容）。`type` 非法、
 `default` 与 type 不匹配、`select` 缺少 `options` 或其默认值不在 `options` 中、值不是表等都会在清单
@@ -111,7 +119,8 @@ def register(self, ctx):
 
 约定：
 
-- 重复注册：JobHandler、CLI 命令、ReviewSectionProvider、同 slot 同标题/链接的 UI 条目冲突时记录错误并跳过（不抛异常拖垮插件）；`automation.argv` 由内置 `automation` 插件注册（未发现该插件时内核保留兼容默认 handler，禁用/卸载 automation 时撤销），健康 `ReviewSectionProvider` 由 `garmin` 插件注册（`health-review` 仅在未发现 `garmin` 的旧布局/测试中注册）。`register_cli_command` 同时接受普通可调用函数与 `typer.Typer` 子命令组（如 review 的 `metrics`/`review`、radar 的 `radar` CLI 与兼容别名 `tech-radar`、garmin 的 `health` CLI）。
+- 重复注册：JobHandler、CLI 命令、ReviewSectionProvider、同 slot 同标题/链接的 UI 条目冲突时记录错误并跳过（不抛异常拖垮插件）；`automation.argv` 由内置 `automation` 插件注册（未发现该插件时内核保留兼容默认 handler，禁用/卸载 automation 时撤销），健康 `ReviewSectionProvider` 由 `garmin` 插件注册；`health-review` 声明 `conflicts_with = ["garmin"]`，当 `garmin` 被发现且启用时由注册表声明式让位（`disabled`，`conflict_reason = "conflict_with:garmin"`，不加载/不注册），仅在 `garmin` 禁用或不存在时加载注册。
+- 冲突诊断：注册表 `conflicts()` 记录 `duplicate_artifact`（两个启用插件提供同一 artifact：`artifact 'X' 同时由 A 与 B 提供`）与 `conflict_shadowed`（`conflicts_with` 让位）；`plugin list`/`plugin info`/`doctor`/`/settings/plugins` 均显示。`conflicts_with` 让位的插件即使被显式启用仍让位，需先禁用/移除对方。`register_cli_command` 同时接受普通可调用函数与 `typer.Typer` 子命令组（如 review 的 `metrics`/`review`、radar 的 `radar` CLI 与兼容别名 `tech-radar`、garmin 的 `health` CLI）。
 - CLI 命令回调为普通可调用对象（Typer 会按函数签名解析选项）；`register_api_route` 的 `endpoint` 可直接是 async 函数。
 - `register_api_router`/`register_api_route` 在无 FastAPI app 的上下文（如 `plugin list`/`doctor`）中是空操作（不报错）。
 - UI slot `"nav"` 的条目会出现在 `base.html` 侧边导航；核心「设置」入口（`/settings`）与侧边栏渲染仅对 admin 可见，非 admin 访问 `/settings` 返回 403。
@@ -156,8 +165,9 @@ foo = "bar"                   # 插件私有配置，经 ctx.config 读取
 CLI：
 
 ```bash
-task-center plugin list [--json]     # 反映真实 status/loaded/error
-task-center plugin info <id> [--json]
+task-center plugin list [--json]     # 反映真实 status/loaded/error，含 provides/consumes/conflicts 与冲突摘要
+task-center plugin info <id> [--json] # 含 provides/consumes/conflicts_with/conflict_reason
+task-center plugin info <id> --graph  # 依赖/被依赖/提供/消费/冲突 ASCII 关系图（--tree 别名）
 task-center plugin enable <id>       # 持久化到 <data_dir>/plugins-state.json，重启生效
 task-center plugin disable <id>      # 同上；重启后该插件不再加载、贡献点不存在
 task-center doctor                   # 展示已加载/错误/禁用插件与提示
@@ -210,7 +220,7 @@ task-center doctor                   # 展示已加载/错误/禁用插件与提
 | `capture` | `plugins/capture/` | 默认禁用（需显式启用） | 真实收件箱页面 `/capture`、API `/api/v1/plugins/capture/info`、JobHandler `capture.poll`、UI nav（收件箱） | 捕获/收件箱领域插件：捕获 CRUD/归档/关联周期/转证据，AI 分类建议由 P4B 工作流提供（不自动改写）；捕获/证据领域服务仍在内核 `services.captures` 等 |
 | `assistant` | `plugins/assistant/` | 默认禁用（需显式启用） | 页面 `/assistant`（说明页）、`/ai/audit`（AI 状态/审计/反馈页）、API `/api/v1/plugins/assistant/info`、UI nav（助手） | AI 助手插件：AI Gateway 与工作流由内核 `task_center.ai_gateway` + `services/ai_workflows.py` 提供，插件不直接调用真实 AI |
 | `garmin` | `plugins/garmin/` | 默认禁用（需显式启用） | CLI `health`（`append`/`clean-markers`/`runs`/`register-fetch-task`）、`ReviewSectionProvider` (`garmin.health`) | 个人/集成插件：Garmin 健康/跑步 CLI 与周总结健康区块；禁用后 CLI 消失、周总结无健康行 |
-| `health-review` | `plugins/health-review/` | 默认禁用（需显式启用） | `ReviewSectionProvider` (`garmin.health`) | 独立旧布局/兼容区块；当发现 `garmin` 插件（启用或禁用）时让位不注册，仅在仅有该插件的旧布局/测试中注册 |
+| `health-review` | `plugins/health-review/` | 默认禁用（需显式启用） | `ReviewSectionProvider` (`garmin.health`) | 独立旧布局/兼容区块；`provides = ["review_section:garmin.health"]`、`conflicts_with = ["garmin"]`：`garmin` 发现且启用时声明式让位（`disabled`，原因 `conflict_with:garmin`）；`garmin` 禁用或不存在时正常加载注册 |
 | `visuals` | `plugins/visuals/` | 默认禁用（需显式启用） | 页面/路由 `/visuals`、`POST /visuals/refresh`、`/visuals/image/{path}`、UI nav（可视化） | 个人插件：周数据可视化（可选 imagekit 外部工具） |
 | `radar` | `plugins/radar/` | 默认禁用（需显式启用） | 页面 `/results`、CLI `radar`（兼容别名 `tech-radar`）、UI nav（最新结果）、`config_schema.rules_file` | 个人/集成插件（issue #11 由 `tech-radar` 改名）：雷达结果页与 CLI；抓取脚本仍在 `scripts/tech_radar` 独立运行；链接代理已拆到 `link-proxy`，生成周报仍调用内核 `services.links`（未启用 `link-proxy` 时保留原始 URL 降级）。旧配置键 `[plugins.tech-radar]` 与 `plugins-state.json` 旧 key `tech-radar` 仍作为 `radar` 的别名读取（两者同时存在时 `radar` 优先） |
 | `link-proxy` | `plugins/link-proxy/` | 默认禁用（需显式启用） | 页面 `/links`、`/l/{id}` 匿名代理跳转、API `POST|GET /api/v1/links`、UI nav（链接） | 个人/集成插件：链接代理/点击统计入口（issue #10 从 `tech-radar` 拆出）；领域服务与 `links` 表仍在内核 `task_center.services.links`；不依赖 `radar`，禁用后 `/links` `/l/{id}` `/api/v1/links` 404，而 `radar` `/results` 与核心仍正常 |
@@ -226,7 +236,7 @@ task-center doctor                   # 展示已加载/错误/禁用插件与提
 - **`capture`**：真实收件箱 `/capture`（筛选、创建/编辑、归档、关联周期、转证据），捕获/归档/转证据入口与 `capture.poll` JobHandler、`/api/v1/plugins/capture/info` API、导航（收件箱）。旧 `/periods/captures` 与收件箱表单共用同一捕获领域服务；AI 分类建议由 P4B 工作流（`services/ai_workflows.py` 经 AI Gateway）提供，只写建议不自动改写。禁用/卸载后核心正常，`/capture` 404/导航隐藏、`capture.poll` 撤销。
 - **`assistant`**：`/assistant` 说明页、`/ai/audit` AI 状态/审计/反馈页（含 `POST /ai/feedback`）与 `/api/v1/plugins/assistant/info` API、导航（助手）。AI Gateway 与 AI 工作流由内核 `task_center.ai_gateway` + `services/ai_workflows.py` 提供，插件页面只读展示/记录反馈，不直接调用真实 AI。禁用/卸载后核心正常，相关页面 404/导航隐藏。
 - **`garmin`**：`health` CLI（`append`/`clean-markers`/`runs`/`register-fetch-task`）与周总结健康 `ReviewSectionProvider`（`garmin.health`）。个人/集成插件，禁用/卸载后 `health` CLI 消失、周总结仍生成但无健康/跑步行，核心正常启动。
-- **`health-review`**：独立旧布局/兼容区块，注册 `garmin.health` `ReviewSectionProvider`；当发现 `garmin` 插件（无论启用或禁用）时让位不注册，使 `garmin` 成为唯一健康区块来源；仅在仅有该插件的旧布局/测试中注册。禁用后周总结仍生成但无健康/跑步行。
+- **`health-review`**：独立旧布局/兼容区块，注册 `garmin.health` `ReviewSectionProvider`；`conflicts_with = ["garmin"]`，当 `garmin` 启用时由注册表声明式让位（`disabled`，`conflict_reason = "conflict_with:garmin"`，不加载/不注册），使 `garmin` 成为唯一健康区块来源；`garmin` 禁用或不存在时本插件正常加载注册（热启停同步切换）。两者都禁用后周总结仍生成但无健康/跑步行。
 - **`radar`**：`/results` 最新结果页与 `radar` CLI（`results`；同时保留 `tech-radar` CLI 兼容别名）、导航（最新结果）。issue #11 由 `tech-radar` 改名：目录 `plugins/radar/`、模块前缀 `task_center_plugin_radar_`；旧配置 `[plugins.tech-radar]`、`[plugins] enabled/disabled` 中的 `tech-radar` 与 `plugins-state.json` 旧 key 均映射为 `radar`（两者并存时 `radar` 优先）；`task-center plugin list` 只显示 `radar`。`config_schema.rules_file`（默认 `radar.toml`）指向分类与规则配置（见 `docs/13-tech-radar.md`）。链接代理路由已拆出到 `link-proxy`（不强制 `requires`）；生成周报的独立脚本仍调用内核 `services.links`，未启用 `link-proxy` 时降级保留原始 URL。禁用/卸载后 `/results` 404、导航与 CLI 消失，核心与 `link-proxy` 仍正常。
 - **`link-proxy`**：`/links` 链接点击统计页（按当前用户可读空间过滤）、匿名 `/l/{id}` 代理跳转与点击计数（`system=True`）、`POST|GET /api/v1/links` API 与导航（链接）。独立于 `radar`：禁用 `radar` 后 `/links` `/l/{id}` `/api/v1/links` 仍可用；禁用 `link-proxy` 后这些路由 404 而 `radar` `/results` 仍可用（原先链接页不可用）。链接服务/表仍在内核 `task_center.services.links`。
 
@@ -260,9 +270,10 @@ task-center plugin disable example
 
 # 方式 2：从模板复制并测试自己的插件
 cp -r plugins/template plugins/my-plugin
-# 编辑 plugins/my-plugin/plugin.toml（改 id/name/entrypoint）与 plugin.py
+# 编辑 plugins/my-plugin/plugin.toml（改 id/name/entrypoint/provides）与 plugin.py
 task-center plugin enable my-plugin
-task-center plugin info my-plugin    # loaded: yes
+task-center plugin info my-plugin    # loaded: yes；显示 provides/consumes/conflicts_with
+task-center plugin info my-plugin --graph  # 依赖/被依赖/提供/消费/冲突 ASCII 关系图
 task-center template-hello           # 若沿用模板 CLI 名称
 task-center doctor
 uv run pytest -q                     # 契约/运行时测试参考 tests/unit/test_plugin_runtime.py
@@ -308,7 +319,7 @@ class Plugin:
 ## 10. 边界（当前不做）
 
 - 当前三方分类：内核（SPI/运行时/调度/DB/AI Gateway/审计等）；core 仓库随附的一方通用插件（`automation` / `review` / `capture` / `assistant`，默认禁用、由管理员显式启用）；个人/集成插件（`garmin` / `health-review` / `visuals` / `radar` / `link-proxy`，可启用/禁用/卸载，不影响核心启动）。不存在尚未迁出的个人运行时模块（`scripts/` 下的外部抓取工具仍可独立运行，不由服务核心导入）；
-- 不提供 Web 插件安装/上传，不宣称沙箱或权限隔离；插件间协作的 `provides`/`consumes` 字段尚未实现（当前靠 id 约定、事件与公开服务）；
+- 不提供 Web 插件安装/上传，不宣称沙箱或权限隔离；插件间协作通过清单 `provides`/`consumes`/`conflicts_with` 声明、事件与公开服务（`consumes` 仅展示/诊断，缺失不阻止加载；硬依赖用 `requires`；owner 表与让位规则见 [ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md)）；
 - 文件中心（内核，非插件）：侧边栏单一「文件中心」入口（`/artifacts` 文件 Tab + `/uploads` 上传 Tab），上传支持文档格式 `.md/.markdown/.txt/.docx/.xlsx/.pptx/.pdf/.csv/.json/.html/.htm/.xml`（Markdown 渲染，其他文本只读预览，二进制仅保存/下载）；
 - `async register` 仅 best-effort 调度，推荐同步注册；复杂初始化应在首次使用或事件回调中完成；
 - 发现/加载失败只禁用并记录，在 `doctor` 提示。

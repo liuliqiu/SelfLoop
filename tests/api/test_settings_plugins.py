@@ -491,3 +491,55 @@ async def test_hot_enable_and_disable_with_priority_chain(tmp_path: Path) -> Non
         enabled = await client.post("/settings/plugins/review/enable", follow_redirects=False)
         assert enabled.status_code == 303
         assert (await client.get("/periods")).status_code == 200
+
+
+async def test_settings_detail_shows_relationships_and_conflict_summary(tmp_path: Path) -> None:
+    config = _fresh_config(tmp_path, plugins=PluginsConfig(enabled=DEFAULT_PLUGINS))
+    application = create_app(config)
+    async with (
+        application.router.lifespan_context(application),
+        authed_client(application) as client,
+    ):
+        detail = await client.get("/settings/plugins/garmin")
+        assert detail.status_code == 200
+        html = detail.text
+        assert "review_section:garmin.health" in html
+        assert "cli:health" in html
+        assert "plugin garmin" in html
+        assert "provides" in html
+        assert "被依赖（required_by）" in html
+
+        shadowed = await client.get("/settings/plugins/health-review")
+        assert shadowed.status_code == 200
+        assert "conflict_with:garmin" in shadowed.text
+        assert "garmin" in shadowed.text
+
+        listing = await client.get("/settings/plugins")
+        assert listing.status_code == 200
+        assert "conflict_with:garmin" in listing.text
+        assert "让位" in listing.text
+        assert "review_section:garmin.health" in listing.text
+
+
+async def test_settings_garmin_disable_hands_section_to_health_review(tmp_path: Path) -> None:
+    config = _fresh_config(tmp_path, plugins=PluginsConfig(enabled=DEFAULT_PLUGINS))
+    application = create_app(config)
+    async with (
+        application.router.lifespan_context(application),
+        authed_client(application) as client,
+    ):
+        runtime = application.state.plugin_runtime
+        assert runtime.is_loaded("garmin")
+        assert runtime.is_loaded("health-review") is False
+        response = await client.post("/settings/plugins/garmin/disable", follow_redirects=False)
+        assert response.status_code == 303
+        assert runtime.is_loaded("garmin") is False
+        assert runtime.is_loaded("health-review") is True
+        assert "health-review" in runtime.review_providers()
+        assert "garmin" not in runtime.review_providers()
+        response2 = await client.post("/settings/plugins/garmin/enable", follow_redirects=False)
+        assert response2.status_code == 303
+        assert runtime.is_loaded("garmin") is True
+        assert runtime.is_loaded("health-review") is False
+        assert "garmin" in runtime.review_providers()
+        assert "health-review" not in runtime.review_providers()

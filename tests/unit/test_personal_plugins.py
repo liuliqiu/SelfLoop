@@ -169,8 +169,39 @@ async def test_reenabling_personal_plugins_restores_routes_and_nav(config) -> No
         cli._invalidate_plugin_cli_cache()
 
 
-async def test_disabled_garmin_hides_health_review_section(config) -> None:
+async def test_disabled_garmin_hands_health_section_to_health_review(config) -> None:
+    """With garmin disabled, health-review (still enabled) owns the health section."""
+
     disabled = _disabled(config, "garmin")
+    reset_review_section_providers()
+    application = create_app(disabled)
+    try:
+        async with application.router.lifespan_context(application):
+            runtime = application.state.plugin_runtime
+            assert "garmin" not in runtime.review_providers()
+            assert "health-review" in runtime.review_providers()
+            assert runtime.is_loaded("health-review")
+            database = application.state.tc.database
+            start = planner.week_start(planner.local_today(disabled))
+            await planner.create_entry(
+                database,
+                entry_date=start.isoformat(),
+                tag="work/项目A",
+                start_time="09:00",
+                end_time="10:00",
+                content="完成一件事",
+            )
+            summary = await planner_summaries.generate_weekly_summary(
+                database, disabled, start, force=True
+            )
+            assert "## 本周数据" in summary["content"]
+    finally:
+        reset_review_section_providers()
+        cli._invalidate_plugin_cli_cache()
+
+
+async def test_disabled_garmin_and_health_review_hides_health_section(config) -> None:
+    disabled = _disabled(config, "garmin", "health-review")
     reset_review_section_providers()
     application = create_app(disabled)
     try:

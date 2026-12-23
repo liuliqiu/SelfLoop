@@ -12,6 +12,9 @@ description = "周计划与周总结页面、导航入口及 metrics/verify-week
 entrypoint = "plugin.py:Plugin"
 enabled = false
 requires = []
+provides = ["settings_tab:periods", "nav:periods", "api:planner", "api:summaries", "cli:periods"]
+consumes = []
+conflicts_with = []
 
 [plugin.capabilities]
 storage = false
