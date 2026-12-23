@@ -1,33 +1,35 @@
 {% extends "base.html" %}
-{% block title %}上传 Markdown · Task Center{% endblock %}
-{% block heading %}上传 Markdown{% endblock %}
-{% block actions %}<a class="btn ghost" href="/artifacts">结果文件</a>{% endblock %}
+{% block title %}文件中心 · 上传 · Task Center{% endblock %}
+{% block heading %}上传文档{% endblock %}
+{% block actions %}<a class="btn ghost" href="/artifacts">文件中心</a>{% endblock %}
 {% block content %}
+{% include "file_center_tabs.html" %}
 <section class="panel">
-  <div class="panel-head"><h2>上传文件</h2></div>
-  <p class="muted small">只支持 UTF-8 编码的 <code>.md</code> / <code>.markdown</code> 文件；上传后可以在“结果文件”中查看。</p>
+  <div class="panel-head"><h2>上传文档</h2></div>
+  <p class="muted small">支持文档格式：<code>.md</code> / <code>.markdown</code>（渲染预览）、<code>.txt</code> / <code>.csv</code> / <code>.json</code> / <code>.html</code> / <code>.htm</code> / <code>.xml</code>（只读预览），以及 <code>.docx</code> / <code>.xlsx</code> / <code>.pptx</code> / <code>.pdf</code>（保存与下载）；上传后可以在“文件中心”中查看。</p>
   {% if uploaded %}<div class="alert">已上传：{{ uploaded }}</div>{% endif %}
   <form class="upload-form" method="post" action="/uploads" enctype="multipart/form-data">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <input type="file" name="file" accept=".md,.markdown,text/markdown" required>
+    <input type="file" name="file" accept=".md,.markdown,.txt,.docx,.xlsx,.pptx,.pdf,.csv,.json,.html,.htm,.xml,text/markdown,text/plain,application/pdf" required>
     <button class="btn primary" type="submit">上传</button>
   </form>
 </section>
 
 <section class="panel">
   <div class="panel-head">
-    <h2>已上传的 Markdown</h2>
+    <h2>已上传的文件</h2>
     <span class="muted small">{{ items|length }} 个文件</span>
   </div>
   {% if items %}
   <table class="table">
-    <thead><tr><th>文件</th><th>大小</th><th>修改时间</th></tr></thead>
+    <thead><tr><th>文件</th><th>类型</th><th>大小</th><th>修改时间</th></tr></thead>
     <tbody>
     {% for item in items %}
       <tr>
-        <td><a class="strong" href="/artifacts/view?path={{ item.path|urlencode }}">{{ item.title }}</a>
+        <td>{% if item.is_markdown %}<a class="strong" href="/artifacts/view?path={{ item.path|urlencode }}">{{ item.title }}</a>{% else %}<a class="strong" href="/artifacts/download?path={{ item.path|urlencode }}">{{ item.title }}</a>{% endif %}
           <div class="muted small mono">{{ item.name }}</div>
         </td>
+        <td>{{ item.name.rsplit('.', 1)[-1]|lower if '.' in item.name else '文件' }}</td>
         <td>{{ item.size|bytes }}</td>
         <td>{{ item.mtime|local }}</td>
       </tr>
@@ -35,7 +37,7 @@
     </tbody>
   </table>
   {% else %}
-  <div class="empty"><p>还没有上传的 Markdown 文件。</p></div>
+  <div class="empty"><p>还没有上传的文件。</p></div>
   {% endif %}
 </section>
 {% endblock %}

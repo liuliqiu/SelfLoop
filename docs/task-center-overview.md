@@ -154,9 +154,9 @@ SQLite 文件默认 `var/task-center.db`，异步 SQLAlchemy + WAL + 写锁串�
 | `commands.py` | 调用解析器、`--help` 自省（异步子进程、超时/终止、允许根限制） |
 | `fs.py` | 文件/目录选择器：只列路径/元数据（不读内容），限定 `[fs].allowed_roots`，可创建目录 |
 | `links.py` | 链接校验/去重入库、点击计数、列表查询 |
-| `artifacts.py` | `/artifacts` 只读结果文件浏览：路径 realpath 限制在 `artifacts.roots`、扩展名/大小限制、Markdown/JSON 预览 |
+| `artifacts.py` | 文件中心（`/artifacts`、`/artifacts/view`、`/artifacts/download`）：路径 realpath 限制在 `artifacts.roots` 与可读上传目录、扩展名/大小限制、Markdown/JSON 预览、二进制文档下载 |
 | `results.py` | 「最新结果」：按当前/最近 ISO 周查找 `output/<week>/radar-<week>/` 分类文件头信息 |
-| `uploads.py` | Markdown 上传：仅 `.md/.markdown`、UTF-8、大小限制、原子写入 `artifacts.upload_dir` |
+| `uploads.py` | 文档上传：`.md/.markdown/.txt/.docx/.xlsx/.pptx/.pdf/.csv/.json/.html/.htm/.xml`，文本要求 UTF-8 与无 NUL、大小限制、原子写入 `artifacts.upload_dir`；二进制仅保存/下载 |
 | `planner.py` | 周看板：条目 CRUD、移动日期、标签校验/chips、周视图、生成周总结 Markdown |
 | `planner_metrics.py` | 从周计划内容提取运动/体重/工作天数等指标、冲突校验/人工指标覆盖 |
 | `planner_summaries.py` | 周总结自动生成（上一周首次访问）、手动创建、树形父子总结、连续区间父总结、追加合并、AI 汇总/规则回退 |
@@ -211,8 +211,8 @@ task-center health register-fetch-task    # 注册每周 Garmin 抓取定时任�
 | **v0.1.0 基础** | 命令粘贴解析为脚本；参数管理（文本/数字/开关/下拉/文件目录/多值）；Web UI 表单/命令预览/文件选择器；手动执行；历史参数复用；脚本归档/复制；任务保存/重跑；Run 详情（参数、argv、cwd、stdout/stderr、退出码、耗时、摘要） |
 | **v0.1.1 导入增强** | 开头 `cd` 目录识别、解释器脚本识别、`uv run`、`--help` 辅助参数命名 |
 | **v0.2.0 定时** | 任务级 5 段 cron、进程内调度器、下次运行时间显示；运行中跳过；超过 60s 错过不补跑；schema v2 |
-| **v0.2.1 链接与结果** | `/l/{id}` 链接跳转代理 + 点击计数；`/links` 关注列表；`/artifacts` 只读结果文件浏览；schema v3 |
-| **v0.2.2 安全阅读模式** | 默认只开放最新结果/周计划/周总结/上传/结果文件/链接代理；`--full` 显示管理页；`/results` 最新周结果回退；Markdown 上传（`.md`/`.markdown`、路径/大小/UTF-8 校验） |
+| **v0.2.1 链接与结果** | `/l/{id}` 链接跳转代理 + 点击计数；`/links` 关注列表；`/artifacts` 文件中心（只读浏览结果目录，区分上传来源，二进制文档可下载）；schema v3 |
+| **v0.2.2 安全阅读模式** | 默认只开放最新结果/周计划/周总结/文件中心/上传文档/链接代理；`--full` 显示管理页；`/results` 最新周结果回退；文档上传（`.md`/`.markdown`/`.txt`/`.docx`/`.xlsx`/`.pptx`/`.pdf`/`.csv`/`.json`/`.html`/`.htm`/`.xml`，路径/大小/UTF-8 校验） |
 | **v0.3.0 定时成功策略** | 定时任务 `success_policy` / 成功后暂停策略；schema v4 |
 | **v0.4.0 周计划与周总结** | 七列周看板；卡片 Markdown/层级 tag/时间段；标签筛选、周切换、双击就地编辑；每周首次访问自动生成上一周总结（可编辑/重生成）；父总结连续区间树形管理；追加合并（需 AI）；可选 OpenAI-compatible AI 汇总/失败回退；schema v5 |
 | **v0.4.1 周数据可视化** | 独立 `/visuals`：最近 3–12 周体重×跑量 combo、按周分组训练次数 counts；imagekit 出图、哈希缓存/强制刷新/失败降级 |
@@ -257,7 +257,7 @@ queued ──► running ──► success / failed / timed_out / cancelled
 
 ### 6.4 安全阅读模式
 
-- 默认 `serve`：只开放阅读/日常页面（最新结果、周计划、周总结、可视化、上传、结果文件、链接代理），管理页面返回 404；定时器/执行器仍照常工作；
+- 默认 `serve`：只开放阅读/日常页面（最新结果、周计划、周总结、可视化、文件中心/上传文档、链接代理），管理页面返回 404；定时器/执行器仍照常工作；
 - `serve --full`：开放脚本/任务/运行/导入等完整管理页面；
 - 所有写入 API 校验 Host/Origin、拒绝 `Origin: null`；默认只绑定 `127.0.0.1`；无用户鉴权。
 
@@ -276,11 +276,11 @@ queued ──► running ──► success / failed / timed_out / cancelled
 3. 调用外部 imagekit（Node 子进程）渲染 PNG 到 `output/visuals`，按指标哈希缓存；
 4. `/visuals` 页面展示图片与数据表；「重新生成」强制刷新；渲染失败仅提示不影响数据表；图片访问路径做校验。
 
-### 6.7 链接代理与结果文件
+### 6.7 链接代理与文件中心
 
 - 周报生成时把榜单外链写入 `/l/{id}`（按 url+source 去重入库）；访问 `/l/{id}` 计点击后 302 跳转真实 URL；`/links` 按来源/点击查看；
 - `/results` 展示当前 ISO 周最新结果（找不到自动回退最近可用周），读取 `output/<week>/radar-<week>/` 分类 Markdown 头部信息；
-- `/artifacts` 只读浏览配置的 `artifacts.roots` 下文件（扩展名/大小/realpath 限制，Markdown/JSON 预览）；`/uploads` 支持上传 `.md` 到独立 `upload_dir` 并出现在结果文件根列表。
+- `/artifacts` 文件中心（「文件」Tab）只读浏览配置的 `artifacts.roots` 下文件与用户上传（扩展名/大小/realpath 限制，Markdown 渲染、文本/JSON 预览，列表区分上传来源）；`/uploads`（「上传」Tab）支持上传文档格式到独立 `upload_dir`，上传页保留表单与已上传列表。
 
 ### 6.8 Garmin 健康/跑步扩展（独立脚本 + CLI 集成）
 
@@ -297,7 +297,7 @@ queued ──► running ──► success / failed / timed_out / cancelled
 | `[fs]` | `allowed_roots` | 文件选择器允许根目录（默认家目录等，可加 `/Volumes` 等） |
 | `[executor]` | `max_parallel`、`max_queue`、`default_timeout`、`kill_grace`、`shutdown_grace`、`max_log_bytes` | 并发/队列/超时/日志上限 |
 | `[scheduler]` | `enabled`、`tick_seconds`、`batch_size`、`missed_grace_seconds` | 定时 tick/批量/漏跑宽限 |
-| `[artifacts]` | `roots`、`upload_dir`、`max_preview_bytes`、`upload_max_bytes` | 只读结果文件根、Markdown 上传目录与大小限制 |
+| `[artifacts]` | `roots`、`upload_dir`、`max_preview_bytes`、`upload_max_bytes` | 文件中心只读根、文档上传目录与大小限制 |
 | `[ai]` | `enabled`、`provider`、`base_url`、`model`、`api_key_env`、`timeout_seconds`、`max_input_chars`、`max_output_tokens`、`temperature`、`prompt_version` | 可选 AI 汇总（默认关闭，仅发送到显式配置端点；密钥只读 env） |
 | `[visuals]` | `imagekit_path`、`output_dir` | `/visuals` 外部出图工具路径与输出目录（env 可覆盖） |
 | `[health]` | 数据目录（默认 `var/health`） | Garmin 健康数据目录 |
@@ -305,7 +305,7 @@ queued ──► running ──► success / failed / timed_out / cancelled
 ## 8. 安全与运行约束
 
 - **默认安全基线**：argv 执行、禁止 `shell=True`；命令模板由后端生成，前端只传参数值；默认仅绑定回环地址；mutating API 校验 Origin/Host、拒绝 `Origin: null`；Jinja 自动转义、CSP、无 CORS；
-- **文件访问白名单**：fs 选择器只列元数据不读内容且限定 `allowed_roots`；结果文件只读 `artifacts.roots`；上传独立 `upload_dir`；均做 realpath/扩展名/大小/穿越/符号链接校验；
+- **文件访问白名单**：fs 选择器只列元数据不读内容且限定 `allowed_roots`；文件中心只读 `artifacts.roots` 与可读上传目录；上传独立 `upload_dir`；均做 realpath/扩展名/大小/穿越/符号链接校验；
 - **无鉴权**：单用户本机工具，不要直接暴露公网；长驻定时只在 `serve` 运行时生效；
 - **不提交运行数据**：`var/`、`.venv/`、`.env`、SQLite、日志、个人配置不进入 git；
 - **异步约定**：数据库/HTTP/子进程全 async，避免阻塞事件循环；子进程独立进程组清理；

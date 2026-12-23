@@ -23,11 +23,8 @@
     <nav class="nav">
       {% block nav %}
       <a class="{{ 'active' if page == 'dashboard' else '' }}" href="/" data-short="概览" title="概览">概览</a>
-      <a class="{{ 'active' if page == 'agents' else '' }}" href="/agents" data-short="AI" title="AI 空间">AI 空间</a>
-      <a class="{{ 'active' if page == 'requests' else '' }}" href="/requests" data-short="请求" title="请求">请求</a>
-      <a class="{{ 'active' if page == 'deliveries' else '' }}" href="/deliveries" data-short="投递" title="投递">投递</a>
-      <a class="{{ 'active' if page == 'uploads' else '' }}" href="/uploads" data-short="上传" title="上传 Markdown">上传 Markdown</a>
-      <a class="{{ 'active' if page == 'artifacts' else '' }}" href="/artifacts" data-short="结果" title="结果文件">结果文件</a>
+      <a class="{{ 'active' if page in ['agents', 'requests', 'deliveries'] else '' }}" href="/agents" data-short="智能体" title="智能体">智能体</a>
+      <a class="{{ 'active' if page in ['artifacts', 'uploads'] else '' }}" href="/artifacts" data-short="文件" title="文件中心">文件中心</a>
       {% set period_pages = ['periods', 'periods_calendar', 'periods_catchup', 'planner', 'summaries'] %}
       {% for entry in plugin_nav_entries %}
       <a class="{{ 'active' if page and (entry.href == '/' + page or (entry.href == '/periods' and page in period_pages)) else '' }}" href="{{ entry.href or '#' }}" data-short="{{ entry.title }}" title="{{ entry.title }}">{{ entry.title }}</a>

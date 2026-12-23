@@ -254,5 +254,6 @@ class Plugin:
 
 - 当前三方分类：内核（SPI/运行时/调度/DB/AI Gateway/审计等）；core 仓库默认启用的一方通用插件（`automation` / `review` / `capture` / `assistant`）；个人/集成插件（`garmin` / `health-review` / `visuals` / `tech-radar`，可禁用/卸载，不影响核心启动）。不存在尚未迁出的个人运行时模块（`scripts/` 下的外部抓取工具仍可独立运行，不由服务核心导入）；
 - 不提供 Web 插件安装/上传，不宣称沙箱或权限隔离；
+- 文件中心（内核，非插件）：侧边栏单一「文件中心」入口（`/artifacts` 文件 Tab + `/uploads` 上传 Tab），上传支持文档格式 `.md/.markdown/.txt/.docx/.xlsx/.pptx/.pdf/.csv/.json/.html/.htm/.xml`（Markdown 渲染，其他文本只读预览，二进制仅保存/下载）；
 - `async register` 仅 best-effort 调度，推荐同步注册；复杂初始化应在首次使用或事件回调中完成；
 - 发现/加载失败只禁用并记录，在 `doctor` 提示。

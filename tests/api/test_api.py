@@ -1087,7 +1087,8 @@ async def test_login_required_instead_of_safe_mode_allowlist(config) -> None:
             assert redirected.status_code == 302
             page = await logged_in.get("/results")
             assert "最新结果" in page.text
-            assert "上传 Markdown" in page.text
+            assert "文件中心" in page.text
+            assert "上传 Markdown" not in page.text
             assert "周期" in page.text
             assert 'data-short="周期"' in page.text
             assert "任务" in page.text
@@ -1140,12 +1141,101 @@ async def test_upload_markdown_page_and_artifact_root(client: httpx.AsyncClient,
     assert "<h1>Note</h1>" in view.text
 
 
-async def test_upload_rejects_non_markdown(client: httpx.AsyncClient) -> None:
+async def test_upload_rejects_unsupported_file(client: httpx.AsyncClient) -> None:
     response = await client.post(
         "/uploads",
-        files={"file": ("note.txt", "plain text", "text/plain")},
+        files={"file": ("malware.exe", b"MZ fake", "application/octet-stream")},
     )
     assert response.status_code == 422
+    assert "只支持文档格式" in response.text
+
+    legacy_txt = await client.post(
+        "/uploads",
+        files={"file": ("note.txt", "plain text", "text/plain")},
+        follow_redirects=False,
+    )
+    assert legacy_txt.status_code == 303
+
+
+async def test_file_center_tabs_and_document_uploads(client: httpx.AsyncClient, config) -> None:
+    artifacts_page = await client.get("/artifacts")
+    assert artifacts_page.status_code == 200
+    assert "文件中心" in artifacts_page.text
+    assert 'class="tab active" data-file-tab="files"' in artifacts_page.text
+    assert 'data-file-tab="uploads"' in artifacts_page.text
+    uploads_page = await client.get("/uploads")
+    assert uploads_page.status_code == 200
+    assert 'class="tab active" data-file-tab="uploads"' in uploads_page.text
+    assert 'data-file-tab="files"' in uploads_page.text
+    # Sidebar only has one 文件中心 entry; no separate 上传 Markdown or 结果文件.
+    for html in (artifacts_page.text, uploads_page.text):
+        sidebar = html.split('id="app-sidebar"')[1].split("</aside>")[0]
+        assert 'href="/artifacts" data-short="文件" title="文件中心"' in sidebar
+        assert 'href="/uploads" data-short' not in sidebar
+        assert "上传 Markdown" not in sidebar
+        assert "结果文件" not in sidebar
+
+    # .txt upload succeeds, shown on /uploads and /artifacts with upload source badge.
+    txt_saved = await client.post(
+        "/uploads",
+        files={"file": ("notes.txt", "hello document", "text/plain")},
+        follow_redirects=False,
+    )
+    assert txt_saved.status_code == 303
+    txt_path = config.artifact_upload_dir / "notes.txt"  # type: ignore[operator]
+    assert txt_path.is_file()
+    uploads_list = await client.get("/uploads")
+    assert "notes" in uploads_list.text
+    txt_view = await client.get("/artifacts/view", params={"path": str(txt_path)})
+    assert txt_view.status_code == 200
+    assert "hello document" in txt_view.text
+
+    # Binary document (fake pdf/docx bytes) is stored and downloadable, no server parsing.
+    pdf_bytes = b"%PDF-1.4\n\x00\x01fake pdf bytes\n%%EOF"
+    pdf_saved = await client.post(
+        "/uploads",
+        files={"file": ("report.pdf", pdf_bytes, "application/pdf")},
+        follow_redirects=False,
+    )
+    assert pdf_saved.status_code == 303
+    pdf_path = config.artifact_upload_dir / "report.pdf"  # type: ignore[operator]
+    assert pdf_path.is_file()
+    pdf_view = await client.get("/artifacts/view", params={"path": str(pdf_path)})
+    assert pdf_view.status_code == 200
+    assert "二进制文档仅保存与下载" in pdf_view.text
+    download = await client.get("/artifacts/download", params={"path": str(pdf_path)})
+    assert download.status_code == 200
+    assert download.content == pdf_bytes
+
+    docx_saved = await client.post(
+        "/uploads",
+        files={"file": ("brief.docx", b"PK\x03\x04fake-docx", "application/octet-stream")},
+        follow_redirects=False,
+    )
+    assert docx_saved.status_code == 303
+    assert (config.artifact_upload_dir / "brief.docx").is_file()  # type: ignore[operator]
+
+    # Upload root in file center marks uploads distinctly from artifact-root files.
+    root_listing = await client.get("/artifacts", params={"path": str(config.artifact_upload_dir)})
+    assert root_listing.status_code == 200
+    assert "report.pdf" in root_listing.text
+    assert "上传" in root_listing.text
+
+    # .md still renders as markdown preview.
+    md_saved = await client.post(
+        "/uploads",
+        files={"file": ("doc.md", "# Doc\n\nbody\n", "text/markdown")},
+        follow_redirects=False,
+    )
+    assert md_saved.status_code == 303
+    md_view = await client.get(
+        "/artifacts/view", params={"path": str(config.artifact_upload_dir / "doc.md")}
+    )
+    assert md_view.status_code == 200
+    assert "<h1>Doc</h1>" in md_view.text
+    # Owner isolation / realpath checks still reject outside paths.
+    blocked = await client.get("/artifacts/download", params={"path": "/etc/passwd"})
+    assert blocked.status_code == 403
 
 
 async def test_markdown_upload_requires_login_and_csrf(config) -> None:

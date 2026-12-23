@@ -4,7 +4,7 @@
 {% block actions %}
   <a class="btn ghost" href="/requests">返回请求</a>
   {% if current_user and current_user.id == item.to_user_id and current_user.type == 'human' %}
-  <a class="btn ghost" href="/agents/{{ item.to_user_id }}">查看 AI 空间</a>
+  <a class="btn ghost" href="/agents/{{ item.to_user_id }}">查看智能体</a>
   {% endif %}
 {% endblock %}
 {% block content %}
@@ -18,7 +18,7 @@
   </div>
   <dl class="kv">
     <dt>发起人</dt><dd>{{ item.from_name or item.from_user_id }} <span class="mono small">{{ item.from_user_id }}</span></dd>
-    <dt>目标 AI 空间</dt><dd>{{ item.to_name or item.to_user_id }} <span class="mono small">{{ item.to_user_id }}</span></dd>
+    <dt>目标智能体</dt><dd>{{ item.to_name or item.to_user_id }} <span class="mono small">{{ item.to_user_id }}</span></dd>
     <dt>创建时间</dt><dd>{{ item.created_at|local }}</dd>
     <dt>更新时间</dt><dd>{{ item.updated_at|local }}</dd>
     <dt>完成时间</dt><dd>{{ item.finished_at|local if item.finished_at else '—' }}</dd>

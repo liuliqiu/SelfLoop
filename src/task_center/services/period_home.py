@@ -28,7 +28,7 @@ REVIEW_STATUS_CLASSES = {
 ROLE_LABELS = {"input": "输入", "output": "输出", "change": "改变"}
 EVIDENCE_SOURCE_LABELS = {
     "capture": "捕获",
-    "artifact": "结果文件",
+    "artifact": "文件中心",
     "run": "运行",
     "link": "链接",
     "upload": "上传",

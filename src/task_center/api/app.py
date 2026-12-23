@@ -13,7 +13,7 @@ from typing import Annotated, Any
 from urllib.parse import quote, urlsplit
 
 from fastapi import FastAPI, File, Request, UploadFile
-from fastapi.responses import JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
@@ -647,6 +647,20 @@ def create_app(config: Config) -> FastAPI:
             request, "artifact_view.html", _context(request, "artifacts", artifact=artifact)
         )
 
+    @app.get("/artifacts/download")
+    async def artifact_download_page(request: Request, path: str) -> Response:
+        state: AppState = request.app.state.tc
+        actor = get_current_user(request)
+        _owners, _legacy, upload_roots = await _upload_scope(state, actor)
+        info = await asyncio.to_thread(
+            artifacts.download_artifact, state.config, path, upload_roots=upload_roots
+        )
+        return FileResponse(
+            info["path"],
+            media_type=info["media_type"],
+            filename=info["filename"],
+        )
+
     # ------------------------------------------------------------------
     # U4: AI spaces, requests, deliverables and deliveries
 
@@ -655,7 +669,7 @@ def create_app(config: Config) -> FastAPI:
         targets: list[dict[str, Any]] = []
         agents = await request_service.list_agents(state.database, actor=actor)
         for item in agents:
-            targets.append({"id": item["id"], "name": item["name"] + "（AI 空间）"})
+            targets.append({"id": item["id"], "name": item["name"] + "（智能体）"})
         async with state.database.session() as session:
             rows = await session.execute(
                 select(User).where(User.type == "human", User.id != actor.id)

@@ -1,0 +1,7 @@
+{% set file_center_active_tab = file_center_active_tab if file_center_active_tab is defined else ('uploads' if page == 'uploads' else 'files') %}
+<nav class="tabs file-center-tabs" aria-label="文件中心">
+  <a class="tab {{ 'active' if file_center_active_tab == 'files' else '' }}" data-file-tab="files"
+     href="/artifacts">文件</a>
+  <a class="tab {{ 'active' if file_center_active_tab == 'uploads' else '' }}" data-file-tab="uploads"
+     href="/uploads">上传</a>
+</nav>

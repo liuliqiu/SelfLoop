@@ -125,7 +125,7 @@ async def _user_map(db: Database, ids: set[str]) -> dict[str, User]:
 
 async def create_agent(db: Database, *, actor: AuthUser, name: str) -> dict[str, Any]:
     if actor.type != "human":
-        raise ForbiddenError("只有人类账号可以创建 AI 空间", code="agent_create_forbidden")
+        raise ForbiddenError("只有人类账号可以创建智能体", code="agent_create_forbidden")
     from task_center.services import auth as auth_service
 
     created = await auth_service.create_user(db, name=name, user_type="agent", created_by=actor.id)
@@ -150,7 +150,7 @@ async def get_agent(db: Database, agent_id: str, *, actor: AuthUser) -> User:
     async with db.session() as session:
         user = await session.get(User, agent_id)
     if user is None or user.type != "agent":
-        raise NotFoundError("AI 空间不存在或无权访问", code="agent_not_found")
+        raise NotFoundError("智能体不存在或无权访问", code="agent_not_found")
     await access.assert_can_view(db, actor, user.id)
     return user
 
@@ -310,12 +310,12 @@ async def create_request(
     async with db.session() as session:
         target = await session.get(User, target_agent_id)
     if target is None or target.type != "agent":
-        raise NotFoundError("AI 空间不存在或无权访问", code="agent_not_found")
+        raise NotFoundError("智能体不存在或无权访问", code="agent_not_found")
     if target.created_by != actor.id:
         # Do not reveal whether another human's agent exists.
-        raise NotFoundError("AI 空间不存在或无权访问", code="agent_not_found")
+        raise NotFoundError("智能体不存在或无权访问", code="agent_not_found")
     if target.status != "active":
-        raise ValidationError("AI 账号不可用", code="agent_inactive")
+        raise ValidationError("智能体账号不可用", code="agent_inactive")
     snapshots = await _snapshot_attachments(
         db, config, actor=actor, target_id=target.id, items=list(attachments or [])
     )
@@ -412,7 +412,7 @@ async def get_request(db: Database, request_id: str, *, actor: AuthUser) -> dict
 
 async def _load_for_agent(db: Database, request_id: str, actor: AuthUser) -> AgentRequest:
     if actor.type != "agent":
-        raise ForbiddenError("只有该空间的 AI token 可以执行此操作", code="agent_only")
+        raise ForbiddenError("只有该智能体的 AI token 可以执行此操作", code="agent_only")
     item = await _load_request(db, request_id)
     if item.to_user_id != actor.id:
         raise NotFoundError("请求不存在或无权访问", code="request_not_found")

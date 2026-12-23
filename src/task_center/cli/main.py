@@ -130,9 +130,9 @@ user_app = typer.Typer(help="管理本地账号（人类/AI）。", no_args_is_h
 app.add_typer(user_app, name="user")
 token_app = typer.Typer(help="管理 API token（明文只显示一次）。", no_args_is_help=True)
 app.add_typer(token_app, name="token")
-agent_app = typer.Typer(help="管理 AI 空间（type=agent 账号）。", no_args_is_help=True)
+agent_app = typer.Typer(help="管理智能体（AI 账号，type=agent）。", no_args_is_help=True)
 app.add_typer(agent_app, name="agent")
-request_app = typer.Typer(help="向 AI 空间发请求 / 查看请求与投递。", no_args_is_help=True)
+request_app = typer.Typer(help="向智能体发请求 / 查看请求与投递。", no_args_is_help=True)
 app.add_typer(request_app, name="request")
 ai_app = typer.Typer(
     help="AI Gateway：查看状态/profiles/审计（不发起真实调用）。", no_args_is_help=True
@@ -541,13 +541,13 @@ def token_revoke(token_id: Annotated[str, typer.Argument(help="token id")]) -> N
 
 @agent_app.command("create")
 def agent_create(
-    name: Annotated[str, typer.Argument(help="AI 账号名（唯一）")],
+    name: Annotated[str, typer.Argument(help="智能体名（AI 账号名，唯一）")],
     owner: Annotated[
         str | None,
         typer.Option("--owner", help="创建者人类用户名或 id（默认当前 admin）"),
     ] = None,
 ) -> None:
-    """Create an AI agent space owned by a human creator."""
+    """Create an agent (AI account) space owned by a human creator."""
     try:
         config = load_config()
     except ConfigError as exc:
@@ -579,16 +579,16 @@ def agent_create(
         typer.echo(f"错误: 数据库: {exc}", err=True)
         raise typer.Exit(2) from exc
     typer.echo(
-        f"已创建 AI 空间: id={agent['id']} name={agent['name']} created_by={agent['created_by']}"
+        f"已创建智能体: id={agent['id']} name={agent['name']} created_by={agent['created_by']}"
     )
     typer.echo(f"下一步生成 token: task-center token create {agent['name']} --name default")
 
 
 @agent_app.command("list")
 def agent_list(
-    owner: Annotated[str | None, typer.Option("--owner", help="只列出该人类创建的 AI 空间")] = None,
+    owner: Annotated[str | None, typer.Option("--owner", help="只列出该人类创建的智能体")] = None,
 ) -> None:
-    """List AI agent spaces."""
+    """List agent (AI account) spaces."""
     try:
         config = load_config()
     except ConfigError as exc:
@@ -616,7 +616,7 @@ def agent_list(
         typer.echo(f"错误: 数据库: {exc}", err=True)
         raise typer.Exit(2) from exc
     if not rows:
-        typer.echo("还没有 AI 空间。可用 task-center agent create <name> --owner <human> 创建。")
+        typer.echo("还没有智能体。可用 task-center agent create <name> --owner <human> 创建。")
         return
     typer.echo(f"{'ID':<22} {'NAME':<24} {'CREATED_BY':<22} STATUS")
     for row in rows:
@@ -671,11 +671,11 @@ def request_list(
 
 @request_app.command("send")
 def request_send(
-    target: Annotated[str, typer.Argument(help="AI 账号名或 id")],
+    target: Annotated[str, typer.Argument(help="智能体名（AI 账号名）或 id")],
     instruction: Annotated[str, typer.Option("--instruction", help="请求说明")],
     owner: Annotated[str | None, typer.Option("--owner", help="发起人（默认当前 admin）")] = None,
 ) -> None:
-    """Send a request from a human to their own AI agent space."""
+    """Send a request from a human to their own agent (AI account) space."""
     try:
         config = load_config()
     except ConfigError as exc:

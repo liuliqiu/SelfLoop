@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}链接点击 · Task Center{% endblock %}
 {% block heading %}链接点击{% endblock %}
-{% block actions %}<a class="btn ghost" href="/artifacts">结果文件</a>{% endblock %}
+{% block actions %}<a class="btn ghost" href="/artifacts">文件中心</a>{% endblock %}
 {% block content %}
 <p class="muted">报告里的代理链接被点击后会计数；按点击次数排序。旧报告需要重新生成才会写入代理链接。</p>
 {% if data["items"] %}
@@ -32,7 +32,7 @@
 <div class="empty">
   <h2>还没有链接数据</h2>
   <p>重新生成技术雷达周报，或通过 <code>POST /api/v1/links</code> 登记链接后，点击代理链接会出现在这里。</p>
-  <a class="btn primary" href="/artifacts">查看结果文件</a>
+  <a class="btn primary" href="/artifacts">查看文件中心</a>
 </div>
 {% endif %}
 {% endblock %}

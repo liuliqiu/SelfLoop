@@ -1,9 +1,10 @@
-"""Safe Markdown-only uploads for the reader UI (owner-scoped).
+"""Safe document uploads for the reader UI (owner-scoped).
 
 New uploads are stored per space under ``<data_dir>/spaces/<owner_id>/uploads``.
 The legacy ``artifacts.upload_dir`` remains the default admin's upload
 directory so pre-v8 files stay readable for the default admin without being
-visible to other accounts.
+visible to other accounts.  Markdown files are rendered; other text documents
+are previewed read-only; binary documents are only stored and downloaded.
 """
 
 from __future__ import annotations
@@ -19,6 +20,29 @@ from task_center.errors import ForbiddenError, ValidationError
 from task_center.timeutil import iso
 
 MARKDOWN_SUFFIXES = {".md", ".markdown"}
+DOCUMENT_SUFFIXES = {
+    ".md",
+    ".markdown",
+    ".txt",
+    ".docx",
+    ".xlsx",
+    ".pptx",
+    ".pdf",
+    ".csv",
+    ".json",
+    ".html",
+    ".htm",
+    ".xml",
+}
+TEXT_DOCUMENT_SUFFIXES = MARKDOWN_SUFFIXES | {
+    ".txt",
+    ".csv",
+    ".json",
+    ".html",
+    ".htm",
+    ".xml",
+}
+SUPPORTED_DOCUMENT_LABEL = " / ".join(sorted(DOCUMENT_SUFFIXES))
 MAX_NAME_LENGTH = 120
 
 
@@ -41,7 +65,7 @@ def upload_dir(
     """
     if owner_id is None or owner_id == legacy_admin_id:
         if config.artifact_upload_dir is None:
-            raise ValidationError("未配置 Markdown 上传目录", code="upload_dir_missing")
+            raise ValidationError("未配置上传目录", code="upload_dir_missing")
         path = config.artifact_upload_dir.expanduser().resolve()
     else:
         path = owner_upload_dir(config, owner_id).expanduser().resolve()
@@ -86,11 +110,11 @@ def _safe_name(filename: str) -> str:
     if not raw:
         raise ValidationError("文件名不能为空", code="invalid_upload")
     suffix = Path(raw).suffix.lower()
-    if suffix not in MARKDOWN_SUFFIXES:
-        raise ValidationError("只支持 .md / .markdown 文件", code="invalid_upload")
-    stem = Path(raw).stem.strip() or "markdown"
+    if suffix not in DOCUMENT_SUFFIXES:
+        raise ValidationError(f"只支持文档格式：{SUPPORTED_DOCUMENT_LABEL}", code="invalid_upload")
+    stem = Path(raw).stem.strip() or "document"
     if stem.startswith("."):
-        stem = stem.lstrip(".") or "markdown"
+        stem = stem.lstrip(".") or "document"
     if any(ord(char) < 32 for char in stem):
         raise ValidationError("文件名包含控制字符", code="invalid_upload")
     stem = stem[:MAX_NAME_LENGTH]
@@ -137,6 +161,9 @@ def _file_dict(path: Path, root: Path, owner_id: str | None = None) -> dict[str,
         "relative": str(path.relative_to(root)),
         "size": stat.st_size,
         "mtime": iso(datetime.fromtimestamp(stat.st_mtime, UTC)) or "",
+        "suffix": path.suffix.lower(),
+        "is_markdown": path.suffix.lower() in MARKDOWN_SUFFIXES,
+        "is_upload": True,
     }
 
 
@@ -149,7 +176,7 @@ def _list_dir(directory: Path, owner_id: str | None) -> list[dict[str, Any]]:
     except OSError as exc:
         raise ForbiddenError(f"无法读取上传目录: {exc}", code="upload_not_allowed") from exc
     for item in candidates:
-        if not item.is_file() or item.suffix.lower() not in MARKDOWN_SUFFIXES:
+        if not item.is_file() or item.suffix.lower() not in DOCUMENT_SUFFIXES:
             continue
         try:
             resolved = item.resolve(strict=False)
@@ -209,21 +236,23 @@ def save_markdown(
     owner_id: str | None = None,
     legacy_admin_id: str | None = None,
 ) -> dict[str, Any]:
+    name = _safe_name(filename)
     if not data:
-        raise ValidationError("Markdown 文件为空", code="invalid_upload")
+        raise ValidationError("文件为空", code="invalid_upload")
     if len(data) > config.artifact_upload_max_bytes:
         raise ValidationError(
             f"文件超过上传上限（{config.artifact_upload_max_bytes} 字节）",
             code="upload_too_large",
         )
-    if b"\x00" in data:
-        raise ValidationError("Markdown 文件不能包含 NUL 字节", code="invalid_upload")
-    try:
-        data.decode("utf-8")
-    except UnicodeDecodeError as exc:
-        raise ValidationError("Markdown 文件必须是 UTF-8 文本", code="invalid_upload") from exc
+    suffix = Path(name).suffix.lower()
+    if suffix in TEXT_DOCUMENT_SUFFIXES:
+        if b"\x00" in data:
+            raise ValidationError("文本文件不能包含 NUL 字节", code="invalid_upload")
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValidationError("文本文件必须是 UTF-8 编码", code="invalid_upload") from exc
     directory = upload_dir(config, owner_id=owner_id, legacy_admin_id=legacy_admin_id, create=True)
-    name = _safe_name(filename)
     target = _unique_path(directory, name)
     if not _within(target.resolve(strict=False), directory):
         raise ForbiddenError("上传路径不在允许目录内", code="upload_not_allowed")

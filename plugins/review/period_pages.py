@@ -51,6 +51,29 @@ def _owner_query(owner_id: str | None) -> str:
     return "?" + urlencode({"owner_id": owner_id}) if owner_id else ""
 
 
+def _empty_home_context(owner_id: str | None = None) -> dict[str, Any]:
+    """Minimal safe home context for error branches (never raises UndefinedError)."""
+    return {
+        "week": "",
+        "rhythm": {
+            "stage": "",
+            "label": "",
+            "needs_attention": False,
+            "prepare_date": "",
+            "grace_until": "",
+        },
+        "owner_id": owner_id,
+        "owner_query": _owner_query(owner_id),
+        "can_write": False,
+        "recent_captures": [],
+        "recent_requests": [],
+        "requests_total": 0,
+        "deliveries_total": 0,
+        "ai_state": {"enabled": False, "state": "disabled"},
+        "breadcrumb": [],
+    }
+
+
 def _gateway(state: AppState) -> Any:
     injected = getattr(state, "ai_gateway", None)
     if injected is not None:
@@ -116,7 +139,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 page="periods",
                 status_code=exc.status_code,
                 message=exc.message,
-                home={},
+                home=_empty_home_context(owner_id),
                 owner_id=owner_id,
             )
         return templates.TemplateResponse(
@@ -139,13 +162,16 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 state.database, form, actor=actor, owner_id=owner_id
             )
         except AppError as exc:
-            home = await period_home.build_home_context(
-                state.database,
-                actor=actor,
-                today=local_today(state.config),
-                owner_id=owner_id,
-                gateway=_gateway(state),
-            )
+            try:
+                home = await period_home.build_home_context(
+                    state.database,
+                    actor=actor,
+                    today=local_today(state.config),
+                    owner_id=owner_id,
+                    gateway=_gateway(state),
+                )
+            except AppError:
+                home = _empty_home_context(owner_id)
             return _error_page(
                 templates,
                 request,

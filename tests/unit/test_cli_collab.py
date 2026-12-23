@@ -23,13 +23,13 @@ def test_cli_agent_and_request_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
     empty_agents = runner.invoke(cli.app, ["agent", "list"])
     assert empty_agents.exit_code == 0, empty_agents.output
-    assert "还没有 AI 空间" in empty_agents.output
+    assert "还没有智能体" in empty_agents.output
 
     alice = runner.invoke(cli.app, ["user", "create", "alice", "--password", "pw-one"])
     assert alice.exit_code == 0, alice.output
     created_agent = runner.invoke(cli.app, ["agent", "create", "cli-ai", "--owner", "alice"])
     assert created_agent.exit_code == 0, created_agent.output
-    assert "已创建 AI 空间" in created_agent.output
+    assert "已创建智能体" in created_agent.output
     assert "task-center token create cli-ai" in created_agent.output
 
     listing = runner.invoke(cli.app, ["agent", "list", "--owner", "alice"])
@@ -38,7 +38,7 @@ def test_cli_agent_and_request_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     # Default admin owns no agents.
     admin_listing = runner.invoke(cli.app, ["agent", "list"])
     assert admin_listing.exit_code == 0, admin_listing.output
-    assert "还没有 AI 空间" in admin_listing.output
+    assert "还没有智能体" in admin_listing.output
 
     duplicate = runner.invoke(cli.app, ["agent", "create", "cli-ai", "--owner", "alice"])
     assert duplicate.exit_code != 0

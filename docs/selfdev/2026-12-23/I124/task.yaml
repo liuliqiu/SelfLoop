@@ -1,0 +1,46 @@
+id: selfdev-20261223-i124-ui-polish
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 GitHub issues #1、#2、#4（三个 UI/文案/上传修复一起做）。最多 100 轮；**读必要文件后尽快动手**；不要全仓 grep、不要读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $4.5。
+
+  前置：HEAD 805b9e7（issue #6 已做：review 侧边栏仅「周期」、`/periods` Tab、admin 字符设置 `/settings` 框架、842 tests 全绿）。先读 `src/task_center/web/templates/base.html`、`home.html`、`period_home.html`、`agents.html`、`requests.html`、`deliveries.html`、`agent_detail.html`、`request_detail.html`、`delivery_detail.html`、`copy_detail.html`、`artifacts.html`、`uploads.html`、`src/task_center/api/app.py`（页面路由）、`services/uploads.py`、`services/artifacts.py`、`api/collab_routes.py`、`services/requests.py`、`cli/main.py`、`plugins/review/period_pages.py`（`/periods` 错误分支）、`plugins/review/period_home.py`/`services/period_home.py`、`tests/api/test_api.py`、`tests/unit/test_cli_collab.py`、`tests/api/test_period_pages.py`、`tests/api/test_collab_api.py`、`README.md`、`docs/glossary.md`/`docs/plugins.md` 相关片段。**不要实现 issue #3/#5 的默认禁用插件/设置页重构**（另做），保持 settings 页现有行为。
+
+  需求：
+
+  ### issue #1：`/periods` 错误分支不能 500
+  - `plugins/review/period_pages.py` 的 `periods_home` 在 `period_home.build_home_context` 抛 `AppError` 时传 `home={}` 导致 `period_home.html` 访问 `home.rhythm.*` 抛 UndefinedError；还有 quick capture 错误分支等类似。构造安全最小 home 上下文（至少包含 rhythm dict 默认值）或模板加 `is defined`/`home.get` 保护；保持 `AppError.status_code`（如不存在/无权 owner 返回 404/403）；确保 `GET /periods?owner_id=u_nonexistent` 返回 4xx 页面且无 UndefinedError；加回归测试（不存在 owner + 存在但无权的 owner，及 quick capture 失败路径如可行）。
+
+  ### issue #2：智能体合并/改名
+  - 侧边栏（base.html）删除独立「请求」「投递」两个核心 nav 项，只保留一个「智能体」入口 `/agents`（`data-short="智能体"`，title 智能体）；`page in {agents, requests, deliveries}` 时该导航高亮（模板 active 判断统一）。现有 admin 设置入口保留。
+  - 用户可见文案把「AI 空间」改为「智能体」：侧边栏、页面标题/标题栏、折叠 data-short、`agents.html`、`agent_detail.html`、`requests.html`、`request_detail.html`、`deliveries.html`、`delivery_detail.html`、`copy_detail.html`、`home.html`、`period_home.html`、`api/app.py`（目标名等）、`services/requests.py`、`api/collab_routes.py`、`cli/main.py` help/提示、`README.md`/docs 相关文案；保留「AI 账号 / agent」概念说明可适当措辞，不要改变 API 路径/CLI 命令名/数据模型。
+  - `/agents`、`/requests`、`/deliveries` 顶部加共享三 Tab：智能体 `/agents`、请求 `/requests`、投递 `/deliveries`，当前项 active 高亮（可新增 partial `agent_tabs.html` 并三页 include）；标题保持各页（智能体/请求/投递）；详情页返回链接/Tab 指向对应列表页，文案改智能体。
+  - 更新受影响的旧测试断言「AI 空间」等文案；新增测试：侧边栏不再有独立 请求/投递 nav（且 智能体 1 项）、三页均有三 Tab 且高亮正确、page active 高亮。
+
+  ### issue #4：文件中心 + 上传文档
+  - 重命名「结果文件」→「**文件中心**」：base.html 侧边栏标签/title、data-short=`文件`；`artifacts.html` 页面标题/heading「文件中心」；`home.html` 卡片标签；README/docs 文案（保留 `/artifacts` URL 不变；`/uploads` 仍可用）。
+  - 侧边栏移除「上传 Markdown」独立项（只保留「文件中心」）；核心导航中不再有「上传 Markdown」。
+  - 文件中心页顶部加 Tab：**文件**（`/artifacts`）/ **上传**（`/uploads`）；`/artifacts` 页渲染文件 Tab active，`/uploads` 页渲染上传 Tab active（可新增共享 partial `file_center_tabs.html` 两页 include；URL 保持，不做 redirect）；上传页保留上传表单 + 已上传列表；`/artifacts` 文件列表区分显示上传来源（roots 内文件 vs 用户上传，按现有 `services/artifacts.py` 数据结构合理加 source/is_upload 标记/徽章）。
+  - 上传放宽到文档（`services/uploads.py`）：保留 `MARKDOWN_SUFFIXES = {".md",".markdown"}` 兼容，新增 `DOCUMENT_SUFFIXES = {".md",".markdown",".txt",".docx",".xlsx",".pptx",".pdf",".csv",".json",".html",".htm",".xml"}`；save/validate 允许这些后缀，错误文案改为清晰「只支持文档格式：…」；上传表单 `accept` 同步放宽；二进制文档仅保存/下载，不做服务端解析渲染；`.md/.markdown` 才走 markdown 渲染；其他文本类型只读预览/非文本提供下载或打开（检查 `services/artifacts.py` 预览/下载路由，确保上传的 pdf/docx 等可安全访问/不 500；如无下载入口可增加受控下载或只显示文件类型与链接，安全约束 realpath/owner 隔离/大小上限/文件名清洗不变）。
+  - 保留 owner 隔离（AI 空间只读等）、大小上限、realpath 路径校验；新增测试：上传 `.txt`/`.pdf`（或 `.docx` 假字节）成功、列表显示、拒绝 `.exe`/不支持类型且提示文档格式、`.md` 仍渲染预览、原 Markdown 测试适配（文案/导航变化）、侧边栏仅「文件中心」无「上传 Markdown」/「结果文件」、文件中心两 Tab active。/uploads 与 /artifacts 路由 200 且旧书签可用。
+  - 文档 README/docs/glossary/plugins 等引用「结果文件」「上传 Markdown」同步改名/说明上传文档格式；注意与 issue #2 nav 合并结果：侧边栏核心只有 概览 / 智能体 / 文件中心（+admin 设置）加各插件 nav。
+
+  验证：`uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（现有 842 tests 适配更新后全绿，新增测试覆盖）；清理临时文件（output/、临时脚本、缓存等）；完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 4.5
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

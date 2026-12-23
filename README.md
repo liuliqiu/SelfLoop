@@ -3,7 +3,7 @@
 SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、自托管的「周期复盘 + 自动化执行 + AI 原生工作流」中心。把通用的「周期 → 意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」内核与个人/集成功能（Garmin 健康/跑步、技术雷达、可视化出图等）通过插件 SPI 与贡献点解耦；AI 作为默认引擎接入闭环，但未配置或关闭时不外发、不阻塞人工流程。
 
 - **当前版本**：`v0.5.0`（包发行名 `task-center`、Python 模块 `task_center`、CLI `task-center`、URL 路径与配置键保持兼容，**不重命名**）。
-- **测试**：当前 **827 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
+- **测试**：当前 **854 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
 - **许可证**：MIT（见 [LICENSE](LICENSE) 与 [docs/open-source-scope.md](docs/open-source-scope.md)）。
 - **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-007`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)），插件见 [docs/plugins.md](docs/plugins.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
 - **旧名兼容**：旧 Task Center 的包名/CLI `task-center`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
@@ -15,9 +15,9 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 - **本地账号**：`human` / `agent` 两类；首个人类账号自动成为 `admin`，之后默认 `member`；密码只存 stdlib `scrypt` 哈希。
 - **登录 / Session / CSRF**：`/login` 页面登录；服务端 session（HttpOnly、SameSite=Lax，`tc_session` cookie），默认 7 天过期；所有写请求（页面表单与 `/api/v1` 的 POST/PUT/PATCH/DELETE）需要 CSRF（`X-CSRF-Token` 或 `_csrf`），缺失返回 403；`/health` 匿名。旧 `safe_mode` / `--full` 已退役为无安全语义的兼容参数。
 - **API token**：`task-center token create|list|revoke`；明文只显示一次，库中存 SHA-256；Bearer token 用于 AI 账号/脚本（不需要 CSRF）。
-- **owner 隔离**：所有业务表带 `owner_id`（空间主人）/`actor_id`（操作者）；1 账号 = 1 空间；人类只能读写自己的空间，对**自己创建**的 AI 空间只读可见；其他人类（含 admin）不可读；AI 只能读写自己的空间。
-- **AI 空间**：`task-center agent create|list`、页面 `/agents`、`/api/v1/agents*`；AI 空间拥有自己的周期/复盘/捕获/计划与每周活动视图（`/agents/{id}/activity`）。
-- **Request / Deliverable / Delivery**：人类向自己的 AI 空间发请求（状态 `pending → running → done / failed`）；AI 产出 Deliverable；完成后结果作为**副本**投回请求者空间。投递 = 复制一份到目标空间（`delivery_copies` + `deliveries` 记录），副本独立单向、原件不动、不回流、不自动同步、**无写回标记**、**无需接收确认**；可再次投递留多条记录。页面 `/requests`、`/deliveries`，API `/api/v1/requests*`、`/api/v1/deliveries*`、`/api/v1/copies*` 与 `/api/v1/me/*`。
+- **owner 隔离**：所有业务表带 `owner_id`（空间主人）/`actor_id`（操作者）；1 账号 = 1 空间；人类只能读写自己的空间，对**自己创建**的智能体（AI 账号）空间只读可见；其他人类（含 admin）不可读；AI 只能读写自己的空间。
+- **智能体**：`task-center agent create|list`、页面 `/agents`、`/api/v1/agents*`；智能体（AI 账号，`type=agent`）拥有自己的周期/复盘/捕获/计划与每周活动视图（`/agents/{id}/activity`）。侧边栏只保留一个「智能体」入口，`/agents`、`/requests`、`/deliveries` 共用顶部三 Tab（智能体/请求/投递）。
+- **Request / Deliverable / Delivery**：人类向自己的智能体发请求（状态 `pending → running → done / failed`）；AI 产出 Deliverable；完成后结果作为**副本**投回请求者空间。投递 = 复制一份到目标空间（`delivery_copies` + `deliveries` 记录），副本独立单向、原件不动、不回流、不自动同步、**无写回标记**、**无需接收确认**；可再次投递留多条记录。页面 `/requests`、`/deliveries`，API `/api/v1/requests*`、`/api/v1/deliveries*`、`/api/v1/copies*` 与 `/api/v1/me/*`。
 
 ### 插件运行时与内置插件（P2A–P2D, P5A）
 
@@ -45,7 +45,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 ### 自动化、结果与旧功能兼容
 
 - **脚本/任务/运行**：从命令导入脚本、参数化管理、Web 选择文件/目录执行、历史参数、任务复用、运行记录（stdout/stderr/退出码/耗时/摘要）、任务级 5 段 cron（仅 `serve` 运行时生效，错过不补跑，同任务运行中跳过）。
-- **结果与链接**：`/l/{id}` 链接代理与点击统计（`/links`）、`/results` 最新结果、`/artifacts` 只读结果文件、`/uploads` Markdown 上传（按 owner 隔离，默认 admin 兼容旧目录）。
+- **文件中心与链接**：`/l/{id}` 链接代理与点击统计（`/links`）、`/results` 最新结果、`/artifacts` 文件中心（只读浏览结果目录 + 用户上传文档）、`/uploads` 上传文档（按 owner 隔离，默认 admin 兼容旧目录）；文件中心顶部两 Tab：文件 `/artifacts` / 上传 `/uploads`。
 - **周计划/周总结旧版**：`/planner` 七列看板、`/summaries` 周总结/父总结/追加/AI 汇总（由 `review` 插件提供，旧表与旧 URL 保留）。
 - **Garmin / 可视化**：`health` CLI 与周总结健康/跑步区块；`/visuals` 依赖可选外部 imagekit（不配置也能启动，仅提示无法出图）。
 
@@ -102,7 +102,7 @@ kill $PID; rm -rf "$TMP"
 1. 用创建的 admin 账号登录 `/login`，侧边栏可进入「周期」中心（内含本周期/时间线/补课/周计划/周总结 Tab）与 admin 专属「设置」（`/settings`，含 review 插件贡献的「周期」设置 Tab `/settings/periods`）。
 2. 在 `/periods` 写本周 Intent、粘贴链接/文本快速捕获到收件箱；在 `/capture` 整理捕获、关联周期或转为证据。
 3. 在 `/periods/week/<ISO 周>` 填写四栏复盘并确认；在 `/periods/catchup` 批量补课或跳过。
-4. 在 `/agents` 创建 AI 空间（可同时生成 token），在 `/requests` 发请求并按需投递副本到 `/deliveries`。
+4. 在 `/agents` 创建智能体（可同时生成 token），在 `/requests` 发请求并按需投递副本到 `/deliveries`（三页共用顶部 Tab）。
 5. 可选：配置环境变量 `TASK_CENTER_AI_API_KEY` 与 `[ai].model` 后启用 AI 工作流（默认开启但未配置不外发）。
 6. 退出登录在侧边栏底部；`POST /logout` 清除服务端 session。
 
@@ -159,7 +159,7 @@ batch_size = 50
 missed_grace_seconds = 60
 
 [artifacts]
-roots = ["var/radar"]             # 结果文件只读根目录
+roots = ["var/radar"]             # 文件中心只读根目录
 upload_dir = "var/radar-uploads"  # 默认 admin 的上传目录（其他 owner 在 spaces/<id>/uploads）
 max_preview_bytes = 1048576
 upload_max_bytes = 10485760
@@ -210,7 +210,7 @@ data_dir = "var/health"
 ```
 
 - 密钥只从环境变量读取：`TASK_CENTER_AI_API_KEY`、`TASK_CENTER_CHEAP_KEY`、`TECH_RADAR_AI_API_KEY` 等；`.env` 不提交（模板见 [.env.example](.env.example)）。
-- 结果文件页只读，仅允许 `[artifacts].roots` 与可读上传目录下的文件；上传按 owner 隔离，旧 `upload_dir` 作为默认 admin 的兼容目录。
+- 文件中心只读，仅允许 `[artifacts].roots` 与可读上传目录下的文件；上传按 owner 隔离，旧 `upload_dir` 作为默认 admin 的兼容目录。
 - 定时只在 `task-center serve` 运行时生效；任务以服务进程用户身份、argv 形式执行（无 shell 管道/重定向/通配符）。
 - 插件启停写入 `<data_dir>/plugins-state.json`，不重写 `task-center.toml`。
 
@@ -227,7 +227,7 @@ uv run task-center user list
 
 # AI 账号（无密码、不能设 admin、必须由人类账号创建）
 uv run task-center user create helper-ai --type agent --created-by admin
-# 或页面/CLI 的 AI 空间入口
+# 或页面/CLI 的智能体入口
 uv run task-center agent create helper-ai
 ```
 
@@ -254,8 +254,8 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 ### 空间与协作边界
 
 - 每人/每个 AI 账号一个空间；业务查询/写入强制按 `owner_id` 过滤。
-- 创建者对自己创建的 AI 空间只读可见（含周期/复盘/捕获/请求/交付/每周活动），**不可修改**；其他人类（包括 admin）不可读。
-- AI 只能读写自己的空间；人类不能向别人的 AI 空间或别的人类发请求。
+- 创建者对自己创建的智能体（AI 账号）空间只读可见（含周期/复盘/捕获/请求/交付/每周活动），**不可修改**；其他人类（包括 admin）不可读。
+- AI 只能读写自己的空间；人类不能向别人的智能体或别的人类发请求。
 - 共享只能通过**投递副本**：`POST /api/v1/deliveries` 或页面 `/deliveries`、`/requests`；副本归接收者，修改不回流，原件更新不自动同步，无需接收确认。
 
 ### HTTPS / 部署安全边界
@@ -267,7 +267,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 
 ## 安全与自托管限制
 
-**安全基线**：argv 执行不用 shell；回环绑定、Host/Origin 校验；文件访问限制在允许根目录（realpath 白名单）；上传仅 `.md`/`.markdown` 且按 owner 存放；无 CORS；AI 密钥只从环境变量读取；AI 审计不存原始输入输出；AI 上下文对外部内容做 untrusted 隔离与脱敏。
+**安全基线**：argv 执行不用 shell；回环绑定、Host/Origin 校验；文件访问限制在允许根目录（realpath 白名单）；上传仅文档格式（`.md`/`.markdown`/`.txt`/`.docx`/`.xlsx`/`.pptx`/`.pdf`/`.csv`/`.json`/`.html`/`.htm`/`.xml`）且按 owner 存放；无 CORS；AI 密钥只从环境变量读取；AI 审计不存原始输入输出；AI 上下文对外部内容做 untrusted 隔离与脱敏。
 
 **已知限制（如实列出）**：
 
@@ -293,7 +293,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 
 ```bash
 uv sync --all-groups
-uv run pytest -q                 # 当前 827 tests（含架构守卫与仓库卫生测试）
+uv run pytest -q                 # 当前 854 tests（含架构守卫与仓库卫生测试）
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src scripts
@@ -308,7 +308,7 @@ CI（`.github/workflows/ci.yml`）在 Python 3.11 与 3.13 上执行相同命令
 - [SECURITY.md](SECURITY.md)：漏洞报告、HTTPS 反向代理、session/CSRF/token、插件非沙箱、prompt 注入边界。
 - [docs/plugins.md](docs/plugins.md)：插件运行时、贡献点、内置插件、示例与模板。
 - [docs/ai-gateway.md](docs/ai-gateway.md)：AI Gateway 配置、profile、prompt/tool、审计/预算与 AI 工作流。
-- [docs/adr/](docs/adr/)：ADR-001 ~ ADR-007（领域边界、插件 SPI、边界决定与上卷、空间与隔离、认证与 AI 空间、投递副本与请求、AI Gateway 与工作流）。
+- [docs/adr/](docs/adr/)：ADR-001 ~ ADR-007（领域边界、插件 SPI、边界决定与上卷、空间与隔离、认证与智能体、投递副本与请求、AI Gateway 与工作流）。
 - [docs/migration-strategy.md](docs/migration-strategy.md)、[docs/open-source-scope.md](docs/open-source-scope.md)、[docs/glossary.md](docs/glossary.md)。
 - [examples/README.md](examples/README.md)：**全部虚构**的样例配置、捕获项与复盘 JSON（不含真实个人/健康/Garmin 数据）。
 - 历史设计（旧 Task Center）：[docs/README.md](docs/README.md) 索引 `docs/01`–`docs/21`；`docs/selfdev/` 为归档。
