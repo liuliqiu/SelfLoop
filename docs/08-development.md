@@ -89,6 +89,17 @@ tech-radar.local.toml    # 本机覆盖（忽略）；SSH 隧道参数
 - API schema 与领域模型分离；不要把 SQLAlchemy 模型直接返回给客户端。
 - v0.2.0 启动 `scheduler`；v0.2.1 新增 links/artifacts；v0.2.2 新增 `services/results.py`、`services/uploads.py` 和安全模式路径白名单；v0.3.0 新增定时成功策略（schema v4）；`manifests`/`triggers` 仍未实现，可暂不存在。
 
+### 3.1 大服务拆分与兼容门面（issue #13）
+
+为避免单文件过大、职责混杂，两个核心服务已按工作流/职责拆分为包，并保留原模块路径作为 **import 门面**（现有 `from task_center.services import ...` / `services.ai_workflows` / `services.planner_summaries` 调用与测试 mock 路径不变，URL/API/行为不变）：
+
+- `services/ai_workflows/`：`__init__.py` 门面 re-export 原公共 API 及测试用到的内部辅助；`_common.py`（常量、owner 校验、草稿字段解析、AI 草稿载荷、建议序列化等共享辅助）；`weekly.py`（周复盘预备）；`coach.py`（输出陪练）；`rollup_draft.py`（上卷草稿）；`capture.py`（捕获分类/建议决策）；`plan.py`（计划建议/列表/采纳/忽略）；`maintenance.py`（维护扫描）；`feedback.py`（AI 反馈）。
+- `services/planner_summaries/`：`__init__.py` 门面；`_common.py`（标签常量、prompt、元数据与 `summary_dict`/`get_summary` 等）；`crud.py`（总结 CRUD/列表/详情/周期查询）；`weekly.py`（周总结生成/校验/自动补全）；`parent.py`（父总结规划与创建）；`append.py`（追加到父总结）；`render.py`（正文渲染与 prompt 辅助）；`health.py`（健康段落追加与跑步标记清理）；`regenerate.py`（重新生成）；`suggestions.py`（父总结建议）。
+
+约定：子模块单向依赖 `_common`/`crud`/`render` 等基础模块，禁止反向 import 门面以避免循环；新增工作流放对应子模块并从门面导出；`tests/unit/test_architecture_guards.py`（health/visuals 隔离）与 `tests/unit/test_services_split.py`（门面 API、子模块独立导入、文件规模）提供守卫。
+
+其余 >500 行服务（`health_runs`、`planner_metrics`、`requests`、`periods`、`reviews`、`planner`、`rollup`）本次**不强制拆分**：它们职责相对单一或调用面广，拆分收益低于回归风险；后续可按同一「包 + 门面」模式逐个迁移，优先拆出纯渲染/校验辅助。
+
 ## 4. 编码规范
 
 ### 4.1 Python

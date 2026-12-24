@@ -28,27 +28,30 @@ def _imported_modules(path: Path) -> set[str]:
 
 
 def test_planner_summaries_does_not_import_health_or_visuals() -> None:
-    modules = _imported_modules(SRC / "services" / "planner_summaries.py")
+    package = SRC / "services" / "planner_summaries"
+    paths = [package / "__init__.py", *sorted(package.glob("*.py"))]
     forbidden = (
         "task_center.services.health",
         "task_center.services.visuals_scenes",
         "task_center.services.weekly_visuals",
     )
-    for module in forbidden:
-        assert module not in modules
-        assert not any(item.startswith(f"{module}.") for item in modules)
-    # The health provider module itself is only used lazily in the legacy
-    # append helper, never as a top-level dependency.
-    tree = ast.parse((SRC / "services" / "planner_summaries.py").read_text(encoding="utf-8"))
-    top_level = [node for node in tree.body if isinstance(node, ast.Import | ast.ImportFrom)]
-    for node in top_level:
-        names = (
-            [alias.name for alias in node.names]
-            if isinstance(node, ast.Import)
-            else [node.module or "", *(f"{node.module}.{a.name}" for a in node.names)]
-        )
-        assert "task_center.services.health" not in names
-        assert "task_center.services.review_health" not in names
+    for path in paths:
+        modules = _imported_modules(path)
+        for module in forbidden:
+            assert module not in modules, (path.name, module)
+            assert not any(item.startswith(f"{module}.") for item in modules), path.name
+        # The health provider module itself is only used lazily in the health
+        # append helper, never as a top-level dependency.
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        top_level = [node for node in tree.body if isinstance(node, ast.Import | ast.ImportFrom)]
+        for node in top_level:
+            names = (
+                [alias.name for alias in node.names]
+                if isinstance(node, ast.Import)
+                else [node.module or "", *(f"{node.module}.{a.name}" for a in node.names)]
+            )
+            assert "task_center.services.health" not in names
+            assert "task_center.services.review_health" not in names
 
 
 def test_review_sections_imports_without_cycles() -> None:
