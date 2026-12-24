@@ -230,6 +230,11 @@ class Plugin:
             invocations = await ai_gateway.list_ai_invocations(
                 state.database, actor=acting, owner_id=target, limit=50
             )
+            from task_center.services import ai_tool_audit
+
+            tool_invocations = await ai_tool_audit.list_tool_invocations(
+                state.database, actor=acting, owner_id=target, limit=100
+            )
             feedback = await ai_workflows.list_feedback(
                 state.database, actor=acting, owner_id=target, limit=50
             )
@@ -243,6 +248,7 @@ class Plugin:
                 ai_usage=usage,
                 month=month or usage["month"],
                 invocations=invocations,
+                tool_invocations=tool_invocations,
                 feedback=feedback,
                 notice=request.query_params.get("notice", ""),
                 error=request.query_params.get("error", ""),

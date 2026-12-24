@@ -33,10 +33,11 @@ from task_center.ai_gateway import AIGateway, AIResult
 from task_center.ai_schema import validate_json_schema
 from task_center.config import Config
 from task_center.errors import ConflictError, NotFoundError, ValidationError
-from task_center.services import access
+from task_center.services import access, ai_tool_audit
 from task_center.storage.db import Database
 from task_center.timeutil import now_iso
 from task_center.tool_registry import (
+    PERMISSION_READ,
     PERMISSION_WRITE,
     ToolRegistry,
     get_tool_registry,
@@ -307,12 +308,15 @@ def _tool_record(
 async def _execute_tool(
     gateway: AIGateway,
     *,
+    db: Database,
     name: str,
     args: dict[str, Any],
     allowed_read: list[str],
     context: dict[str, Any],
     actor_id: str,
     owner_id: str,
+    conversation_id: str | None = None,
+    invocation_id: str | None = None,
 ) -> tuple[dict[str, Any], Any]:
     started = time.monotonic()
     result = await gateway.execute_tool(
@@ -323,6 +327,9 @@ async def _execute_tool(
         actor_id=actor_id,
         allowed_tools=allowed_read,
         context=context,
+        invocation_id=invocation_id,
+        conversation_id=conversation_id,
+        trigger=ai_tool_audit.SOURCE_ASSISTANT,
     )
     duration_ms = int((time.monotonic() - started) * 1000)
     return _tool_record(result, name=name, args=args, duration_ms=duration_ms), result
@@ -540,6 +547,7 @@ async def run_turn(
                     steps=steps_limit,
                 )
             executed_any = False
+            step_invocation_id = result.audit_id
             for raw_call in raw_calls[:MAX_TOOL_CALLS_PER_STEP]:
                 if not isinstance(raw_call, dict):
                     continue
@@ -552,6 +560,14 @@ async def run_turn(
                         if name in writable
                         else "工具不在本次允许清单内"
                     )
+                    tool_def = registry.get(name)
+                    if name in writable:
+                        error_kind = "write_not_allowed"
+                    elif tool_def is None:
+                        error_kind = "unknown_tool"
+                    else:
+                        error_kind = "tool_not_allowed"
+                    permission = tool_def.permission if tool_def is not None else PERMISSION_READ
                     tools_used.append(
                         {
                             "name": name,
@@ -566,15 +582,34 @@ async def run_turn(
                     tool_results.append(
                         {"tool": name, "status": "rejected", "error": reason, "result": None}
                     )
+                    await ai_tool_audit.record_tool_invocation(
+                        db,
+                        owner_id=owner_id,
+                        actor_id=owner_id,
+                        tool=name,
+                        permission=permission,
+                        source=ai_tool_audit.SOURCE_ASSISTANT,
+                        status="rejected",
+                        ok=False,
+                        error=reason,
+                        error_kind=error_kind,
+                        confirmed=None,
+                        duration_ms=0,
+                        conversation_id=str(conversation["id"]),
+                        invocation_id=step_invocation_id,
+                    )
                     continue
                 record, tool_result = await _execute_tool(
                     gateway,
+                    db=db,
                     name=name,
                     args=args,
                     allowed_read=allowed_read,
                     context=context,
                     actor_id=owner_id,
                     owner_id=owner_id,
+                    conversation_id=str(conversation["id"]),
+                    invocation_id=step_invocation_id,
                 )
                 tools_used.append(record)
                 tool_results.append(
@@ -593,11 +628,16 @@ async def run_turn(
         # No tool calls: final answer + proposed (never executed) actions.
         raw_actions = data.get("proposed_actions")
         if isinstance(raw_actions, list) and raw_actions:
-            pending_actions = _build_proposed_actions(
+            pending_actions = await _build_proposed_actions(
                 raw_actions,
                 writable=writable,
                 registry=registry,
                 tools_used=tools_used,
+                db=db,
+                owner_id=owner_id,
+                actor_id=owner_id,
+                conversation_id=str(conversation["id"]),
+                invocation_id=result.audit_id,
             )
         answer = str(data.get("answer") or "").strip()
         if not answer and pending_actions:
@@ -623,8 +663,16 @@ async def run_turn(
         answer = "已达到最大工具调用步数，未生成最终回答。"
     raw_actions = final_data.get("proposed_actions")
     if not pending_actions and isinstance(raw_actions, list) and raw_actions:
-        pending_actions = _build_proposed_actions(
-            raw_actions, writable=writable, registry=registry, tools_used=tools_used
+        pending_actions = await _build_proposed_actions(
+            raw_actions,
+            writable=writable,
+            registry=registry,
+            tools_used=tools_used,
+            db=db,
+            owner_id=owner_id,
+            actor_id=owner_id,
+            conversation_id=str(conversation["id"]),
+            invocation_id=last_result.audit_id if last_result is not None else None,
         )
     return await _finish_turn(
         config,
@@ -640,12 +688,17 @@ async def run_turn(
     )
 
 
-def _build_proposed_actions(
+async def _build_proposed_actions(
     raw_actions: list[Any],
     *,
     writable: dict[str, Any],
     registry: ToolRegistry,
     tools_used: list[dict[str, Any]],
+    db: Database | None = None,
+    owner_id: str | None = None,
+    actor_id: str | None = None,
+    conversation_id: str | None = None,
+    invocation_id: str | None = None,
 ) -> list[dict[str, Any]]:
     actions: list[dict[str, Any]] = []
     now = now_iso()
@@ -658,6 +711,8 @@ def _build_proposed_actions(
         summary = str(raw.get("summary") or "").strip()[:200]
         tool = writable.get(tool_name)
         if tool is None:
+            existing = registry.get(tool_name)
+            error_kind = "unknown_tool" if existing is None else "write_not_allowed"
             tools_used.append(
                 {
                     "name": tool_name,
@@ -668,6 +723,22 @@ def _build_proposed_actions(
                     "result": None,
                     "error": "不是允许的写工具，建议已丢弃",
                 }
+            )
+            await ai_tool_audit.record_tool_invocation(
+                db,
+                owner_id=owner_id,
+                actor_id=actor_id or owner_id,
+                tool=tool_name,
+                permission=existing.permission if existing is not None else PERMISSION_READ,
+                source=ai_tool_audit.SOURCE_ASSISTANT,
+                status="rejected",
+                ok=False,
+                error="不是允许的写工具，建议已丢弃",
+                error_kind=error_kind,
+                confirmed=None,
+                duration_ms=0,
+                conversation_id=conversation_id,
+                invocation_id=invocation_id,
             )
             continue
         errors = validate_json_schema(args, tool.schema)
@@ -685,6 +756,22 @@ def _build_proposed_actions(
                     "error": "; ".join(errors),
                 }
             )
+            await ai_tool_audit.record_tool_invocation(
+                db,
+                owner_id=owner_id,
+                actor_id=actor_id or owner_id,
+                tool=tool_name,
+                permission=tool.permission,
+                source=ai_tool_audit.SOURCE_ASSISTANT,
+                status="invalid_args",
+                ok=False,
+                error="; ".join(errors),
+                error_kind="invalid_args",
+                confirmed=None,
+                duration_ms=0,
+                conversation_id=conversation_id,
+                invocation_id=invocation_id,
+            )
             continue
         action = {
             "id": f"act_{secrets.token_hex(8)}",
@@ -694,11 +781,30 @@ def _build_proposed_actions(
             "status": ACTION_PENDING,
             "result": None,
             "error": "",
+            "invocation_id": invocation_id,
             "created_at": now,
             "decided_at": None,
             "decided_by": None,
         }
         actions.append(action)
+        # Suggestion only (pending, never executed): recorded with a distinct
+        # status so it is not counted as a successful tool execution.
+        await ai_tool_audit.record_tool_invocation(
+            db,
+            owner_id=owner_id,
+            actor_id=actor_id or owner_id,
+            tool=tool_name,
+            permission=tool.permission,
+            source=ai_tool_audit.SOURCE_ASSISTANT,
+            status="pending_suggestion",
+            ok=False,
+            error="",
+            error_kind="",
+            confirmed=None,
+            duration_ms=0,
+            conversation_id=conversation_id,
+            invocation_id=invocation_id,
+        )
     return actions
 
 
@@ -805,6 +911,21 @@ async def adopt_action(
         action["decided_at"] = now_iso()
         action["decided_by"] = owner_id
         _persist_action(config, conversation, action)
+        await ai_tool_audit.record_tool_invocation(
+            db,
+            owner_id=owner_id,
+            actor_id=owner_id,
+            tool=tool_name,
+            permission="write",
+            source=ai_tool_audit.SOURCE_ADOPT,
+            status="rejected",
+            ok=False,
+            error="不是允许的写工具",
+            error_kind="write_not_allowed",
+            confirmed=None,
+            duration_ms=0,
+            conversation_id=conversation_id,
+        )
         return {
             "ok": False,
             "status": "error",
@@ -813,6 +934,7 @@ async def adopt_action(
             "conversation": conversation,
         }
 
+    started = time.monotonic()
     tool_result = await registry.execute(
         tool_name,
         dict(action.get("arguments") or {}),
@@ -826,6 +948,26 @@ async def adopt_action(
             "config": config,
             "ai_config": config.ai,
         },
+        invocation_id=action.get("invocation_id") if isinstance(action, dict) else None,
+        conversation_id=conversation_id,
+        trigger=ai_tool_audit.SOURCE_ADOPT,
+    )
+    duration_ms = int((time.monotonic() - started) * 1000)
+    await ai_tool_audit.record_tool_invocation(
+        db,
+        owner_id=owner_id,
+        actor_id=owner_id,
+        tool=tool_name,
+        permission=tool.permission,
+        source=ai_tool_audit.SOURCE_ADOPT,
+        status=tool_result.status,
+        ok=bool(tool_result.ok),
+        error=tool_result.error,
+        error_kind="tool_error" if tool_result.status == "error" else tool_result.status,
+        confirmed=tool_result.confirmed,
+        duration_ms=tool_result.duration_ms or duration_ms,
+        conversation_id=conversation_id,
+        invocation_id=action.get("invocation_id") if isinstance(action, dict) else None,
     )
     now = now_iso()
     if tool_result.ok:

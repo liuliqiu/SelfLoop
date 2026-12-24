@@ -345,13 +345,16 @@ def ai_purge_cmd(
             return 0
         db = await Database.open(config)
         try:
+            from task_center.services import ai_tool_audit
+
             actor = await access.ensure_default_admin(db)
+            await ai_tool_audit.delete_tool_invocations(db, actor=actor)
             return await ai_gateway.delete_ai_invocations(db, actor=actor)
         finally:
             await db.close()
 
     deleted = asyncio.run(run())
-    typer.echo(f"已删除 {deleted} 条 AI 调用审计记录。")
+    typer.echo(f"已删除 {deleted} 条 AI 调用审计记录及对应工具调用审计。")
 
 
 @ai_app.command("prompts")

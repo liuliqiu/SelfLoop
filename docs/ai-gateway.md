@@ -65,6 +65,7 @@ max_retries = 1                    # 可重试 provider 错误的次数（0-5）
 | ToolRegistry | JSON schema 校验 + `read`/`write` 权限 + 写确认 + 审计；内置只读 `list_periods`、`get_review`、`get_captures`、`list_requests`、`list_deliveries`、`get_recent_runs`、`get_run_summary`、`get_ai_status`、`list_plugins` 与写工具 `create_capture`、`update_review_intent`、`create_plan_item`（均 `requires_confirmation`）；插件可贡献 |
 | ContextBuilder | 最小必要上下文、来源引用、信任标记（`facts`/`user_text`/`ai_generated`/`untrusted`）、untrusted 隔离清洗、密钥脱敏、超预算显式截断/丢弃 |
 | 审计 | `ai_invocations`（owner 内）：prompt/版本、profile/provider/model、tokens/费用、延迟、状态、来源引用；**不存原始输入输出** |
+| 工具调用审计 | `ai_tool_invocations`（schema v11，owner 内）：逐工具调用的持久记录——工具名、权限（`read`/`write`）、来源/触发（`assistant`/`gateway`/`adopt`/`direct`）、状态（`ok`/`error`/`invalid_args`/`confirmation_required`/`confirmation_denied`/`rejected`/`pending_suggestion`，`error_kind` 区分未知工具/写拒绝/不允许清单等）、是否成功、错误信息、是否确认、耗时 `duration_ms`、`conversation_id`、关联模型调用 `invocation_id`、`created_at`；**不存完整参数与工具结果**。与 `ai_invocations` 分表，不影响模型调用次数/tokens/成本/预算统计（`/api/v1/ai/usage` 数字不变） |
 | 预算/限流 | 按 owner 累计花费与每分钟次数；超限在调用 provider 前拒绝并记审计 |
 | 用量看板 | `task_center.services.ai_usage` 聚合当前 owner 指定月份（`YYYY-MM`，默认本地月）的 `ai_invocations`：调用次数（含成功/回退/失败）、输入/输出/总 tokens、花费、预算/剩余/使用率、告警（`ok`/`warning` >=80%/`over` >=100%/`unlimited` budget=0）、按 profile/model/天拆分；只读、owner 隔离（不泄漏他人数据） |
 
@@ -92,12 +93,12 @@ uv run task-center ai prompts       # PromptRegistry（内置 + 插件）
 uv run task-center ai tools         # ToolRegistry 与权限
 uv run task-center ai invocations   # 最近调用审计（默认 admin 空间 / owner 内）
 uv run task-center ai usage         # 本月 AI 用量/花费/预算/按 profile 与模型拆分（--month YYYY-MM、--json）
-uv run task-center ai purge --yes   # 删除默认空间 AI 调用审计
+uv run task-center ai purge --yes   # 删除默认空间 AI 调用与工具调用审计
 ```
 
-- JSON API（需登录 / Bearer；写请求需 CSRF 或 token）：`GET /api/v1/ai/status`、`GET /api/v1/ai/profiles`、`GET /api/v1/ai/usage?month=YYYY-MM`、`GET|DELETE /api/v1/ai/invocations`，以及 `/api/v1/periods/{id}/ai/*`、`/api/v1/reviews/{id}/ai/*`、`/api/v1/captures/ai/*`、`/api/v1/ai/suggestions*`、`/api/v1/ai/maintenance/scan`、`/api/v1/ai/feedback`。
+- JSON API（需登录 / Bearer；写请求需 CSRF 或 token）：`GET /api/v1/ai/status`、`GET /api/v1/ai/profiles`、`GET /api/v1/ai/usage?month=YYYY-MM`、`GET|DELETE /api/v1/ai/invocations`、`GET /api/v1/ai/tool-invocations`（可按 `status`/`invocation_id`/`conversation_id` 过滤）、`GET /api/v1/ai/audit`（模型调用 + 工具调用合并审计，owner 隔离），以及 `/api/v1/periods/{id}/ai/*`、`/api/v1/reviews/{id}/ai/*`、`/api/v1/captures/ai/*`、`/api/v1/ai/suggestions*`、`/api/v1/ai/maintenance/scan`、`/api/v1/ai/feedback`。
 - 用量 API（`GET /api/v1/ai/usage`）：`month` 默认当前本地月（按 `config.timezone`），非法格式/月份返回 400（`invalid_month`）；返回 `month`/`period`、`calls`/`succeeded`/`fallback`/`failed`/`status_counts`、`tokens{input,output,total}`、`cost_usd`、`budget_usd`、`remaining_usd`、`percent`、`status`（`ok|warning|over|unlimited`）、`warning`、`by_profile`、`by_model`、`by_day`；无调用返回 0 与空数组。严格按当前登录用户空间统计（忽略 `owner_id` 越权），不写库、不调用 provider。
-- 页面：`/ai/audit`（顶部「本月 AI 用量」区块：月份选择 `?month=YYYY-MM`、调用次数/tokens/花费/剩余预算与使用率/告警、按 profile/model 小表、无调用空态；下方为 AI 状态/审计/反馈，由 `assistant` 插件提供）、`/assistant`（助手说明页）、周期/复盘/收件箱页内的 AI 按钮。
+- 页面：`/ai/audit`（顶部「本月 AI 用量」区块：月份选择 `?month=YYYY-MM`、调用次数/tokens/花费/剩余预算与使用率/告警、按 profile/model 小表、无调用空态；下方为 AI 状态/审计/反馈与「工具调用审计」表：逐工具记录时间/工具名/权限来源/状态/错误/耗时/关联模型 `invocation_id`，owner 隔离、管理员不越权；由 `assistant` 插件提供）、`/assistant`（助手说明页）、周期/复盘/收件箱页内的 AI 按钮。
 - `task-center doctor` 汇总 AI 状态提示。
 
 ## 6. 隐私与安全

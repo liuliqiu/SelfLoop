@@ -55,7 +55,12 @@ from task_center.prompt_registry import PromptRegistry, PromptTemplate, get_prom
 from task_center.storage.db import Database
 from task_center.storage.models import AiInvocation, User
 from task_center.timeutil import now_iso
-from task_center.tool_registry import ToolCallResult, ToolRegistry, get_tool_registry
+from task_center.tool_registry import (
+    PERMISSION_READ,
+    ToolCallResult,
+    ToolRegistry,
+    get_tool_registry,
+)
 
 ProviderFactory = Callable[[AiProfileConfig], AIProvider]
 
@@ -684,6 +689,7 @@ class AIGateway:
                         actor_id=actor_id,
                         allowed_tools=tools,
                         context={"db": target_db, "actor": acting, "owner_id": owner_id},
+                        trigger="gateway",
                     )
                     result.tool_calls.append(tool_result.to_dict())
 
@@ -734,19 +740,75 @@ class AIGateway:
         actor_id: str | None = None,
         allowed_tools: list[str] | None = None,
         context: dict[str, Any] | None = None,
+        invocation_id: str | None = None,
+        conversation_id: str | None = None,
+        trigger: str = "gateway",
     ) -> ToolCallResult:
+        from task_center.services.ai_tool_audit import record_tool_invocation
+
+        ctx = context or {}
+        audit_db = ctx.get("db") or self.db
+        audit_owner = owner_id or (str(ctx.get("owner_id")) if ctx.get("owner_id") else None)
         if allowed_tools is not None and name not in allowed_tools:
-            return ToolCallResult(
-                ok=False, tool=name, status="error", error="工具不在本次允许清单内"
+            tool_def = self.tools.get(name)
+            result = ToolCallResult(
+                ok=False,
+                tool=name,
+                status="error",
+                error="工具不在本次允许清单内",
+                permission=tool_def.permission if tool_def is not None else PERMISSION_READ,
             )
-        return await self.tools.execute(
+            await record_tool_invocation(
+                audit_db if isinstance(audit_db, Database) else None,
+                owner_id=audit_owner,
+                actor_id=actor_id or audit_owner,
+                tool=name,
+                permission=result.permission,
+                source=trigger,
+                status="rejected",
+                ok=False,
+                error=result.error,
+                error_kind="tool_not_allowed",
+                confirmed=None,
+                duration_ms=0,
+                conversation_id=conversation_id,
+                invocation_id=invocation_id,
+            )
+            return result
+        result = await self.tools.execute(
             name,
             args or {},
             confirm=confirm,
             owner_id=owner_id,
             actor_id=actor_id,
             context=context,
+            invocation_id=invocation_id,
+            conversation_id=conversation_id,
+            trigger=trigger,
         )
+        if result.status == "error":
+            error_kind = "unknown_tool" if "未知 tool" in result.error else "tool_error"
+        elif result.status == "ok":
+            error_kind = ""
+        else:
+            error_kind = result.status
+        await record_tool_invocation(
+            audit_db if isinstance(audit_db, Database) else None,
+            owner_id=audit_owner,
+            actor_id=actor_id or audit_owner,
+            tool=name,
+            permission=result.permission,
+            source=trigger,
+            status=result.status,
+            ok=bool(result.ok),
+            error=result.error,
+            error_kind=error_kind,
+            confirmed=result.confirmed,
+            duration_ms=result.duration_ms,
+            conversation_id=conversation_id,
+            invocation_id=invocation_id,
+        )
+        return result
 
 
 async def _await_with_timeout(awaitable: Any, timeout_seconds: float) -> Any:

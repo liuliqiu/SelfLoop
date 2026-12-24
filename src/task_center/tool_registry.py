@@ -182,7 +182,16 @@ class ToolRegistry:
         actor_id: str | None,
         owner_id: str | None,
         duration_ms: int,
+        trigger: str = "direct",
+        invocation_id: str | None = None,
+        conversation_id: str | None = None,
+        error_kind: str = "",
     ) -> None:
+        if not error_kind:
+            if status == "error":
+                error_kind = "unknown_tool" if "未知 tool" in error else "tool_error"
+            elif status != "ok":
+                error_kind = status
         entry: dict[str, Any] = {
             "tool": tool.name,
             "permission": tool.permission,
@@ -190,9 +199,13 @@ class ToolRegistry:
             "ok": ok,
             "confirmed": confirmed,
             "error": error,
+            "error_kind": error_kind,
             "owner_id": owner_id,
             "actor_id": actor_id,
             "source": tool.source,
+            "trigger": trigger,
+            "invocation_id": invocation_id,
+            "conversation_id": conversation_id,
             "duration_ms": duration_ms,
             "args_keys": sorted(args),
         }
@@ -211,11 +224,19 @@ class ToolRegistry:
         owner_id: str | None = None,
         actor_id: str | None = None,
         context: dict[str, Any] | None = None,
+        invocation_id: str | None = None,
+        conversation_id: str | None = None,
+        trigger: str = "direct",
     ) -> ToolCallResult:
         import time
 
         started = time.monotonic()
         args_dict = dict(args or {})
+        assoc: dict[str, Any] = {
+            "trigger": trigger,
+            "invocation_id": invocation_id,
+            "conversation_id": conversation_id,
+        }
         tool = self._tools.get(name)
         if tool is None:
             self._record(
@@ -228,6 +249,7 @@ class ToolRegistry:
                 actor_id=actor_id,
                 owner_id=owner_id,
                 duration_ms=0,
+                **assoc,
             )
             return ToolCallResult(ok=False, tool=name, status="error", error=f"未知 tool: {name}")
         errors = validate_json_schema(args_dict, tool.schema)
@@ -243,6 +265,7 @@ class ToolRegistry:
                 actor_id=actor_id,
                 owner_id=owner_id,
                 duration_ms=duration,
+                **assoc,
             )
             return ToolCallResult(
                 ok=False,
@@ -266,6 +289,7 @@ class ToolRegistry:
                     actor_id=actor_id,
                     owner_id=owner_id,
                     duration_ms=duration,
+                    **assoc,
                 )
                 return ToolCallResult(
                     ok=False,
@@ -300,6 +324,7 @@ class ToolRegistry:
                     actor_id=actor_id,
                     owner_id=owner_id,
                     duration_ms=duration,
+                    **assoc,
                 )
                 return ToolCallResult(
                     ok=False,
@@ -335,6 +360,7 @@ class ToolRegistry:
                 actor_id=actor_id,
                 owner_id=owner_id,
                 duration_ms=duration,
+                **assoc,
             )
             return ToolCallResult(
                 ok=False,
@@ -356,6 +382,7 @@ class ToolRegistry:
             actor_id=actor_id,
             owner_id=owner_id,
             duration_ms=duration,
+            **assoc,
         )
         return ToolCallResult(
             ok=True,
