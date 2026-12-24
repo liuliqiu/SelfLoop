@@ -460,6 +460,98 @@ async def test_create_and_revoke_token_via_settings(app) -> None:
         assert missing_user.status_code == 404
 
 
+async def test_accounts_dialogs_and_no_inline_scripts(app) -> None:
+    async with authed_client(app) as client:
+        database = app.state.tc.database
+        alice = await auth.create_user(database, name="alice", password="pw-alice")
+        page = await client.get("/settings/accounts")
+        assert page.status_code == 200
+        html = page.text
+
+        # Default page is the account list; creation forms live in dialogs.
+        assert '<section class="panel" id="accounts">' in html
+        assert "账号列表" in html
+        assert 'data-account-id="' in html
+        assert html.index('id="accounts"') < html.index('id="create-human-dialog"')
+
+        # Top-level action buttons open dialogs via aria attributes.
+        assert 'data-dialog-open="create-human-dialog"' in html
+        assert 'aria-haspopup="dialog"' in html
+        assert 'aria-controls="create-human-dialog"' in html
+        assert 'data-dialog-open="create-agent-dialog"' in html
+        assert 'aria-controls="create-agent-dialog"' in html
+
+        # Three dialog kinds exist as native <dialog> with forms + CSRF.
+        for dialog_id in (
+            "create-human-dialog",
+            "create-agent-dialog",
+            f"reset-password-dialog-{alice['id']}",
+        ):
+            assert f'<dialog id="{dialog_id}"' in html
+            assert "</dialog>" in html
+        assert 'action="/settings/accounts"' in html
+        assert 'action="/settings/accounts/agents"' in html
+        assert f'action="/settings/accounts/{alice["id"]}/password"' in html
+        # Inline row password form is gone; button opens the reset dialog.
+        assert f'data-dialog-open="reset-password-dialog-{alice["id"]}"' in html
+        assert 'class="filter-bar password-form"' not in html
+
+        # Every form in dialogs carries CSRF hidden input.
+        assert html.count('name="_csrf"') >= 5
+
+        # Static JS is referenced and no inline scripts/handlers are used.
+        assert '<script src="/static/accounts.js" defer></script>' in html
+        assert "<script>" not in html
+        assert "onclick=" not in html
+        assert "onchange=" not in html
+        assert "onsubmit=" not in html
+
+        # Static file is actually served.
+        js = await client.get("/static/accounts.js")
+        assert js.status_code == 200
+        assert "data-close-dialog" in js.text
+
+
+async def test_accounts_dialog_error_reopens_target_dialog(app) -> None:
+    async with authed_client(app) as client:
+        database = app.state.tc.database
+        alice = await auth.create_user(database, name="alice", password="pw-alice")
+        admin = await auth.get_user_by_name(database, "admin")
+        assert admin is not None
+
+        dup = await client.post(
+            "/settings/accounts",
+            data={"name": "alice", "password": "pw", "role": "member"},
+            follow_redirects=False,
+        )
+        assert dup.status_code == 303
+        assert "dialog=create-human" in dup.headers["location"]
+        dup_page = await client.get(dup.headers["location"])
+        assert 'id="create-human-dialog"' in dup_page.text
+        assert 'data-open-on-load="true"' in dup_page.text
+        assert "用户名已存在" in dup_page.text
+
+        agent_err = await client.post(
+            "/settings/accounts/agents",
+            data={"name": "", "created_by": alice["id"], "token_name": ""},
+        )
+        assert agent_err.status_code == 200
+        assert 'id="create-agent-dialog"' in agent_err.text
+        assert 'data-open-on-load="true"' in agent_err.text
+
+        pw_err = await client.post(
+            f"/settings/accounts/{alice['id']}/password",
+            data={"new_password": ""},
+            follow_redirects=False,
+        )
+        assert pw_err.status_code == 303
+        assert "dialog=reset-password" in pw_err.headers["location"]
+        assert f"reset={alice['id']}" in pw_err.headers["location"]
+        pw_page = await client.get(pw_err.headers["location"])
+        assert f'data-dialog-open="reset-password-dialog-{alice["id"]}"' in pw_page.text
+        assert 'data-open-on-load="true"' in pw_page.text
+
+
 async def test_accounts_access_control_and_csrf(config) -> None:
     application = create_app(config)
     try:

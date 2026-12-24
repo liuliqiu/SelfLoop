@@ -1,0 +1,37 @@
+id: selfdev-20261225-s22-accounts-modals
+kind: feature
+difficulty: 3
+input: |
+  在 SelfLoop 实现 GitHub issue #22：设置-账号页默认展示账号列表，创建账号/智能体与重置密码改为弹窗交互。最多 60 轮；读必要文件后尽快动手；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $2.8。
+
+  前置：HEAD f20a463（1078 tests 全绿；无 Node 构建；已有原生 `<dialog>` 弹窗模式如 planner.html + `.modal-head/.modal-body/.modal-foot` CSS）。先读 `src/task_center/web/templates/settings_accounts.html`、`src/task_center/web/templates/planner.html`、`src/task_center/api/settings_accounts.py`（或相关路由/app.py）、`web/static/app.js`/`app.css`、`tests/api/test_settings_accounts*.py`/`test_settings_*.py`。
+
+  需求（issue #22）：
+  1. `/settings/accounts` 页面默认以账号列表为主；顶部只保留操作按钮（如「创建人类账号」「创建智能体」），创建表单不再常驻页面、不占用列表上方空间。
+  2. 以下三个操作改用原生 `<dialog>` 弹窗：
+     - 创建人类账号：用户名、密码、角色；
+     - 创建智能体：名称、创建者（人类账号）、可选 token 标签；
+     - 重置密码：针对指定人类的密码输入（列表行内改为「重置密码」按钮打开弹窗，不再内嵌输入框/form）。
+  3. 表单提交仍走现有 POST 端点与 CSRF（`/settings/accounts`、`/settings/accounts/agents`、`/settings/accounts/{user_id}/password`），不改后端契约；保留错误提示、成功 notice、token 只显示一次逻辑、CSRF 缺失 403 等现有行为。
+  4. 交互脚本放独立原生 JS 文件（如 `web/static/accounts.js` 或复用 app.js；遵守 CSP 禁止内联脚本），支持打开、取消/关闭、Esc 与点击遮罩关闭；失败后重开时保留/回显错误（可用 URL notice/error 或表单回填，保持与现有测试兼容）；按钮带 aria 属性；`<dialog>` 自带焦点管理。
+  5. 更新/新增页面测试：默认页显示账号列表且在 HTML 中创建表单不作为常驻表单（可存在于 dialog 内但需 hidden/dialog 结构；断言默认列表与按钮存在）；三个 dialog 结构/按钮/表单 action/CSRF 存在；现有创建/重置密码 POST 流程（CSRF、错误、token 只显示一次）仍通过；无内联脚本（检查无 `onclick=` 等内联事件/CSP 约束）；静态 JS 存在并被 base/页面引用。现有 1078 tests 适配后全绿。
+  6. 文档 README/docs 如提及设置账号页则同步（如无则不必）。
+  7. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 2.8
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

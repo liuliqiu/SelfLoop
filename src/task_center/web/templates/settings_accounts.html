@@ -1,6 +1,12 @@
 {% extends "base.html" %}
 {% block title %}设置 · 账号 · Task Center{% endblock %}
 {% block heading %}设置 · 账号{% endblock %}
+{% block actions %}
+  <button class="btn primary" type="button" data-dialog-open="create-human-dialog"
+          aria-haspopup="dialog" aria-controls="create-human-dialog">创建人类账号</button>
+  <button class="btn ghost" type="button" data-dialog-open="create-agent-dialog"
+          aria-haspopup="dialog" aria-controls="create-agent-dialog">创建智能体</button>
+{% endblock %}
 {% block content %}
 {% include "settings_tabs.html" %}
 {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
@@ -16,66 +22,6 @@
   <p class="muted small">请立即保存；离开本页后无法再次查看明文，库中只存哈希。</p>
 </section>
 {% endif %}
-
-<section class="panel" id="create-human">
-  <div class="panel-head">
-    <h2>创建人类账号</h2>
-    <span class="muted small">首个人类账号自动成为 admin</span>
-  </div>
-  <form method="post" action="/settings/accounts" class="form-grid accounts-form">
-    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <div class="field">
-      <label for="human-name">用户名</label>
-      <input id="human-name" type="text" name="name" required maxlength="128" placeholder="例如 alice">
-    </div>
-    <div class="field">
-      <label for="human-password">密码</label>
-      <input id="human-password" type="password" name="password" required autocomplete="new-password">
-    </div>
-    <div class="field">
-      <label for="human-role">角色</label>
-      <select id="human-role" name="role">
-        {% for role in human_roles %}
-        <option value="{{ role }}" {{ 'selected' if role == 'member' else '' }}>{{ role }}</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="field">
-      <label>&nbsp;</label>
-      <button class="btn primary" type="submit">创建人类账号</button>
-    </div>
-  </form>
-</section>
-
-<section class="panel" id="create-agent">
-  <div class="panel-head">
-    <h2>创建智能体（AI 账号）</h2>
-    <span class="muted small">智能体必须有一个人创建者（人类账号），以 token 访问自己的空间</span>
-  </div>
-  <form method="post" action="/settings/accounts/agents" class="form-grid accounts-form">
-    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <div class="field">
-      <label for="agent-name">智能体名称</label>
-      <input id="agent-name" type="text" name="name" required maxlength="128" placeholder="例如 research-ai">
-    </div>
-    <div class="field">
-      <label for="agent-creator">创建者（人类账号）</label>
-      <select id="agent-creator" name="created_by" required>
-        {% for human in human_accounts %}
-        <option value="{{ human.id }}" {{ 'selected' if human.id == default_creator else '' }}>{{ human.name }}（{{ human.role }}）</option>
-        {% endfor %}
-      </select>
-    </div>
-    <div class="field">
-      <label for="agent-token-name">同时生成 token 标签（可选）</label>
-      <input id="agent-token-name" type="text" name="token_name" maxlength="128" placeholder="default">
-    </div>
-    <div class="field">
-      <label>&nbsp;</label>
-      <button class="btn primary" type="submit">创建智能体</button>
-    </div>
-  </form>
-</section>
 
 <section class="panel" id="accounts">
   <div class="panel-head">
@@ -113,13 +59,11 @@
         <td>{{ user.created_at|local }}</td>
         <td>
           {% if user.type == 'human' %}
-          <form method="post" action="/settings/accounts/{{ user.id }}/password" class="filter-bar password-form">
-            <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-            <label class="muted small">重置密码
-              <input type="password" name="new_password" required autocomplete="new-password" placeholder="新密码">
-            </label>
-            <button class="btn small ghost" type="submit">重置密码</button>
-          </form>
+          <button class="btn small ghost" type="button"
+                  data-dialog-open="reset-password-dialog-{{ user.id }}"
+                  aria-haspopup="dialog"
+                  aria-controls="reset-password-dialog-{{ user.id }}"
+                  aria-label="重置 {{ user.name }} 的密码">重置密码</button>
           {% else %}
           <span class="muted small">智能体不支持密码登录</span>
           {% endif %}
@@ -177,8 +121,114 @@
   {% else %}
   <div class="empty">
     <h2>还没有账号</h2>
-    <p class="muted">使用上方表单创建人类账号或智能体。</p>
+    <p class="muted">使用上方按钮创建人类账号或智能体。</p>
   </div>
   {% endif %}
 </section>
+
+<dialog id="create-human-dialog" class="accounts-dialog" aria-labelledby="create-human-dialog-title"
+        {% if open_dialog == 'create-human' %}data-open-on-load="true"{% endif %}>
+  <form class="modal" id="create-human-form" method="post" action="/settings/accounts">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="modal-head">
+      <strong id="create-human-dialog-title">创建人类账号</strong>
+      <button class="btn ghost" type="button" data-close-dialog aria-label="关闭创建人类账号弹窗">关闭</button>
+    </div>
+    <div class="modal-body">
+      <div class="alert error" {% if not (open_dialog == 'create-human' and error) %}hidden{% endif %}>{{ error if open_dialog == 'create-human' else '' }}</div>
+      <div class="form-grid accounts-form">
+        <div class="field">
+          <label for="human-name">用户名</label>
+          <input id="human-name" type="text" name="name" required maxlength="128" placeholder="例如 alice">
+        </div>
+        <div class="field">
+          <label for="human-password">密码</label>
+          <input id="human-password" type="password" name="password" required autocomplete="new-password">
+        </div>
+        <div class="field">
+          <label for="human-role">角色</label>
+          <select id="human-role" name="role">
+            {% for role in human_roles %}
+            <option value="{{ role }}" {{ 'selected' if role == 'member' else '' }}>{{ role }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <p class="muted small">首个人类账号自动成为 admin</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn primary" type="submit">创建人类账号</button>
+      <button class="btn ghost" type="button" data-close-dialog>取消</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="create-agent-dialog" class="accounts-dialog" aria-labelledby="create-agent-dialog-title"
+        {% if open_dialog == 'create-agent' %}data-open-on-load="true"{% endif %}>
+  <form class="modal" id="create-agent-form" method="post" action="/settings/accounts/agents">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="modal-head">
+      <strong id="create-agent-dialog-title">创建智能体（AI 账号）</strong>
+      <button class="btn ghost" type="button" data-close-dialog aria-label="关闭创建智能体弹窗">关闭</button>
+    </div>
+    <div class="modal-body">
+      <div class="alert error" {% if not (open_dialog == 'create-agent' and error) %}hidden{% endif %}>{{ error if open_dialog == 'create-agent' else '' }}</div>
+      <p class="muted small">智能体必须有一个人创建者（人类账号），以 token 访问自己的空间</p>
+      <div class="form-grid accounts-form">
+        <div class="field">
+          <label for="agent-name">智能体名称</label>
+          <input id="agent-name" type="text" name="name" required maxlength="128" placeholder="例如 research-ai">
+        </div>
+        <div class="field">
+          <label for="agent-creator">创建者（人类账号）</label>
+          <select id="agent-creator" name="created_by" required>
+            {% for human in human_accounts %}
+            <option value="{{ human.id }}" {{ 'selected' if human.id == default_creator else '' }}>{{ human.name }}（{{ human.role }}）</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="field">
+          <label for="agent-token-name">同时生成 token 标签（可选）</label>
+          <input id="agent-token-name" type="text" name="token_name" maxlength="128" placeholder="default">
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn primary" type="submit">创建智能体</button>
+      <button class="btn ghost" type="button" data-close-dialog>取消</button>
+    </div>
+  </form>
+</dialog>
+
+{% for human in human_accounts %}
+{% set reset_open = open_dialog == 'reset-password' and reset_target == human.id %}
+<dialog id="reset-password-dialog-{{ human.id }}" class="accounts-dialog"
+        aria-labelledby="reset-password-title-{{ human.id }}"
+        {% if reset_open %}data-open-on-load="true"{% endif %}>
+  <form class="modal" id="reset-password-form-{{ human.id }}" method="post"
+        action="/settings/accounts/{{ human.id }}/password">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="modal-head">
+      <strong id="reset-password-title-{{ human.id }}">重置密码 · {{ human.name }}</strong>
+      <button class="btn ghost" type="button" data-close-dialog aria-label="关闭重置密码弹窗">关闭</button>
+    </div>
+    <div class="modal-body">
+      <div class="alert error" {% if not (reset_open and error) %}hidden{% endif %}>{{ error if reset_open else '' }}</div>
+      <div class="field">
+        <label for="reset-password-{{ human.id }}">新密码</label>
+        <input id="reset-password-{{ human.id }}" type="password" name="new_password" required
+               autocomplete="new-password" placeholder="新密码">
+      </div>
+      <p class="muted small">重置后 {{ human.name }} 的旧会话立即失效。</p>
+    </div>
+    <div class="modal-foot">
+      <button class="btn primary" type="submit">重置密码</button>
+      <button class="btn ghost" type="button" data-close-dialog>取消</button>
+    </div>
+  </form>
+</dialog>
+{% endfor %}
+{% endblock %}
+{% block scripts %}
+<script src="/static/accounts.js" defer></script>
 {% endblock %}
