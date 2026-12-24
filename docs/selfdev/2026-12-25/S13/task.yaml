@@ -1,0 +1,41 @@
+id: selfdev-20261225-s13-split-services
+kind: feature
+difficulty: 4
+input: |
+  在 SelfLoop 实现 GitHub issue #13：拆分过大的 services/ai_workflows.py（约 1743 行）与 services/planner_summaries.py（约 1473 行），保留门面兼容现有调用者，不改 URL/API/行为。最多 100 轮；读必要文件后尽快动手；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $4.5。
+
+  前置：HEAD 119fdf4（1105 tests 全绿）。先读 `src/task_center/services/ai_workflows.py`、`src/task_center/services/planner_summaries.py`、调用它们的 routes/plugins/services/tests（grep 限定 src/tests path）、`docs/architecture.md`/`docs/` 模块说明、`tests/unit/test_services_*`/architecture 守卫测试（如有）。
+
+  需求（issue #13）：
+  1. **拆分 `ai_workflows.py`**：按工作流拆为小模块（可放 `services/ai_workflows/` 包或 `services/ai_workflows_*.py`，选清晰合理结构）：至少覆盖
+     - 周复盘预备（weekly review draft/prepare）
+     - 输出陪练（coach）
+     - 上卷草稿（rollup draft）
+     - 捕获整理/分类建议（capture）
+     - 计划建议（plan suggestions）
+     - 维护提醒/扫描（maintenance）
+     共享的常量/辅助（如 AI 调用/降级/序列化/公共类型）放独立公共模块（如 `_common.py` / `common.py`），避免循环 import；每个子模块保持职责单一。
+  2. **保留 `services/ai_workflows.py` 作为 import 门面**：继续 export 现有全部公共函数/常量（`from task_center.services.ai_workflows import ...`、`import ... as ai_workflows` 及 tests mock/调用路径兼容），不改变函数签名/返回结构/行为。必要时用 `__all__` 列明。现有 caller 不需要改动业务逻辑。
+  3. **拆分 `planner_summaries.py`**：按职责拆为小模块（可 `services/planner_summaries/` 包或 `services/planner_summaries_*.py`）：总结 CRUD / 父总结 / 追加 / AI 汇总 / 渲染（按现有实际函数归类，覆盖全部现有功能）。保留 `services/planner_summaries.py` 作为 import 门面兼容现有 caller，不改 URL/API/行为。
+  4. 其余 >500 行服务（health_runs/planner_metrics/requests/periods/reviews/planner/rollup）本次不强制拆，保持不动或仅必要调整 import；不要顺手大改无关服务。
+  5. **测试/守卫**：现有 1105 tests 全量适配后全绿；建议新增轻量架构/回归测试：验证两个门面仍暴露原公共 API（可用对比 import list/关键符号调用）、子模块可独立 import 无循环、原文件行数降至合理规模（如 < 300-400 行，仅门面/文档）、无行为变化（现有功能测试覆盖）。如测试中存在对模块内部函数 monkeypatch 的路径，需保证兼容（门面 re-export 可能导致 monkeypatch 需小心，测试应全绿）。
+  6. **文档**：更新 `docs/`（architecture.md 或相关模块说明/README）描述新的模块拆分与门面；注明其余大服务未拆原因/后续可选。
+  7. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 4.5
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

@@ -20,7 +20,7 @@ SelfLoop 把 AI 作为可选但默认开启的引擎接入「意图 → 捕获 �
 | `task_center.tool_registry` | `ToolRegistry`：JSON schema 校验 + `read`/`write` 权限 + `requires_confirmation` + 审计；内置只读工具 `list_periods`、`get_review`、`get_captures` |
 | `task_center.context_builder` | `ContextBuilder`：最小必要、带来源引用、按信任级别（`facts`/`user_text`/`ai_generated`/`untrusted`）标记；untrusted 包裹隔离并清洗控制字符/嵌入分隔符；对抗性脱敏（sk-/Bearer/密码等）；超预算按优先级丢弃并记录 `truncated`/`dropped` |
 | `task_center.ai_schema` | 结构化输出 JSON schema 校验（`response_schema`），不合规可回退 |
-| `task_center.services.ai_workflows` | P4B 工作流：周复盘预备、陪练、上卷草稿、捕获分类、计划建议、维护扫描、反馈 |
+| `task_center.services.ai_workflows` | P4B 工作流：周复盘预备、陪练、上卷草稿、捕获分类、计划建议、维护扫描、反馈（issue #13 起为实现兼容门面的包：`weekly`/`coach`/`rollup_draft`/`capture`/`plan`/`maintenance`/`feedback`/`_common`，原 import 路径不变） |
 
 配置只含 provider/profile 名称与环境变量名（`api_key_env`、可选 `base_url_env`），**不保存任何密钥**。
 
