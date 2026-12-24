@@ -315,22 +315,64 @@ async def _execute_tool(
     context: dict[str, Any],
     actor_id: str,
     owner_id: str,
+    timeout_seconds: float | None = None,
     conversation_id: str | None = None,
     invocation_id: str | None = None,
 ) -> tuple[dict[str, Any], Any]:
+    """Execute one tool with the turn's remaining budget as its timeout.
+
+    The timeout is enforced inside ``ToolRegistry.execute`` (cancelling the
+    awaiting coroutine), with a thin outer guard for custom gateways that
+    ignore ``timeout_seconds``.
+    """
+    from task_center.tool_registry import ToolCallResult
+
     started = time.monotonic()
-    result = await gateway.execute_tool(
-        name,
-        args,
-        confirm=None,
-        owner_id=owner_id,
-        actor_id=actor_id,
-        allowed_tools=allowed_read,
-        context=context,
-        invocation_id=invocation_id,
-        conversation_id=conversation_id,
-        trigger=ai_tool_audit.SOURCE_ASSISTANT,
-    )
+    remaining = max(0.0, timeout_seconds) if timeout_seconds is not None else None
+    try:
+        result = await asyncio.wait_for(
+            gateway.execute_tool(
+                name,
+                args,
+                confirm=None,
+                owner_id=owner_id,
+                actor_id=actor_id,
+                allowed_tools=allowed_read,
+                context=context,
+                invocation_id=invocation_id,
+                conversation_id=conversation_id,
+                trigger=ai_tool_audit.SOURCE_ASSISTANT,
+                timeout_seconds=remaining,
+            ),
+            # Small slack so the registry's own timeout (and its audit row)
+            # settles first in the normal path.
+            timeout=(remaining + 0.05) if remaining is not None else None,
+        )
+    except TimeoutError:
+        message = f"工具执行超时（{remaining or 0.0:.3f}s）"
+        result = ToolCallResult(
+            ok=False,
+            tool=name,
+            status="timeout",
+            error=message,
+        )
+        tool_def = gateway.tools.get(name) if gateway.tools is not None else None
+        await ai_tool_audit.record_tool_invocation(
+            db,
+            owner_id=owner_id,
+            actor_id=actor_id,
+            tool=name,
+            permission=tool_def.permission if tool_def is not None else PERMISSION_READ,
+            source=ai_tool_audit.SOURCE_ASSISTANT,
+            status="timeout",
+            ok=False,
+            error=message,
+            error_kind="timeout",
+            confirmed=None,
+            duration_ms=int((time.monotonic() - started) * 1000),
+            conversation_id=conversation_id,
+            invocation_id=invocation_id,
+        )
     duration_ms = int((time.monotonic() - started) * 1000)
     return _tool_record(result, name=name, args=args, duration_ms=duration_ms), result
 
@@ -364,6 +406,57 @@ def _empty_turn_result(
     }
 
 
+async def _cancel_pending_tools(
+    pending_calls: list[Any],
+    *,
+    registry: ToolRegistry,
+    db: Database,
+    owner_id: str,
+    conversation_id: str,
+    invocation_id: str | None,
+    tools_used: list[dict[str, Any]],
+) -> None:
+    """Record not-started tool calls after the turn deadline as cancelled.
+
+    They must never be started after a timeout and must never be audited as ok.
+    """
+    for pending in pending_calls:
+        if not isinstance(pending, dict):
+            continue
+        pending_name = str(pending.get("name") or "").strip()
+        pending_raw_args = pending.get("arguments")
+        pending_args = dict(pending_raw_args) if isinstance(pending_raw_args, dict) else {}
+        pending_def = registry.get(pending_name)
+        pending_error = "回合超时，工具未执行"
+        tools_used.append(
+            {
+                "name": pending_name,
+                "status": "cancelled",
+                "ok": False,
+                "args_keys": sorted(pending_args),
+                "duration_ms": 0,
+                "result": None,
+                "error": pending_error,
+            }
+        )
+        await ai_tool_audit.record_tool_invocation(
+            db,
+            owner_id=owner_id,
+            actor_id=owner_id,
+            tool=pending_name,
+            permission=pending_def.permission if pending_def is not None else PERMISSION_READ,
+            source=ai_tool_audit.SOURCE_ASSISTANT,
+            status="cancelled",
+            ok=False,
+            error=pending_error,
+            error_kind="timeout",
+            confirmed=None,
+            duration_ms=0,
+            conversation_id=conversation_id,
+            invocation_id=invocation_id,
+        )
+
+
 async def run_turn(
     db: Database,
     config: Config,
@@ -377,6 +470,9 @@ async def run_turn(
     profile: str | None = None,
 ) -> dict[str, Any]:
     """Run one assistant turn with a bounded, read-only tool loop."""
+    # Absolute turn deadline (monotonic clock), fixed when the turn starts:
+    # model calls and tool executions all draw from the same remaining budget.
+    started = time.monotonic()
     text = (message or "").strip()
     if not text:
         raise ValidationError("消息不能为空", code="invalid_message")
@@ -397,10 +493,9 @@ async def run_turn(
     )
 
     steps_limit = max(1, int(max_steps))
-    started = time.monotonic()
 
     def remaining() -> float:
-        return timeout_seconds - (time.monotonic() - started)
+        return max(0.0, timeout_seconds - (time.monotonic() - started))
 
     if gateway is None:
         gateway = AIGateway(config.ai, db=db)
@@ -416,7 +511,9 @@ async def run_turn(
         pending_actions: list[dict[str, Any]] | None = None,
         ai_generated: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        content = assistant_content or (f"AI 暂时不可用：{error}" if error else "")
+        content = assistant_content or (
+            error if status == "timeout" and error else (f"AI 暂时不可用：{error}" if error else "")
+        )
         stored_message: dict[str, Any] | None = None
         if content:
             stored = append_message(
@@ -496,7 +593,7 @@ async def run_turn(
                     actor=acting,
                     db=db,
                 ),
-                timeout=max(0.01, remaining()),
+                timeout=max(0.001, remaining()),
             )
         except TimeoutError:
             return await _fail(
@@ -548,12 +645,27 @@ async def run_turn(
                 )
             executed_any = False
             step_invocation_id = result.audit_id
-            for raw_call in raw_calls[:MAX_TOOL_CALLS_PER_STEP]:
+            batch = raw_calls[:MAX_TOOL_CALLS_PER_STEP]
+            timed_out = False
+
+            for call_index, raw_call in enumerate(batch):
                 if not isinstance(raw_call, dict):
                     continue
                 name = str(raw_call.get("name") or "").strip()
                 raw_args = raw_call.get("arguments")
                 args = dict(raw_args) if isinstance(raw_args, dict) else {}
+                if remaining() <= 0:
+                    timed_out = True
+                    await _cancel_pending_tools(
+                        batch[call_index:],
+                        registry=registry,
+                        db=db,
+                        owner_id=owner_id,
+                        conversation_id=str(conversation["id"]),
+                        invocation_id=step_invocation_id,
+                        tools_used=tools_used,
+                    )
+                    break
                 if name not in allowed_read:
                     reason = (
                         "写操作只能作为 proposed_actions 提出建议，不会直接执行"
@@ -608,9 +720,39 @@ async def run_turn(
                     context=context,
                     actor_id=owner_id,
                     owner_id=owner_id,
+                    timeout_seconds=remaining(),
                     conversation_id=str(conversation["id"]),
                     invocation_id=step_invocation_id,
                 )
+                status = str(tool_result.status or "")
+                if status in {"timeout", "cancelled"}:
+                    if status == "cancelled":
+                        record["status"] = "cancelled"
+                        record["ok"] = False
+                    record["error"] = record["error"] or (
+                        f"工具执行超时（回合超时 {timeout_seconds}s）"
+                    )
+                    tools_used.append(record)
+                    tool_results.append(
+                        {
+                            "tool": name,
+                            "status": record["status"],
+                            "ok": False,
+                            "result": None,
+                            "error": record["error"],
+                        }
+                    )
+                    timed_out = True
+                    await _cancel_pending_tools(
+                        batch[call_index + 1 :],
+                        registry=registry,
+                        db=db,
+                        owner_id=owner_id,
+                        conversation_id=str(conversation["id"]),
+                        invocation_id=step_invocation_id,
+                        tools_used=tools_used,
+                    )
+                    break
                 tools_used.append(record)
                 tool_results.append(
                     {
@@ -623,6 +765,14 @@ async def run_turn(
                 )
                 executed_any = True
             del executed_any
+            if timed_out:
+                return await _fail(
+                    "timeout",
+                    f"助手回合超时（{timeout_seconds}s），工具执行已取消",
+                    error_kind="timeout",
+                    tools_used=tools_used,
+                    pending_actions=pending_actions,
+                )
             continue
 
         # No tool calls: final answer + proposed (never executed) actions.

@@ -60,7 +60,10 @@ run_turn(db, config, actor, message, conversation_id=None, *,
   - 每次实际尝试的工具调用都持久写入 `ai_tool_invocations`（成功/异常/参数无效/未确认/未知工具/写拒绝/采纳动作；来源 `assistant`/`gateway`/`adopt`），带 `conversation_id` 与触发它的模型 `invocation_id`；
   - 工具结果摘要（≤2000 字符）回填下一轮 `tool_results`；到达 `max_steps` 仍有 `tool_calls` 则停止并给出明确说明。
 - 无 `tool_calls` 时生成最终 assistant 消息（`answer` 或提示），结束时返回 `conversation`、`message`、`tools`、`pending_actions`、`ai_generated`、`steps`、`status`、`error`。
-- 整个回合受 `timeout_seconds` 限制（`asyncio.wait_for`），超时返回 `status=timeout`。
+- **回合超时预算（issue #24）**：`run_turn` 开始时用单调时钟确定整个回合的绝对截止时间（基于 `timeout_seconds`），模型调用与每一次工具执行共享同一份剩余预算（不会每次重新获得完整 `timeout_seconds`）。
+  - 每次 `gateway.invoke` 与该批次的每次工具执行都按剩余预算施加 `asyncio.wait_for` / `ToolRegistry.execute(timeout_seconds=...)`，真正取消正在等待的协程；同步/阻塞工具在 `asyncio.to_thread` 中运行，避免卡住事件循环；剩余预算 ≤0 时工具不启动。
+  - 工具超时（`status=timeout`）后不再启动当前批次剩余工具、下一批工具或下一次模型调用：剩余未执行的工具记为 `cancelled`（`ok=false`，审计 `status=cancelled`、`error_kind=timeout`），已完成的工具结果原样保留；回合返回 `status=timeout`、`error_kind=timeout`，不产生后续写入/建议采纳。
+  - `ai_tool_invocations` 审计与工具状态一致：被取消或未完成的工具不写成功；超时后的 `proposed_actions` 不会生成 `pending` 建议。
 - **写入建议**：`proposed_actions` 绝不自动执行；仅接受写工具集合（`create_capture`/`update_review_intent`/`create_plan_item`），用 ToolRegistry schema 校验参数（`summary` 必填），通过后生成 `status=pending` 动作（`id=act_*`），非法/未知工具记录为 `rejected`/`invalid_args` 并丢弃；这些预处理阶段的结果同样写 `ai_tool_invocations`（`pending_suggestion` 表示仅建议、非成功执行；`rejected`/`invalid_args` 带 `error_kind`）。
 
 ## 5. 建议采纳/拒绝
