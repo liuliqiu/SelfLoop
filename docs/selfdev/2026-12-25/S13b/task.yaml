@@ -1,0 +1,29 @@
+id: selfdev-20261225-s13b-remove-dead-legacy-modules
+kind: bugfix
+difficulty: 2
+input: |
+  SelfLoop issue #13 收尾修复：issue #13 已把 `services/ai_workflows` 与 `services/planner_summaries` 拆分为包（`services/ai_workflows/__init__.py`、`services/planner_summaries/__init__.py` 作为门面），但仓库里同时还残留旧的顶层模块文件 `src/task_center/services/ai_workflows.py`（约 1825 行）与 `src/task_center/services/planner_summaries.py`（约 1581 行），Python 实际 import 的是包，旧文件是死代码且仍显得未拆分。请清理。最多 30 轮；读必要文件后尽快动手；不要全仓 grep/读 docs/selfdev 大文件；最后统一验证。预算上限 $0.8。
+
+  要求：
+  1. 删除残留的 `src/task_center/services/ai_workflows.py` 和 `src/task_center/services/planner_summaries.py`（保留 `services/ai_workflows/`、`services/planner_summaries/` 包及其全部子模块，行为/API 不变）。
+  2. 确认全仓 import/测试对 `task_center.services.ai_workflows` / `task_center.services.planner_summaries` 仍解析到包 `__init__.py`，无任何代码引用被删文件路径；更新 `tests/unit/test_services_split.py` 增加守卫断言旧顶层 `.py` 文件不存在（并验证包门面存在且小文件限制已覆盖 `__init__.py`）。
+  3. 文档若提到旧文件路径（例如 docs/08-development.md / ADR-007）确认准确，无需大改。
+  4. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 0.8
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

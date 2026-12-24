@@ -1,0 +1,689 @@
+{
+  "version": 1,
+  "traceId": "run-20261224231325-6f5cbb",
+  "taskId": "selfdev-20261225-s13b-remove-dead-legacy-modules",
+  "taskDir": "/tmp/opencode/night7/S13b",
+  "workspaceDir": "/home/omar/code/LikeWater/runs/run-20261224231325-6f5cbb/workspace",
+  "workspaceOrigin": {
+    "mode": "copy",
+    "workspaceDir": "/home/omar/code/LikeWater/runs/run-20261224231325-6f5cbb/workspace",
+    "sourceWorkspaceDir": "/tmp/opencode/night7/S13b/workspace",
+    "originWorkspaceDir": "/tmp/opencode/night7/S13b/workspace"
+  },
+  "modelId": "strong-a",
+  "harnessId": "execute-opencode@2",
+  "turns": 24,
+  "maxTurns": 100,
+  "messages": [
+    {
+      "role": "user",
+      "content": "SelfLoop issue #13 收尾修复：issue #13 已把 `services/ai_workflows` 与 `services/planner_summaries` 拆分为包（`services/ai_workflows/__init__.py`、`services/planner_summaries/__init__.py` 作为门面），但仓库里同时还残留旧的顶层模块文件 `src/task_center/services/ai_workflows.py`（约 1825 行）与 `src/task_center/services/planner_summaries.py`（约 1581 行），Python 实际 import 的是包，旧文件是死代码且仍显得未拆分。请清理。最多 30 轮；读必要文件后尽快动手；不要全仓 grep/读 docs/selfdev 大文件；最后统一验证。预算上限 $0.8。\n\n要求：\n1. 删除残留的 `src/task_center/services/ai_workflows.py` 和 `src/task_center/services/planner_summaries.py`（保留 `services/ai_workflows/`、`services/planner_summaries/` 包及其全部子模块，行为/API 不变）。\n2. 确认全仓 import/测试对 `task_center.services.ai_workflows` / `task_center.services.planner_summaries` 仍解析到包 `__init__.py`，无任何代码引用被删文件路径；更新 `tests/unit/test_services_split.py` 增加守卫断言旧顶层 `.py` 文件不存在（并验证包门面存在且小文件限制已覆盖 `__init__.py`）。\n3. 文档若提到旧文件路径（例如 docs/08-development.md / ADR-007）确认准确，无需大改。\n4. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。\n"
+    },
+    {
+      "role": "assistant",
+      "content": "我先检查仓库结构，以及相关文件和测试。",
+      "toolCalls": [
+        {
+          "id": "call_00_ET_4srhGqZfE3bNA909AuFs4963",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "ls -la src/task_center/services/ && ls -la src/task_center/services/ai_workflows/ src/task_center/services/planner_summaries/"
+          }
+        },
+        {
+          "id": "call_01_ET_cOr4ctDRNxEH96f5M50E3132",
+          "name": "read_file",
+          "arguments": {
+            "path": "tests/unit/test_services_split.py"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_ET_4srhGqZfE3bNA909AuFs4963",
+      "name": "run_command",
+      "content": "total 712\ndrwxrwxr-x  4 omar omar  4096 Dec 25 07:13 .\ndrwxrwxr-x 10 omar omar  4096 Dec 25 07:13 ..\n-rw-rw-r--  1 omar omar  5507 Dec 25 07:13 access.py\n-rw-rw-r--  1 omar omar  5279 Dec 25 07:13 ai_tool_audit.py\n-rw-rw-r--  1 omar omar  9523 Dec 25 07:13 ai_usage.py\ndrwxrwxr-x  2 omar omar  4096 Dec 25 07:13 ai_workflows\n-rw-rw-r--  1 omar omar 66070 Dec 25 07:13 ai_workflows.py\n-rw-rw-r--  1 omar omar 10709 Dec 25 07:13 artifacts.py\n-rw-rw-r--  1 omar omar 42861 Dec 25 07:13 assistant.py\n-rw-rw-r--  1 omar omar 15950 Dec 25 07:13 auth.py\n-rw-rw-r--  1 omar omar  2125 Dec 25 07:13 automation_jobs.py\n-rw-rw-r--  1 omar omar 15314 Dec 25 07:13 captures.py\n-rw-rw-r--  1 omar omar  7944 Dec 25 07:13 commands.py\n-rw-rw-r--  1 omar omar  4315 Dec 25 07:13 common.py\n-rw-rw-r--  1 omar omar 12173 Dec 25 07:13 delivery.py\n-rw-rw-r--  1 omar omar  6226 Dec 25 07:13 events.py\n-rw-rw-r--  1 omar omar  4082 Dec 25 07:13 fs.py\n-rw-rw-r--  1 omar omar  9821 Dec 25 07:13 health.py\n-rw-rw-r--  1 omar omar 37171 Dec 25 07:13 health_runs.py\n-rw-rw-r--  1 omar omar     0 Dec 25 07:13 __init__.py\n-rw-rw-r--  1 omar omar  6944 Dec 25 07:13 links.py\n-rw-rw-r--  1 omar omar  6785 Dec 25 07:13 period_actions.py\n-rw-rw-r--  1 omar omar 11821 Dec 25 07:13 period_home.py\n-rw-rw-r--  1 omar omar 10493 Dec 25 07:13 period_migration.py\n-rw-rw-r--  1 omar omar 27454 Dec 25 07:13 periods.py\n-rw-rw-r--  1 omar omar 32097 Dec 25 07:13 planner_metrics.py\n-rw-rw-r--  1 omar omar 21294 Dec 25 07:13 planner.py\ndrwxrwxr-x  2 omar omar  4096 Dec 25 07:13 planner_summaries\n-rw-rw-r--  1 omar omar 59159 Dec 25 07:13 planner_summaries.py\n-rw-rw-r--  1 omar omar 29697 Dec 25 07:13 requests.py\n-rw-rw-r--  1 omar omar  5863 Dec 25 07:13 results.py\n-rw-rw-r--  1 omar omar 15176 Dec 25 07:13 review_cadence.py\n-rw-rw-r--  1 omar omar  2268 Dec 25 07:13 review_health.py\n-rw-rw-r--  1 omar omar 24489 Dec 25 07:13 reviews.py\n-rw-rw-r--  1 omar omar 20509 Dec 25 07:13 rollup.py\n-rw-rw-r--  1 omar omar 14910 Dec 25 07:13 runs.py\n-rw-rw-r--  1 omar omar 11494 Dec 25 07:13 schedules.py\n-rw-rw-r--  1 omar omar  9749 Dec 25 07:13 scripts.py\n-rw-rw-r--  1 omar omar  8538 Dec 25 07:13 tasks.py\n-rw-rw-r--  1 omar omar  8570 Dec 25 07:13 uploads.py\n-rw-rw-r--  1 omar omar 34903 Dec 25 07:13 visual_render.py\n-rw-rw-r--  1 omar omar 11778 Dec 25 07:13 visuals_scenes.py\n-rw-rw-r--  1 omar omar 11680 Dec 25 07:13 weekly_visuals.py\nsrc/task_center/services/ai_workflows/:\ntotal 96\ndrwxrwxr-x 2 omar omar  4096 Dec 25 07:13 .\ndrwxrwxr-x 4 omar omar  4096 Dec 25 07:13 ..\n-rw-rw-r-- 1 omar omar  8256 Dec 25 07:13 capture.py\n-rw-rw-r-- 1 omar omar  4991 Dec 25 07:13 coach.py\n-rw-rw-r-- 1 omar omar  7327 Dec 25 07:13 _common.py\n-rw-rw-r-- 1 omar omar  2626 Dec 25 07:13 feedback.py\n-rw-rw-r-- 1 omar omar  4836 Dec 25 07:13 __init__.py\n-rw-rw-r-- 1 omar omar  7381 Dec 25 07:13 maintenance.py\n-rw-rw-r-- 1 omar omar 11342 Dec 25 07:13 plan.py\n-rw-rw-r-- 1 omar omar 10379 Dec 25 07:13 rollup_draft.py\n-rw-rw-r-- 1 omar omar 15509 Dec 25 07:13 weekly.py\n\nsrc/task_center/services/planner_summaries/:\ntotal 100\ndrwxrwxr-x 2 omar omar  4096 Dec 25 07:13 .\ndrwxrwxr-x 4 omar omar  4096 Dec 25 07:13 ..\n-rw-rw-r-- 1 omar omar 11162 Dec 25 07:13 append.py\n-rw-rw-r-- 1 omar omar  5944 Dec 25 07:13 _common.py\n-rw-rw-r-- 1 omar omar  8838 Dec 25 07:13 crud.py\n-rw-rw-r-- 1 omar omar  4496 Dec 25 07:13 health.py\n-rw-rw-r-- 1 omar omar  4644 Dec 25 07:13 __init__.py\n-rw-rw-r-- 1 omar omar 14426 Dec 25 07:13 parent.py\n-rw-rw-r-- 1 omar omar  5192 Dec 25 07:13 regenerate.py\n-rw-rw-r-- 1 omar omar  3953 Dec 25 07:13 render.py\n-rw-rw-r-- 1 omar omar  4486 Dec 25 07:13 suggestions.py\n-rw-rw-r-- 1 omar omar  6829 Dec 25 07:13 weekly.py\n\n[exit code 0]"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_01_ET_cOr4ctDRNxEH96f5M50E3132",
+      "name": "read_file",
+      "content": "\"\"\"Regression guards for the split ai_workflows / planner_summaries facades.\"\"\"\n\nfrom __future__ import annotations\n\nimport subprocess\nimport sys\nfrom pathlib import Path\n\nimport task_center.services.ai_workflows as ai_workflows\nimport task_center.services.planner_summaries as planner_summaries\n\nSERVICES = Path(__file__).resolve().parents[2] / \"src\" / \"task_center\" / \"services\"\n\nAI_WORKFLOW_API = {\n    \"DRAFT_STATUS_LABELS\",\n    \"FEEDBACK_VERDICTS\",\n    \"adopt_plan_suggestions\",\n    \"classify_captures\",\n    \"coach\",\n    \"decide_capture_suggestion\",\n    \"ensure_weekly_draft\",\n    \"generate_rollup_draft\",\n    \"ignore_suggestion\",\n    \"list_feedback\",\n    \"list_suggestions\",\n    \"maintenance_scan\",\n    \"prepare_review_draft\",\n    \"prepare_weekly_review\",\n    \"record_feedback\",\n    \"suggest_plan\",\n}\n\nPLANNER_SUMMARY_API = {\n    \"GENERATION_LABELS\",\n    \"SOURCE_LABELS\",\n    \"AI_STATUS_LABELS\",\n    \"PARENT_SYSTEM_PROMPT\",\n    \"APPEND_SYSTEM_PROMPT\",\n    \"summary_dict\",\n    \"get_summary\",\n    \"create_standalone_summary\",\n    \"owner_health_dir\",\n    \"generate_weekly_summary\",\n    \"verify_weekly_summary\",\n    \"ensure_previous_week_summary\",\n    \"summary_for_period\",\n    \"list_root_summaries\",\n    \"list_children\",\n    \"summary_detail\",\n    \"update_summary\",\n    \"delete_summary\",\n    \"default_parent_title\",\n    \"parent_plan\",\n    \"clean_ai_body\",\n    \"build_parent_content\",\n    \"create_parent_summary\",\n    \"append_plan\",\n    \"append_summary\",\n    \"clean_run_markers\",\n    \"append_health_section\",\n    \"regenerate_summary\",\n    \"build_suggestions\",\n}\n\n\ndef test_ai_workflows_facade_exposes_public_api() -> None:\n    assert set(ai_workflows.__all__) >= AI_WORKFLOW_API\n    for name in AI_WORKFLOW_API:\n        assert hasattr(ai_workflows, name), name\n\n\ndef test_planner_summaries_facade_exposes_public_api() -> None:\n    assert set(planner_summaries.__all__) >= PLANNER_SUMMARY_API\n    for name in PLANNER_SUMMARY_API:\n        assert hasattr(planner_summaries, name), name\n    # Internal helpers still reachable through the legacy module path.\n    for name in (\"_get_meta\", \"_parent_prompt\", \"_period_conflict\", \"_bucket_match\"):\n        assert hasattr(planner_summaries, name), name\n\n\ndef test_facades_are_packages_with_small_modules() -> None:\n    assert (SERVICES / \"ai_workflows\" / \"__init__.py\").is_file()\n    assert (SERVICES / \"planner_summaries\" / \"__init__.py\").is_file()\n    for package, facade_limit in ((\"ai_workflows\", 250), (\"planner_summaries\", 250)):\n        modules = sorted((SERVICES / package).glob(\"*.py\"))\n        assert len(modules) >= 6\n        for path in modules:\n            lines = len(path.read_text(encoding=\"utf-8\").splitlines())\n            limit = facade_limit if path.name == \"__init__.py\" else 500\n            assert lines < limit, (path.name, lines)\n\n\ndef test_split_submodules_import_independently_without_cycles() -> None:\n    modules = [\n        \"task_center.services.ai_workflows._common\",\n        \"task_center.services.ai_workflows.weekly\",\n        \"task_center.services.ai_workflows.coach\",\n        \"task_center.services.ai_workflows.rollup_draft\",\n        \"task_center.services.ai_workflows.capture\",\n        \"task_center.services.ai_workflows.plan\",\n        \"task_center.services.ai_workflows.maintenance\",\n        \"task_center.services.planner_summaries._common\",\n        \"task_center.services.planner_summaries.crud\",\n        \"task_center.services.planner_summaries.render\",\n        \"task_center.services.planner_summaries.weekly\",\n        \"task_center.services.planner_summaries.parent\",\n        \"task_center.services.planner_summaries.append\",\n        \"task_center.services.planner_summaries.health\",\n        \"task_center.services.planner_summaries.regenerate\",\n        \"task_center.services.planner_summaries.suggestions\",\n    ]\n    for module in modules:\n        result = subprocess.run(\n            [sys.executable, \"-c\", f\"import {module}\"],\n            capture_output=True,\n            text=True,\n            check=False,\n        )\n        assert result.returncode == 0, (module, result.stderr)\n"
+    },
+    {
+      "role": "assistant",
+      "content": "接下来确认旧文件没有被任何代码或文档引用，并检查包门面的内容。",
+      "toolCalls": [
+        {
+          "id": "call_00_kzSfq6xkuPgbJzOpTiBU8469",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "grep -rn \"ai_workflows\\.py\\|planner_summaries\\.py\" --include='*.py' --include='*.md' --include='*.toml' --include='*.yaml' --include='*.yml' --include='*.json' . | grep -v '\\.venv' | grep -v 'docs/selfdev' || true"
+          }
+        },
+        {
+          "id": "call_01_9annvy5VczrH48LQjHWu2019",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "head -30 src/task_center/services/ai_workflows/__init__.py; echo '---'; head -30 src/task_center/services/planner_summaries/__init__.py"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_kzSfq6xkuPgbJzOpTiBU8469",
+      "name": "run_command",
+      "content": "./docs/20-garmin-health.md:447:  - `src/task_center/services/planner_summaries.py`：周总结生成/重新生成接入、`append_health_section` 服务。\n./docs/plugins.md:241:| `assistant` | `plugins/assistant/` | 默认禁用（需显式启用） | 对话页 `/assistant`（历史会话/消息、工具调用、AI 生成标记、写入建议确认/忽略、删除会话）+ `POST /assistant/messages`、`POST /assistant/actions/{cid}/{aid}/{adopt,reject}`、`POST /assistant/conversations/{cid}/delete`、`/ai/audit`（本月 AI 用量看板 + AI 状态/审计/反馈页）、API `/api/v1/plugins/assistant/info`、UI nav（助手） | AI 助手插件：对话经由内核 `services/assistant.py`（owner 隔离会话、只读工具循环、写建议 pending 确认）与 `task_center.ai_gateway`；AI 工作流由 `services/ai_workflows.py` 提供，用量聚合由内核 `services/ai_usage.py` 提供；AI 未配置/关闭时页面提示并降级 |\n./docs/plugins.md:257:- **`capture`**：真实收件箱 `/capture`（筛选、创建/编辑、归档、关联周期、转证据），捕获/归档/转证据入口与 `capture.poll` JobHandler、`/api/v1/plugins/capture/info` API、导航（收件箱）。旧 `/periods/captures` 与收件箱表单共用同一捕获领域服务；AI 分类建议由 P4B 工作流（`services/ai_workflows.py` 经 AI Gateway）提供，只写建议不自动改写。禁用/卸载后核心正常，`/capture` 404/导航隐藏、`capture.poll` 撤销。\n./docs/plugins.md:258:- **`assistant`**：`/assistant` 对话页（issue #20 part B：AI 状态提示、历史会话列表/新建/删除、消息与「AI 生成」元数据、工具调用列表、写入建议确认/忽略、输入表单；会话按 owner 隔离存于 `<data_dir>/spaces/<owner_id>/assistant/`）、对话/采纳/拒绝/删除 POST 路由（登录 + 全局 CSRF + owner 隔离）、`/ai/audit` 页面（顶部「本月 AI 用量」区块：月份选择、调用次数/tokens/花费/剩余预算与告警、按 profile/model 拆分、无调用空态；下方为 AI 状态/审计/反馈与 `POST /ai/feedback`）与 `/api/v1/plugins/assistant/info` API、导航（助手）。对话经由内核 `services/assistant.py`（`run_turn` 只读工具循环、写建议 pending 不自动执行）与 `task_center.ai_gateway`，AI 工作流由 `services/ai_workflows.py` 提供，用量聚合由内核 `services/ai_usage.py`（API `GET /api/v1/ai/usage`、CLI `ai usage`）提供；AI 未配置/缺 key/关闭时页面提示并给出清晰错误（不 500）。禁用/卸载后核心正常，相关页面 404/导航隐藏（内核 `/api/v1/ai/usage` 仍可用）。\n./docs/migration-strategy.md:39:- P1：解耦不改行为——`services/planner_summaries.py` 对 `services.health`、`planner_metrics`（间接 health）、`ai` 的直接 import 改为 `ReviewSectionProvider` 贡献点；`services/planner.py` 不再依赖 `planner_metrics`（改为 provider）；`health_runs` 回写卡片改为贡献点/事件；调度器接入 `JobHandler`；加 import 扫描架构测试与“无 Garmin/visuals 插件也能启动”测试。**无数据迁移**，schema 仍 v5，URL/CLI/配置不变。\n./docs/task-center-overview.md:162:| `planner_summaries.py` | 周总结自动生成（上一周首次访问）、手动创建、树形父子总结、连续区间父总结、追加合并、AI 汇总/规则回退 |\n./docs/adr/ADR-002-plugin-spi-and-contributions.md:106:- 周总结 `services/planner_summaries.py` 不再直接依赖 `services.health`，只通过 `review_sections` 收集区块；无 provider（例如 `clear_review_section_providers()`）时优雅降级，仍生成 `## 本周数据` 但不含健康/跑步行。provider 抛异常时记录日志并跳过，不拖垮周总结。\n./docs/adr/ADR-002-plugin-spi-and-contributions.md:146:- `plugins/capture/`（默认启用，P3A/P3B 已落地真实实现）：真实收件箱页面 `/capture`、导航（收件箱）、API `/api/v1/plugins/capture/info`、`capture.poll` JobHandler；提供捕获 CRUD/归档/关联周期/转证据入口（页面路由 `plugins/capture/pages.py`），领域服务 `services/captures.py` 等保留在 core。AI 分类建议由 P4B 工作流（`services/ai_workflows.py`，经 AI Gateway）提供，只写建议不自动改写。\n./docs/adr/ADR-002-plugin-spi-and-contributions.md:147:- `plugins/assistant/`（默认启用，P4A/P4B 已落地真实实现）：`/assistant` 说明页、`/ai/audit` AI 状态/审计/反馈页（含 `POST /ai/feedback`）、只读 `/api/v1/plugins/assistant/info`、导航（助手）。AI Gateway（`task_center.ai_gateway`）与 AI 工作流（`services/ai_workflows.py`）由内核提供，插件页面只读展示/记录反馈，不直接调用真实 AI。\n./docs/adr/ADR-003-boundary-decisions-and-rollup.md:103:- 父复盘草稿（P3A 规则拼接逻辑保留；P4B 已接入 `services/ai_workflows.py` 的 `generate_rollup_draft`）：只聚合已确认子复盘；AI 草稿经 AI Gateway 生成并独立保存，不覆盖人工内容（AI 内容写入空的人工字段并始终记录在 `reviews.ai_meta`（`ai_fields`/`ai_source`/`ai_generated`/`rollup.sources`））；无 AI 或 AI 失败/关闭时保留 P3A 规则拼接降级（`fallback=true`）；父复盘已 `confirmed` 时 `regenerate` 不自动修改（返回 `reason=parent_confirmed`）；`ai_meta.rollup.sources` 记录每个子复盘的 `updated_at/status`，子复盘变化即 `stale=True`，重新生成刷新。\n./docs/adr/ADR-001-domain-boundaries.md:14:结果是个人逻辑横穿核心：`services/planner_summaries.py` 直接 `import` 了 `task_center.ai`、`task_center.services.health`、`task_center.services.planner_metrics`（后者又 import `health`）；`services/planner.py` 依赖 `planner_metrics`；`health_runs` 直接写周计划卡片；配置、页面、CLI 把 `[health]`、`[visuals]`、`health` 命令做成一等入口。每加一个个人功能都要同时改模型、services、路由、模板、导航、CLI、配置，开源时也无法按需裁剪。\n./docs/adr/ADR-007-ai-gateway-and-workflows.md:9:SelfLoop 把 AI 作为可选但默认开启的引擎接入「意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」闭环（决定 D4）。P1/P3A 之前，AI 调用散落在 `services/planner_summaries.py` / `ai.py` 中，没有统一 profile、预算、提示词版本、工具权限、结构化降级与调用审计。P4A 需要把这些能力收敛为内核服务 `task_center.ai_gateway`，P4B 在其上实现 AI 原生工作流，同时保证**人写字段不被 AI 静默改写**、外部内容按不可信输入处理、无 key/关闭时优雅降级。\n./docs/planning/task-center-overview.md:162:| `planner_summaries.py` | 周总结自动生成（上一周首次访问）、手动创建、树形父子总结、连续区间父总结、追加合并、AI 汇总/规则回退 |\n./docs/planning/selfloop-baseline-checklist.md:14:| `services/planner_summaries.py` 是否直接引用 health / visuals / ai | 假设存在 | 实际（按文件 import 核对）：直接 `from task_center.ai import AiError, ParentSummaryAI`；`from task_center.services import health`；`from task_center.services.planner_metrics import (...)` 且 `planner_metrics.py` 自身 `from task_center.services import health`；`from task_center.services.planner import (...)`。**未直接 import visuals/weekly_visuals**。此外：`services/planner.py` import `planner_metrics`（`planner_metrics.resolve_week_metrics`、`render_week_data_section`，接收 `health_data` 参数）；`services/health_runs.py` import `planner` 并直接写 `PlannerEntry`（机器块回写）；`api/app.py` import `ai.build_parent_ai`；`services/weekly_visuals.py` import `planner, planner_metrics`；`cli/main.py` 引用 health/planner 等 | P1 改动范围：把 `planner_summaries` 对 `health`、`planner_metrics`（间接 health）、`ai` 的直接依赖改为 `ReviewSectionProvider` 贡献点；`health_runs` 写卡片改为贡献点/事件；`weekly_visuals` 读指标改为 provider；架构测试断言 `planner_summaries` 不 import health/visuals/planner_metrics |\n./docs/plannin\n[exit code 0]\n[output truncated to 8192 bytes]"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_01_9annvy5VczrH48LQjHWu2019",
+      "name": "run_command",
+      "content": "\"\"\"AI-native workflows (P4B): weekly prep, coach, rollup, capture, plan, maintenance.\n\nThis module is the import facade for the split workflow submodules. Callers\ncontinue to use ``from task_center.services import ai_workflows`` and access\nthe public functions/constants below unchanged.\n\nAll workflows call the P4A :class:`~task_center.ai_gateway.AIGateway` and keep\nhuman fields protected:\n\n* Weekly review preparation stores an independent ``ai_draft`` under\n  ``review.ai_meta`` and never touches ``intent``/``input_summary``/\n  ``output_text``/``change_did``/``change_self``/``next_steps``.  Human\n  adoption is an explicit action.\n* Output coaching stores the conversation in ``review.ai_meta['coach_messages']``\n  and never writes ``output_text``.\n* Rollup drafts only aggregate confirmed child reviews and store coverage/gaps\n  alongside the independent draft; a confirmed parent is never overwritten.\n* Capture classification only records suggestions in ``capture.meta`` and never\n  archives/deletes/merges captures.\n* Plan suggestions are stored in ``ai_suggestions`` and only become\n  ``PlanItem`` rows after an explicit human adopt call.\n* Maintenance scans are advisory only and never mutate/delete data.\n\nEvery AI call carries ``ai_generated`` metadata (prompt id/version, model,\nprovider, created_at, source_ids, usage/cost, invocation id) and is audited by\nthe gateway in ``ai_invocations``.  When AI is disabled/unavailable/failing the\nworkflows degrade: prepare/rollup fall back to rule drafts, others return a\nstructured disabled/unavailable result without blocking manual flows.\n\nExternal content (captures / links / uploads) is passed to the ContextBuilder\n---\n\"\"\"Weekly summaries, parent summaries, and AI-assisted aggregation.\n\nImport facade for the split ``planner_summaries`` package. Existing callers\nkeep importing ``task_center.services.planner_summaries`` and access the same\npublic functions/constants; internal helpers are re-exported for tests.\n\"\"\"\n\nfrom __future__ import annotations\n\nfrom task_center.services.planner_summaries._common import (\n    AI_STATUS_LABELS,\n    APPEND_SYSTEM_PROMPT,\n    GENERATION_LABELS,\n    PARENT_SYSTEM_PROMPT,\n    SOURCE_LABELS,\n    get_summary,\n    owner_health_dir,\n    summary_dict,\n)\nfrom task_center.services.planner_summaries._common import (\n    _get_meta as _get_meta,\n)\nfrom task_center.services.planner_summaries._common import (\n    _health_weekly_dir as _health_weekly_dir,\n)\nfrom task_center.services.planner_summaries._common import (\n    _period_conflict as _period_conflict,\n)\nfrom task_center.services.planner_summaries._common import (\n    _set_meta as _set_meta,\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_wVC4tHBT0w3oUJ9iJSI57691",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "sed -n 435,455p docs/20-garmin-health.md; echo '==='; sed -n 1,40p docs/adr/ADR-007-ai-gateway-and-workflows.md; echo '==='; grep -n \"ai_workflows\\|planner_summaries\" docs/08-development.md | head -30"
+          }
+        },
+        {
+          "id": "call_01_ellOyRumhJYLinwWToLv2304",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "grep -rn \"500\\|small.*file\\|小文件\\|__init__.py\" tests/unit/*.py tests/*.py 2>/dev/null | grep -iv \"http\\|json\\|status\\|500)\" | head -40"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_wVC4tHBT0w3oUJ9iJSI57691",
+      "name": "run_command",
+      "content": "- fixture 使用自造的脱敏样例，不提交真实个人 ID 或健康数据；训练 fixture 用两个假 `deviceId` 覆盖「主设备优先」和「最大设备兜底」。\n- 睡眠 fixture 的 `dailySleepDTO.sleepScores` 为 `null`，HRV fixture 为 JSON `null`，与实测旧款 Forerunner / 中国区账号一致。\n\n## 7. 依赖与目录\n\n- 运行时依赖：`garth>=0.5,<0.6`（当前锁定 `0.5.21`，通过 `uv add 'garth>=0.5,<0.6'` 加入并写入 `uv.lock`）；`garth` 自带 `requests` HTTP 客户端。固定 0.5.x 是为了避开 0.8.x 引入的 logfire/OpenTelemetry 依赖及其 pytest 插件冲突，本脚本不加载遥测。\n- 配置：`[health] data_dir = \"var/health\"`；环境变量 `TASK_CENTER_HEALTH_DIR` 覆盖。周总结读取 `<data_dir>/weekly/<ISO周>.json`。\n- 代码：\n  - `scripts/health/fetch_garmin.py`：CLI、日期/ISO 周、按天/按周输出与汇总。\n  - `scripts/health/garmin_client.py`：token、端点 URL、请求、归一化、设备选择、fixture 读取。\n  - `scripts/health/fetch_prev_week.py`：计算上一完整 ISO 周、调用取数、写文件日志。\n  - `src/task_center/services/health.py`：读取周健康文件、渲染「本周数据」健康行和追加小节、父总结剥离。\n  - `src/task_center/services/planner_summaries.py`：周总结生成/重新生成接入、`append_health_section` 服务。\n  - `src/task_center/cli/main.py`：`task-center health append` 与 `register-fetch-task`。\n  - `scripts/health/__init__.py`：包标记。\n- 测试：`tests/unit/test_garmin_health.py`（取数/归一化/切片）、`tests/unit/test_health.py`（周总结接入/追加/定时注册）、fixture 放 `tests/unit/fixtures/garmin_health/`。\n\n## 8. 测试要点\n\n- 端点 URL 与查询参数（含 displayName URL 编码、日期区间、`nonSleepBufferMinutes=60`）。\n- 四类响应的归一化：真实训练状态结构、主设备/最大 deviceId 选择、load band、缺字段、`null` 响应。\n===\n# ADR-007：AI Gateway 与 AI 原生工作流\n\n- 状态：已接受并落地（P4A + P4B）\n- 日期：2026-12-22\n- 相关：[ADR-001](ADR-001-domain-boundaries.md)、[ADR-002](ADR-002-plugin-spi-and-contributions.md)、[ADR-003](ADR-003-boundary-decisions-and-rollup.md)、[ADR-005](ADR-005-identity-auth-and-agent-spaces.md)、[docs/ai-gateway.md](../ai-gateway.md)、[PRIVACY.md](../../PRIVACY.md)、[SECURITY.md](../../SECURITY.md)\n\n## 1. 背景\n\nSelfLoop 把 AI 作为可选但默认开启的引擎接入「意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」闭环（决定 D4）。P1/P3A 之前，AI 调用散落在 `services/planner_summaries.py` / `ai.py` 中，没有统一 profile、预算、提示词版本、工具权限、结构化降级与调用审计。P4A 需要把这些能力收敛为内核服务 `task_center.ai_gateway`，P4B 在其上实现 AI 原生工作流，同时保证**人写字段不被 AI 静默改写**、外部内容按不可信输入处理、无 key/关闭时优雅降级。\n\n## 2. 决策\n\n### 2.1 内核分层与模块\n\n| 模块 | 职责 |\n| --- | --- |\n| `task_center.ai_gateway` | `AIGateway`：profile 路由、prompt 渲染、context 合并、预算/限流/重试/超时、结构化结果 `AIResult`、工具执行、审计写入与查询 |\n| `task_center.ai_provider` | `AIProvider` 协议、`OpenAICompatibleProvider`（stdlib `urllib`，可注入 transport）、`MockProvider`（`provider=\"mock\"`，离线/测试）、token/费用估算 |\n| `task_center.prompt_registry` | `PromptRegistry`：带 `id`/`version` 的提示词模板（内置 6 个：`review.draft`、`review.coach`、`rollup.draft`、`capture.classify`、`plan.suggest`、`maintenance.scan`），支持插件 `register_prompt` 与版本化 |\n| `task_center.tool_registry` | `ToolRegistry`：JSON schema 校验 + `read`/`write` 权限 + `requires_confirmation` + 审计；内置只读工具 `list_periods`、`get_review`、`get_captures` |\n| `task_center.context_builder` | `ContextBuilder`：最小必要、带来源引用、按信任级别（`facts`/`user_text`/`ai_generated`/`untrusted`）标记；untrusted 包裹隔离并清洗控制字符/嵌入分隔符；对抗性脱敏（sk-/Bearer/密码等）；超预算按优先级丢弃并记录 `truncated`/`dropped` |\n| `task_center.ai_schema` | 结构化输出 JSON schema 校验（`response_schema`），不合规可回退 |\n| `task_center.services.ai_workflows` | P4B 工作流：周复盘预备、陪练、上卷草稿、捕获分类、计划建议、维护扫描、反馈（issue #13 起为实现兼容门面的包：`weekly`/`coach`/`rollup_draft`/`capture`/`plan`/`maintenance`/`feedback`/`_common`，原 import 路径不变） |\n\n配置只含 provider/profile 名称与环境变量名（`api_key_env`、可选 `base_url_env`），**不保存任何密钥**。\n\n**设置中心「模型」Tab（issue #5）**：admin-only `/settings/models` 可查看状态（`disabled/unconfigured/missing_key/ready`、默认 profile、key 是否可用、启用/预算/限流）并编辑全局设置与 profiles（provider/base_url/model/api_key_env/timeout/max tokens/temperature/retries/单价/预算；名称 `[A-Za-z0-9_-]+`；内置 `default` 不可删，当前默认 profile 先切换默认再删）。保存写入 `<data_dir>/ai-config.json`（原子写；只含非密钥字段与 `api_key_env` 名称），并**热生效**：更新 `app.state.tc.config.ai`、运行中 AI Gateway，`/api/v1/ai/status`、`/api/v1/ai/profiles`、`/settings/models` 立即反映，无需重启。优先级 **`ai-config.json` > `task-center.toml [ai]`**（state `profiles` 为完整快照，可删除 TOML profile），**环境变量（`TASK_CENTER_AI_ENABLED=false` 应急开关 / `TASK_CENTER_AI_MODEL` 等覆盖）仍最高优先**；密钥只从环境变量读取，不落盘、不回显；损坏/非 dict 的 `ai-config.json` 容忍并回退 TOML。启用 AI 时 openai profile 的 model 非空、base_url 为 http(s)、api_key_env 非空；校验失败 400 且不写盘/不改运行配置。\n\n### 2.2 Provider 与 Profile\n\n- `AIGateway.invoke(prompt_id, variables, *, context, profile, profile_override, tools, response_schema, owner_id, actor_id, db, fallback, confirm, ...)` 返回结构化 `AIResult`，**不因预期失败抛异常**；`status ∈ {ok, error, disabled, unavailable, fallback}`，附带 `error_kind`、`prompt_id/prompt_version`、`profile/provider/model`、usage/费用估算、`source_ids/refs`、`audit_id`、`ai_generated` 元数据。\n- `[ai]` 旧字段继续兼容并作为 `default` profile 的基底；`[ai.profiles.<name>]` 可覆盖 `provider/base_url/base_url_env/model/api_key_env/timeout_seconds/max_output_tokens/temperature/input_cost_per_1k/output_cost_per_1k/budget_usd/max_retries`；`default_profile` 指向默认 profile。未知 profile 返回结构化 `error_kind=unknown_profile`。\n- provider：`openai`（OpenAI-compatible `/chat/completions`）与 `mock`（测试/离线，无需 key、不访问网络）。测试通过注入 mock provider/transport 或 `provider=\"mock\"`，**从不发起真实网络调用**。\n\n### 2.3 审计、预算与限流\n\n- 每次调用写入 `ai_invocations`（owner 维度）：`prompt_id/version`、`profile/provider/model`、`status/error_kind/error`、`input_tokens/output_tokens/cost_usd`、`latency_ms`、`source_refs`、`actor_id`、`created_at`。**不存储原始 prompt/response 文本**；审计仅供 owner 查询与删除（`task-center ai invocations`、`ai purge --yes`、`GET/DELETE /api/v1/ai/invocations`、`/ai/audit` 页面）。\n- 预算：按 owner 累计已花费（`ok`/`fallback` 记录）对比 `[ai].budget_usd` 或 profile `budget_usd`（0 = 不限制），调用前按输入估算 + `max_output_tokens` 预留判断，超限返回 `error_kind=budget_exceeded` 且不调用 provider。\n- 限流：按 owner 每分钟计数（`rate_limit_per_minute`，0 = 不限制），超限返回 `error_kind=rate_limited`。\n- 重试/超时：`max_retries` 仅对可重试 provider 错误；`timeout_seconds` 包裹调用；超时/网络/解析错误均结构化返回，可通过 `fallback` 参数回退。\n===\n94:为避免单文件过大、职责�\n[exit code 0]\n[output truncated to 8192 bytes]"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_01_ellOyRumhJYLinwWToLv2304",
+      "name": "run_command",
+      "content": "tests/unit/test_ai_provider.py:229:        (500, ERROR_SERVER),\ntests/unit/test_architecture_guards.py:32:    paths = [package / \"__init__.py\", *sorted(package.glob(\"*.py\"))]\ntests/unit/test_assistant_service.py:187:    assert len(history) <= assistant.MAX_HISTORY_CHARS + 500\ntests/unit/test_context_builder.py:115:    big = _source(\"f1\", \"X\" * 5000, TRUST_FACTS)\ntests/unit/test_garmin_health.py:198:    assert entry[\"weeklyTrainingLoad\"] == 500\ntests/unit/test_garmin_health.py:222:        \"weekly_load\": 500,\ntests/unit/test_health.py:79:            \"load_tunnel_max\": 500,\ntests/unit/test_health.py:125:        \"- 训练负荷: 1801（合适区间 200-500）\",\ntests/unit/test_health.py:194:        \"- 训练负荷: 1801（区间 200-500）\\n\"\ntests/unit/test_health.py:204:        \"- 训练负荷: 1801（区间 200-500）\\n\"\ntests/unit/test_health.py:275:    assert \"- 训练负荷: 1801（合适区间 200-500）\" in content\ntests/unit/test_plugin_runtime.py:584:        \"load_tunnel_max\": 500,\ntests/unit/test_review_sections.py:60:            \"load_tunnel_max\": 500,\ntests/unit/test_services_split.py:82:    assert (SERVICES / \"ai_workflows\" / \"__init__.py\").is_file()\ntests/unit/test_services_split.py:83:    assert (SERVICES / \"planner_summaries\" / \"__init__.py\").is_file()\ntests/unit/test_services_split.py:89:            limit = facade_limit if path.name == \"__init__.py\" else 500\ntests/unit/test_summary.py:52:        duration_ms=5000,\ntests/unit/test_tech_radar_ai.py:76:    assert body[\"max_tokens\"] == 500\ntests/unit/test_tech_radar_report.py:53:                score=500,\ntests/unit/test_tech_radar_report.py:230:        score=500,\ntests/unit/test_tech_radar_sources.py:120:    payload = {\"Code\": 500, \"Success\": False, \"Message\": \"upstream error\"}\ntests/unit/test_tech_radar_wallstreetcn.py:73:    payload = {\"code\": 50000, \"message\": \"榜单服务不可用\"}\ntests/unit/test_uploads.py:68:        uploads.save_markdown(small, filename=\"big.md\", data=b\"x\" * 2048)\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_yyJe8QC5LC3gk0it7E1X8399",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "wc -l src/task_center/services/ai_workflows/__init__.py src/task_center/services/planner_summaries/__init__.py; echo '==='; sed -n 85,115p docs/08-development.md; echo '==='; grep -n \"planner_summaries\\|ai_workflows\" docs/adr/ADR-007-ai-gateway-and-workflows.md"
+          }
+        },
+        {
+          "id": "call_01_KyM0wErDt9qJAFOI4MMJ7001",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "sed -n 1,60p tests/unit/test_architecture_guards.py"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_yyJe8QC5LC3gk0it7E1X8399",
+      "name": "run_command",
+      "content": " 136 src/task_center/services/ai_workflows/__init__.py\n 155 src/task_center/services/planner_summaries/__init__.py\n 291 total\n===\n- `storage` 只负责持久化，不包含业务判断。\n- `services` 编排用例与事务；Web/CLI 不直接调用仓储层。\n- `executor` 只负责「执行已入队的运行」，不决定是否创建运行。\n- `web` 只做渲染和交互，不包含业务规则；所有写操作走 API/services。\n- API schema 与领域模型分离；不要把 SQLAlchemy 模型直接返回给客户端。\n- v0.2.0 启动 `scheduler`；v0.2.1 新增 links/artifacts；v0.2.2 新增 `services/results.py`、`services/uploads.py` 和安全模式路径白名单；v0.3.0 新增定时成功策略（schema v4）；`manifests`/`triggers` 仍未实现，可暂不存在。\n\n### 3.1 大服务拆分与兼容门面（issue #13）\n\n为避免单文件过大、职责混杂，两个核心服务已按工作流/职责拆分为包，并保留原模块路径作为 **import 门面**（现有 `from task_center.services import ...` / `services.ai_workflows` / `services.planner_summaries` 调用与测试 mock 路径不变，URL/API/行为不变）：\n\n- `services/ai_workflows/`：`__init__.py` 门面 re-export 原公共 API 及测试用到的内部辅助；`_common.py`（常量、owner 校验、草稿字段解析、AI 草稿载荷、建议序列化等共享辅助）；`weekly.py`（周复盘预备）；`coach.py`（输出陪练）；`rollup_draft.py`（上卷草稿）；`capture.py`（捕获分类/建议决策）；`plan.py`（计划建议/列表/采纳/忽略）；`maintenance.py`（维护扫描）；`feedback.py`（AI 反馈）。\n- `services/planner_summaries/`：`__init__.py` 门面；`_common.py`（标签常量、prompt、元数据与 `summary_dict`/`get_summary` 等）；`crud.py`（总结 CRUD/列表/详情/周期查询）；`weekly.py`（周总结生成/校验/自动补全）；`parent.py`（父总结规划与创建）；`append.py`（追加到父总结）；`render.py`（正文渲染与 prompt 辅助）；`health.py`（健康段落追加与跑步标记清理）；`regenerate.py`（重新生成）；`suggestions.py`（父总结建议）。\n\n约定：子模块单向依赖 `_common`/`crud`/`render` 等基础模块，禁止反向 import 门面以避免循环；新增工作流放对应子模块并从门面导出；`tests/unit/test_architecture_guards.py`（health/visuals 隔离）与 `tests/unit/test_services_split.py`（门面 API、子模块独立导入、文件规模）提供守卫。\n\n其余 >500 行服务（`health_runs`、`planner_metrics`、`requests`、`periods`、`reviews`、`planner`、`rollup`）本次**不强制拆分**：它们职责相对单一或调用面广，拆分收益低于回归风险；后续可按同一「包 + 门面」模式逐个迁移，优先拆出纯渲染/校验辅助。\n\n## 4. 编码规范\n\n### 4.1 Python\n\n- 目标 Python 3.11；使用 `from __future__ import annotations`（如需）与内置泛型。\n- 所有公开函数/方法必须有类型标注；避免 `Any`，必要时说明原因。\n- 数据模型优先使用 `@dataclass(frozen=True)` 或 Pydantic；领域枚举使用 `StrEnum`。\n- I/O 一律异步（数据库、HTTP、子进程）；纯计算保持同步。\n- 禁止在事件循环中执行阻塞文件 I/O、`time.sleep`、同步 HTTP、`subprocess.run`。\n- `scripts/` 是独立同步 CLI，不进入服务进程，允许使用同步 HTTP/SQLite/文件 I/O；不得被 `src/task_center/` 导入。\n- 捕获异常时只捕获预期类型；不要用裸 `except` 吞掉 `CancelledError`。\n- 路径使用 `pathlib.Path`；时间使用带时区的 `datetime`，禁止 naive datetime 进入存储层。\n- 日志使用 `logging.getLogger(__name__)`，不要 `print`（CLI 用户输出除外）。\n===\n9:SelfLoop 把 AI 作为可选但默认开启的引擎接入「意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」闭环（决定 D4）。P1/P3A 之前，AI 调用散落在 `services/planner_summaries.py` / `ai.py` 中，没有统一 profile、预算、提示词版本、工具权限、结构化降级与调用审计。P4A 需要把这些能力收敛为内核服务 `task_center.ai_gateway`，P4B 在其上实现 AI 原生工作流，同时保证**人写字段不被 AI 静默改写**、外部内容按不可信输入处理、无 key/关闭时优雅降级。\n23:| `task_center.services.ai_workflows` | P4B 工作流：周复盘预备、陪练、上卷草稿、捕获分类、计划建议、维护扫描、反馈（issue #13 起为实现兼容门面的包：`weekly`/`coach`/`rollup_draft`/`capture`/`plan`/`maintenance`/`feedback`/`_common`，原 import 路径不变） |\n\n[exit code 0]"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_01_KyM0wErDt9qJAFOI4MMJ7001",
+      "name": "run_command",
+      "content": "\"\"\"Architecture guards for the P1 review-section SPI seam.\"\"\"\n\nfrom __future__ import annotations\n\nimport ast\nimport importlib\nimport subprocess\nimport sys\nfrom pathlib import Path\n\nfrom task_center import review_sections\n\nSRC = Path(__file__).resolve().parents[2] / \"src\" / \"task_center\"\n\n\ndef _imported_modules(path: Path) -> set[str]:\n    tree = ast.parse(path.read_text(encoding=\"utf-8\"))\n    modules: set[str] = set()\n    for node in ast.walk(tree):\n        if isinstance(node, ast.Import):\n            for alias in node.names:\n                modules.add(alias.name)\n        elif isinstance(node, ast.ImportFrom) and node.module:\n            modules.add(node.module)\n            for alias in node.names:\n                modules.add(f\"{node.module}.{alias.name}\")\n    return modules\n\n\ndef test_planner_summaries_does_not_import_health_or_visuals() -> None:\n    package = SRC / \"services\" / \"planner_summaries\"\n    paths = [package / \"__init__.py\", *sorted(package.glob(\"*.py\"))]\n    forbidden = (\n        \"task_center.services.health\",\n        \"task_center.services.visuals_scenes\",\n        \"task_center.services.weekly_visuals\",\n    )\n    for path in paths:\n        modules = _imported_modules(path)\n        for module in forbidden:\n            assert module not in modules, (path.name, module)\n            assert not any(item.startswith(f\"{module}.\") for item in modules), path.name\n        # The health provider module itself is only used lazily in the health\n        # append helper, never as a top-level dependency.\n        tree = ast.parse(path.read_text(encoding=\"utf-8\"))\n        top_level = [node for node in tree.body if isinstance(node, ast.Import | ast.ImportFrom)]\n        for node in top_level:\n            names = (\n                [alias.name for alias in node.names]\n                if isinstance(node, ast.Import)\n                else [node.module or \"\", *(f\"{node.module}.{a.name}\" for a in node.names)]\n            )\n            assert \"task_center.services.health\" not in names\n            assert \"task_center.services.review_health\" not in names\n\n\ndef test_review_sections_imports_without_cycles() -> None:\n    result = subprocess.run(\n        [sys.executable, \"-c\", \"import task_center.review_sections\"],\n        capture_output=True,\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_D23JhhZeogufrD2dX0uQ8956",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "grep -rn \"services/ai_workflows\\|services/planner_summaries\" docs --include='*.md' | grep -v 'docs/selfdev' | grep -v 'docs/planning' | head -30; echo '==='; grep -rn \"ai_workflows\\|planner_summaries\" tests --include='*.py' | grep -v test_services_split | head -20"
+          }
+        },
+        {
+          "id": "call_01_lksEdTAPhA764CxSObOp1529",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "grep -rn \"ai_workflows\\|planner_summaries\" src scripts --include='*.py' | grep -v \"services/ai_workflows\\.py\\|services/planner_summaries\\.py\" | head -20"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_D23JhhZeogufrD2dX0uQ8956",
+      "name": "run_command",
+      "content": "docs/20-garmin-health.md:447:  - `src/task_center/services/planner_summaries.py`：周总结生成/重新生成接入、`append_health_section` 服务。\ndocs/plugins.md:241:| `assistant` | `plugins/assistant/` | 默认禁用（需显式启用） | 对话页 `/assistant`（历史会话/消息、工具调用、AI 生成标记、写入建议确认/忽略、删除会话）+ `POST /assistant/messages`、`POST /assistant/actions/{cid}/{aid}/{adopt,reject}`、`POST /assistant/conversations/{cid}/delete`、`/ai/audit`（本月 AI 用量看板 + AI 状态/审计/反馈页）、API `/api/v1/plugins/assistant/info`、UI nav（助手） | AI 助手插件：对话经由内核 `services/assistant.py`（owner 隔离会话、只读工具循环、写建议 pending 确认）与 `task_center.ai_gateway`；AI 工作流由 `services/ai_workflows.py` 提供，用量聚合由内核 `services/ai_usage.py` 提供；AI 未配置/关闭时页面提示并降级 |\ndocs/plugins.md:257:- **`capture`**：真实收件箱 `/capture`（筛选、创建/编辑、归档、关联周期、转证据），捕获/归档/转证据入口与 `capture.poll` JobHandler、`/api/v1/plugins/capture/info` API、导航（收件箱）。旧 `/periods/captures` 与收件箱表单共用同一捕获领域服务；AI 分类建议由 P4B 工作流（`services/ai_workflows.py` 经 AI Gateway）提供，只写建议不自动改写。禁用/卸载后核心正常，`/capture` 404/导航隐藏、`capture.poll` 撤销。\ndocs/plugins.md:258:- **`assistant`**：`/assistant` 对话页（issue #20 part B：AI 状态提示、历史会话列表/新建/删除、消息与「AI 生成」元数据、工具调用列表、写入建议确认/忽略、输入表单；会话按 owner 隔离存于 `<data_dir>/spaces/<owner_id>/assistant/`）、对话/采纳/拒绝/删除 POST 路由（登录 + 全局 CSRF + owner 隔离）、`/ai/audit` 页面（顶部「本月 AI 用量」区块：月份选择、调用次数/tokens/花费/剩余预算与告警、按 profile/model 拆分、无调用空态；下方为 AI 状态/审计/反馈与 `POST /ai/feedback`）与 `/api/v1/plugins/assistant/info` API、导航（助手）。对话经由内核 `services/assistant.py`（`run_turn` 只读工具循环、写建议 pending 不自动执行）与 `task_center.ai_gateway`，AI 工作流由 `services/ai_workflows.py` 提供，用量聚合由内核 `services/ai_usage.py`（API `GET /api/v1/ai/usage`、CLI `ai usage`）提供；AI 未配置/缺 key/关闭时页面提示并给出清晰错误（不 500）。禁用/卸载后核心正常，相关页面 404/导航隐藏（内核 `/api/v1/ai/usage` 仍可用）。\ndocs/08-development.md:96:- `services/ai_workflows/`：`__init__.py` 门面 re-export 原公共 API 及测试用到的内部辅助；`_common.py`（常量、owner 校验、草稿字段解析、AI 草稿载荷、建议序列化等共享辅助）；`weekly.py`（周复盘预备）；`coach.py`（输出陪练）；`rollup_draft.py`（上卷草稿）；`capture.py`（捕获分类/建议决策）；`plan.py`（计划建议/列表/采纳/忽略）；`maintenance.py`（维护扫描）；`feedback.py`（AI 反馈）。\ndocs/08-development.md:97:- `services/planner_summaries/`：`__init__.py` 门面；`_common.py`（标签常量、prompt、元数据与 `summary_dict`/`get_summary` 等）；`crud.py`（总结 CRUD/列表/详情/周期查询）；`weekly.py`（周总结生成/校验/自动补全）；`parent.py`（父总结规划与创建）；`append.py`（追加到父总结）；`render.py`（正文渲染与 prompt 辅助）；`health.py`（健康段落追加与跑步标记清理）；`regenerate.py`（重新生成）；`suggestions.py`（父总结建议）。\ndocs/migration-strategy.md:39:- P1：解耦不改行为——`services/planner_summaries.py` 对 `services.health`、`planner_metrics`（间接 health）、`ai` 的直接 import 改为 `ReviewSectionProvider` 贡献点；`services/planner.py` 不再依赖 `planner_metrics`（改为 provider）；`health_runs` 回写卡片改为贡献点/事件；调度器接入 `JobHandler`；加 import 扫描架构测试与“无 Garmin/visuals 插件也能启动”测试。**无数据迁移**，schema 仍 v5，URL/CLI/配置不变。\ndocs/adr/ADR-002-plugin-spi-and-contributions.md:106:- 周总结 `services/planner_summaries.py` 不再直接依赖 `services.health`，只通过 `review_sections` 收集区块；无 provider（例如 `clear_review_section_providers()`）时优雅降级，仍生成 `## 本周数据` 但不含健康/跑步行。provider 抛异常时记录日志并跳过，不拖垮周总结。\ndocs/adr/ADR-002-plugin-spi-and-contributions.md:146:- `plugins/capture/`（默认启用，P3A/P3B 已落地真实实现）：真实收件箱页面 `/capture`、导航（收件箱）、API `/api/v1/plugins/capture/info`、`capture.poll` JobHandler；提供捕获 CRUD/归档/关联周期/转证据入口（页面路由 `plugins/capture/pages.py`），领域服务 `services/captures.py` 等保留在 core。AI 分类建议由 P4B 工作流（`services/ai_workflows.py`，经 AI Gateway）提供，只写建议不自动改写。\ndocs/adr/ADR-002-plugin-spi-and-contributions.md:147:- `plugins/assistant/`（默认启用，P4A/P4B 已落地真实实现）：`/assistant` 说明页、`/ai/audit` AI 状态/审计/反馈页（含 `POST /ai/feedback`）、只读 `/api/v1/plugins/assistant/info`、导航（助手）。AI Gateway（`task_center.ai_gateway`）与 AI 工作流（`services/ai_workflows.py`）由内核提供，插件页面只读展示/记录反馈，不直接调用真实 AI。\ndocs/adr/ADR-003-boundary-decisions-and-rollup.md:103:- 父复盘草稿（P3A 规则拼接逻辑保留；P4B 已接入 `services/ai_workflows.py` 的 `generate_rollup_draft`）：只聚合已确认子复盘；AI 草稿经 AI Gateway 生成并独立保存，不覆盖人工内容（AI 内容写入空的人工字段并始终记录在 `reviews.ai_meta`（`ai_fields`/`ai_source`/`ai_generated`/`rollup.sources`））；无 AI 或 AI 失败/关闭时保留 P3A 规则拼接降级（`fallback=true`）；父复盘已 `confirmed` 时 `regenerate` 不自动修改（返回 `reason=parent_confirmed`）；`ai_meta.rollup.sources` 记录每个子复盘的 `updated_at/status`，子复盘变化即 `stale=True`，重新生成刷新。\ndocs/adr/ADR-001-domain-boundaries.md:14:结果是个人逻辑横穿核心：`services/planner_summaries.py` 直接 `import` 了 `task_center.ai`、`task_center.services.health`、`task_center.services.planner_metrics`（后者又 import `health`）；`services/planner.py` 依赖 `planner_metrics`；`health_runs` 直接写周计划卡片；配置、页面、CLI 把 `[health]`、`[visuals]`、`health` 命令做成一等入口。每加一个个人功能都要同时改模型、services、路由、模板、导航、CLI、配置，开源时也无法按需裁剪。\ndocs/adr/ADR-007-ai-gateway-and-workflows.md:9:SelfLoop 把 AI 作为可选但默认开启的引擎接入「意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」闭环（决定 D4）。P1/P3A 之前，AI 调用散落在 `services/planner_summaries.py` / `ai.py` 中，没有统一 profile、预算、提示词版本、工具权限、结构化降级与调用审计。P4A 需要把这些能力收敛为内核服务 `task_center.ai_gateway`，P4B 在其上实现 AI 原生工作流，同时保证**人写字段不被 AI 静默改写**、外部内容按不可信输入处理、无 key/关闭时优雅降级。\ndocs/flows.md:150:- `services/rollup.generate_rollup_draft / regenerate_rollup`（P3A 规则拼接，`source=\"rollup_rules\"`）与 `services/ai_workflows.generate_rollup_draft`（AI 草稿 + 规则回退，见 §5）；\ndocs/flows.md:182:- `services/planner_summaries.generate_weekly_summary`（旧 `/summaries` 周总结：通过 `review_sections.collect_review_sections(ReviewContext)` 聚合插件贡献区块，再渲染为周总结内容；`strip_review_sections` 用于父总结/追加时剥离插件管理区块）；`services/planner` / `planner_metrics` 仍供旧 `/planner*`/`/summaries*` 与兼容导入使用；\ndocs/flows.md:316:- `services/ai_wo\n[exit code 0]\n[output truncated to 8192 bytes]"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_01_lksEdTAPhA764CxSObOp1529",
+      "name": "run_command",
+      "content": "src/task_center/services/period_migration.py:3:The legacy tables (``planner_entries``, ``planner_summaries``, ``planner_meta``)\nsrc/task_center/services/period_migration.py:7:* ``planner_summaries`` (week / month / quarter / year intervals) ->\nsrc/task_center/services/ai_workflows/__init__.py:4:continue to use ``from task_center.services import ai_workflows`` and access\nsrc/task_center/services/ai_workflows/__init__.py:36:from task_center.services.ai_workflows._common import (\nsrc/task_center/services/ai_workflows/__init__.py:39:from task_center.services.ai_workflows._common import (\nsrc/task_center/services/ai_workflows/__init__.py:43:from task_center.services.ai_workflows._common import (\nsrc/task_center/services/ai_workflows/__init__.py:46:from task_center.services.ai_workflows._common import (\nsrc/task_center/services/ai_workflows/__init__.py:49:from task_center.services.ai_workflows._common import (\nsrc/task_center/services/ai_workflows/__init__.py:52:from task_center.services.ai_workflows._common import (\nsrc/task_center/services/ai_workflows/__init__.py:55:from task_center.services.ai_workflows._common import (\nsrc/task_center/services/ai_workflows/__init__.py:58:from task_center.services.ai_workflows._common import (\nsrc/task_center/services/ai_workflows/__init__.py:61:from task_center.services.ai_workflows._common import (\nsrc/task_center/services/ai_workflows/__init__.py:64:from task_center.services.ai_workflows._common import (\nsrc/task_center/services/ai_workflows/__init__.py:67:from task_center.services.ai_workflows._common import (\nsrc/task_center/services/ai_workflows/__init__.py:70:from task_center.services.ai_workflows.capture import (\nsrc/task_center/services/ai_workflows/__init__.py:73:from task_center.services.ai_workflows.capture import (\nsrc/task_center/services/ai_workflows/__init__.py:77:from task_center.services.ai_workflows.coach import coach\nsrc/task_center/services/ai_workflows/__init__.py:78:from task_center.services.ai_workflows.feedback import (\nsrc/task_center/services/ai_workflows/__init__.py:81:from task_center.services.ai_workflows.feedback import (\nsrc/task_center/services/ai_workflows/__init__.py:85:from task_center.services.ai_workflows.maintenance import maintenance_scan\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_Owk2Uwl3iR3wz170CSYR6563",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "grep -n \"ai_workflows\\|planner_summaries\" pyproject.toml; echo '---'; ls; echo '---'; git status --short | head"
+          }
+        },
+        {
+          "id": "call_01_BgVcBk0kWQZ0oGpeRJ3n2929",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "grep -rn \"max.*line\\|LINES\\|splitlines()\" tests/unit/test_services_split.py tests/unit/test_architecture_guards.py | head"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_Owk2Uwl3iR3wz170CSYR6563",
+      "name": "run_command",
+      "content": "---\nAGENTS.md\nCONTRIBUTING.md\ndocs\nexamples\nLICENSE\nplugins\nPRIVACY.md\npyproject.toml\nradar.toml\nREADME.md\nsamples\nscripts\nSECURITY.md\nsrc\ntech-radar.local.toml.example\ntech-radar.toml\ntests\nuv.lock\n---\n\n[exit code 0]"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_01_BgVcBk0kWQZ0oGpeRJ3n2929",
+      "name": "run_command",
+      "content": "tests/unit/test_services_split.py:88:            lines = len(path.read_text(encoding=\"utf-8\").splitlines())\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "现状已清楚。接下来我会删除遗留文件，并加固测试守卫。",
+      "toolCalls": [
+        {
+          "id": "call_00_i7Sjx4EHUS8BX6vIV4n94129",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "rm -v src/task_center/services/ai_workflows.py src/task_center/services/planner_summaries.py"
+          }
+        },
+        {
+          "id": "call_01_K5TU4paS6nP7NWaDTSoA3184",
+          "name": "edit_file",
+          "arguments": {
+            "path": "tests/unit/test_services_split.py",
+            "old_string": "def test_facades_are_packages_with_small_modules() -> None:\n    assert (SERVICES / \"ai_workflows\" / \"__init__.py\").is_file()\n    assert (SERVICES / \"planner_summaries\" / \"__init__.py\").is_file()\n    for package, facade_limit in ((\"ai_workflows\", 250), (\"planner_summaries\", 250)):\n        modules = sorted((SERVICES / package).glob(\"*.py\"))\n        assert len(modules) >= 6\n        for path in modules:\n            lines = len(path.read_text(encoding=\"utf-8\").splitlines())\n            limit = facade_limit if path.name == \"__init__.py\" else 500\n            assert lines < limit, (path.name, lines)",
+            "new_string": "def test_legacy_top_level_modules_have_been_removed() -> None:\n    for name in (\"ai_workflows.py\", \"planner_summaries.py\"):\n        legacy = SERVICES / name\n        assert not legacy.exists(), f\"legacy module still present: {legacy}\"\n        assert not legacy.is_file(), f\"legacy module still present: {legacy}\"\n\n\ndef test_imports_resolve_to_package_facades() -> None:\n    for package, module in (\n        (\"ai_workflows\", ai_workflows),\n        (\"planner_summaries\", planner_summaries),\n    ):\n        facade = SERVICES / package / \"__init__.py\"\n        assert facade.is_file(), facade\n        assert Path(module.__file__).resolve() == facade.resolve()\n        assert hasattr(module, \"__path__\"), f\"{package} must be a package\"\n\n\ndef test_facades_are_packages_with_small_modules() -> None:\n    assert (SERVICES / \"ai_workflows\" / \"__init__.py\").is_file()\n    assert (SERVICES / \"planner_summaries\" / \"__init__.py\").is_file()\n    for package, facade_limit in ((\"ai_workflows\", 250), (\"planner_summaries\", 250)):\n        modules = sorted((SERVICES / package).glob(\"*.py\"))\n        assert len(modules) >= 6\n        facade_paths = [path for path in modules if path.name == \"__init__.py\"]\n        assert facade_paths, f\"missing __init__.py in {package}\"\n        for path in modules:\n            lines = len(path.read_text(encoding=\"utf-8\").splitlines())\n            limit = facade_limit if path.name == \"__init__.py\" else 500\n            assert lines < limit, (path.name, lines)\n        for facade_path in facade_paths:\n            lines = len(facade_path.read_text(encoding=\"utf-8\").splitlines())\n            assert lines < facade_limit, (facade_path.name, lines)"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_i7Sjx4EHUS8BX6vIV4n94129",
+      "name": "run_command",
+      "content": "removed 'src/task_center/services/ai_workflows.py'\nremoved 'src/task_center/services/planner_summaries.py'\n\n[exit code 0]"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_01_K5TU4paS6nP7NWaDTSoA3184",
+      "name": "edit_file",
+      "content": "edited tests/unit/test_services_split.py (1 replacement)"
+    },
+    {
+      "role": "assistant",
+      "content": "接下来，我会检查文档的准确性，并运行验证。",
+      "toolCalls": [
+        {
+          "id": "call_00_ffRgqv74mO2MajnyYVy82865",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "grep -rn \"ai_workflows\\.py\\|planner_summaries\\.py\" src scripts tests plugins --include='*.py' || echo \"NO_PY_REFS\"; grep -rn \"ai_workflows\\.py\\|planner_summaries\\.py\" docs/08-development.md docs/adr/ADR-007-ai-gateway-and-workflows.md || echo \"NO_TARGET_DOC_REFS\""
+          }
+        },
+        {
+          "id": "call_01_lCzyjZbZqPmGLvD4kUEf2688",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "sed -n 155,170p docs/task-center-overview.md; echo '==='; ls src/task_center/services/ai_workflows src/task_center/services/planner_summaries"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_ffRgqv74mO2MajnyYVy82865",
+      "name": "run_command",
+      "content": "tests/unit/test_services_split.py:82:    for name in (\"ai_workflows.py\", \"planner_summaries.py\"):\ndocs/adr/ADR-007-ai-gateway-and-workflows.md:9:SelfLoop 把 AI 作为可选但默认开启的引擎接入「意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」闭环（决定 D4）。P1/P3A 之前，AI 调用散落在 `services/planner_summaries.py` / `ai.py` 中，没有统一 profile、预算、提示词版本、工具权限、结构化降级与调用审计。P4A 需要把这些能力收敛为内核服务 `task_center.ai_gateway`，P4B 在其上实现 AI 原生工作流，同时保证**人写字段不被 AI 静默改写**、外部内容按不可信输入处理、无 key/关闭时优雅降级。\n\n[exit code 0]"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_01_lCzyjZbZqPmGLvD4kUEf2688",
+      "name": "run_command",
+      "content": "| `fs.py` | 文件/目录选择器：只列路径/元数据（不读内容），限定 `[fs].allowed_roots`，可创建目录 |\n| `links.py` | 链接校验/去重入库、点击计数、列表查询 |\n| `artifacts.py` | 文件中心（`/artifacts`、`/artifacts/view`、`/artifacts/download`）：路径 realpath 限制在 `artifacts.roots` 与可读上传目录、扩展名/大小限制、Markdown/JSON 预览、二进制文档下载 |\n| `results.py` | 「最新结果」：按当前/最近 ISO 周查找 `output/<week>/radar-<week>/` 分类文件头信息 |\n| `uploads.py` | 文档上传：`.md/.markdown/.txt/.docx/.xlsx/.pptx/.pdf/.csv/.json/.html/.htm/.xml`，文本要求 UTF-8 与无 NUL、大小限制、原子写入 `artifacts.upload_dir`；二进制仅保存/下载 |\n| `planner.py` | 周看板：条目 CRUD、移动日期、标签校验/chips、周视图、生成周总结 Markdown |\n| `planner_metrics.py` | 从周计划内容提取运动/体重/工作天数等指标、冲突校验/人工指标覆盖 |\n| `planner_summaries.py` | 周总结自动生成（上一周首次访问）、手动创建、树形父子总结、连续区间父总结、追加合并、AI 汇总/规则回退 |\n| `visuals_scenes.py` / `weekly_visuals.py` | 最近 3–12 周指标 → imagekit 场景/PNG 缓存、失败降级 |\n| `health.py` | Garmin 健康/跑步摘要渲染、周总结健康行/跑步动态行、历史追加/替换 |\n| `health_runs.py` | Garmin 跑步活动列表/FIT 解析/按公里分段/周聚合/卡片机器块回写 |\n| `ai.py`（顶层） | 可选 OpenAI-compatible AI 汇总调用（urllib + `asyncio.to_thread`），失败回退规则 |\n\n### 4.7 `api/` 与 `web/`（Web/API 层）\n\n- FastAPI `create_app(config)`：启动/关闭时管理 scheduler + executor；挂载 `/api/v1` 路由与页面路由；中间件做 Host/Origin 校验；\n===\nsrc/task_center/services/ai_workflows:\ncapture.py\ncoach.py\n_common.py\nfeedback.py\n__init__.py\nmaintenance.py\nplan.py\nrollup_draft.py\nweekly.py\n\nsrc/task_center/services/planner_summaries:\nappend.py\n_common.py\ncrud.py\nhealth.py\n__init__.py\nparent.py\nregenerate.py\nrender.py\nsuggestions.py\nweekly.py\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "我会先获取文档中剩余引用的完整列表（排除历史上下文），再只对描述当前结构的内容做最小修正。",
+      "toolCalls": [
+        {
+          "id": "call_00_1BpHNAgv74QLTIjhwwYp1269",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "grep -rn \"ai_workflows\\.py\\|planner_summaries\\.py\" docs README.md AGENTS.md CONTRIBUTING.md --include='*.md' | grep -v 'docs/selfdev' | cut -c1-220"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_1BpHNAgv74QLTIjhwwYp1269",
+      "name": "run_command",
+      "content": "docs/20-garmin-health.md:447:  - `src/task_center/services/planner_summaries.py`：周总结生成/重新生成接入、`append_health_section` 服务。\ndocs/plugins.md:241:| `assistant` | `plugins/assistant/` | 默认禁用（需显式启用） | 对话页 `/assistant`（历史会话/消息、工具调用、AI 生成标记、写入建议确认/忽略、删除会话）+ \ndocs/plugins.md:257:- **`capture`**：真实收件箱 `/capture`（筛选、创建/编辑、归档、关联周期、转证据），捕获/归档/转证据入口与 `capture.poll` JobHandler、`/api/v1/plugins/capture/inf\ndocs/plugins.md:258:- **`assistant`**：`/assistant` 对话页（issue #20 part B：AI 状态提示、历史会话列表/新建/删除、消息与「AI 生成」元数据、工具调用列表、写入建议确认/忽略�\ndocs/migration-strategy.md:39:- P1：解耦不改行为——`services/planner_summaries.py` 对 `services.health`、`planner_metrics`（间接 health）、`ai` 的直接 import 改为 `ReviewSectionProvider` 贡献点�\ndocs/task-center-overview.md:162:| `planner_summaries.py` | 周总结自动生成（上一周首次访问）、手动创建、树形父子总结、连续区间父总结、追加合并、AI 汇总/规则回退 |\ndocs/adr/ADR-002-plugin-spi-and-contributions.md:106:- 周总结 `services/planner_summaries.py` 不再直接依赖 `services.health`，只通过 `review_sections` 收集区块；无 provider（例如 `clear_review_secti\ndocs/adr/ADR-002-plugin-spi-and-contributions.md:146:- `plugins/capture/`（默认启用，P3A/P3B 已落地真实实现）：真实收件箱页面 `/capture`、导航（收件箱）、API `/api/v1/plugins/capture/info`�\ndocs/adr/ADR-002-plugin-spi-and-contributions.md:147:- `plugins/assistant/`（默认启用，P4A/P4B 已落地真实实现）：`/assistant` 说明页、`/ai/audit` AI 状态/审计/反馈页（含 `POST /ai/feedback`）\ndocs/adr/ADR-003-boundary-decisions-and-rollup.md:103:- 父复盘草稿（P3A 规则拼接逻辑保留；P4B 已接入 `services/ai_workflows.py` 的 `generate_rollup_draft`）：只聚合已确认子复盘；AI 草稿�\ndocs/adr/ADR-001-domain-boundaries.md:14:结果是个人逻辑横穿核心：`services/planner_summaries.py` 直接 `import` 了 `task_center.ai`、`task_center.services.health`、`task_center.services.planner_metrics`�\ndocs/adr/ADR-007-ai-gateway-and-workflows.md:9:SelfLoop 把 AI 作为可选但默认开启的引擎接入「意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」闭环（决定 D4）。P1/P3A 之前\ndocs/planning/task-center-overview.md:162:| `planner_summaries.py` | 周总结自动生成（上一周首次访问）、手动创建、树形父子总结、连续区间父总结、追加合并、AI 汇总/规则回退 |\ndocs/planning/selfloop-baseline-checklist.md:14:| `services/planner_summaries.py` 是否直接引用 health / visuals / ai | 假设存在 | 实际（按文件 import 核对）：直接 `from task_center.ai import AiError\ndocs/planning/规划输入说明.md:50:| `services/planner_summaries.py` 是否直接引用 health / visuals / ai | 假设存在，见 §1.4 | 待填 | 决定 P1 改动范围 |\ndocs/planning/规划输入说明.md:598:- [ ] 盘点 `services/planner_summaries.py` 及周边对 health / visuals / ai 的直接引用，列依赖清单。\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "还需要修正几处描述当前结构的文档条目，使其指向包路径而不是已被删除的文件。",
+      "toolCalls": [
+        {
+          "id": "call_00_ZoBLhnGJWOIe1YV5CY900199",
+          "name": "edit_file",
+          "arguments": {
+            "path": "docs/20-garmin-health.md",
+            "old_string": "  - `src/task_center/services/planner_summaries.py`：周总结生成/重新生成接入、`append_health_section` 服务。",
+            "new_string": "  - `src/task_center/services/planner_summaries/`（包；门面 `__init__.py`，周总结生成/重新生成见 `weekly.py`/`regenerate.py`，`append_health_section` 见 `health.py`）。"
+          }
+        },
+        {
+          "id": "call_01_S1EtL612erbKsA5fnkGx2156",
+          "name": "edit_file",
+          "arguments": {
+            "path": "docs/task-center-overview.md",
+            "old_string": "| `planner_summaries.py` | 周总结自动生成",
+            "new_string": "| `planner_summaries/`（包，门面 `__init__.py`） | 周总结自动生成"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_ZoBLhnGJWOIe1YV5CY900199",
+      "name": "edit_file",
+      "content": "edited docs/20-garmin-health.md (1 replacement)"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_01_S1EtL612erbKsA5fnkGx2156",
+      "name": "edit_file",
+      "content": "edited docs/task-center-overview.md (1 replacement)"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_JMFDAbCtDwZpPNCqyzJx5449",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "grep -n \"services/ai_workflows\\.py\" docs/plugins.md docs/adr/ADR-002-plugin-spi-and-contributions.md docs/adr/ADR-003-boundary-decisions-and-rollup.md docs/flows.md | cut -c1-160"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_JMFDAbCtDwZpPNCqyzJx5449",
+      "name": "run_command",
+      "content": "docs/plugins.md:241:| `assistant` | `plugins/assistant/` | 默认禁用（需显式启用） | 对话页 `/assistant`（历史会话/消息、工具调用、AI \ndocs/plugins.md:257:- **`capture`**：真实收件箱 `/capture`（筛选、创建/编辑、归档、关联周期、转证据），捕获/归档/转证据入口\ndocs/plugins.md:258:- **`assistant`**：`/assistant` 对话页（issue #20 part B：AI 状态提示、历史会话列表/新建/删除、消息与「AI 生成�\ndocs/adr/ADR-002-plugin-spi-and-contributions.md:146:- `plugins/capture/`（默认启用，P3A/P3B 已落地真实实现）：真实收件箱页面 `/capture`�\ndocs/adr/ADR-002-plugin-spi-and-contributions.md:147:- `plugins/assistant/`（默认启用，P4A/P4B 已落地真实实现）：`/assistant` 说明页、`/ai/au\ndocs/adr/ADR-003-boundary-decisions-and-rollup.md:103:- 父复盘草稿（P3A 规则拼接逻辑保留；P4B 已接入 `services/ai_workflows.py` 的 `generate_\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_lBx8L7prlTJFBEtSJiL36644",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "cd /home/omar/code/LikeWater/runs/run-20261224231325-6f5cbb/workspace && sed -i 's|`services/ai_workflows\\.py`|`services/ai_workflows/`（包，门面 `__init__.py`）|g; s|`services/ai_workflows\\.py`|`services/ai_workflows/`|g' docs/plugins.md docs/adr/ADR-002-plugin-spi-and-contributions.md docs/adr/ADR-003-boundary-decisions-and-rollup.md docs/flows.md && sed -i 's|`services/ai_workflows\\.py`|`services/ai_workflows/`（门面 `__init__.py`）|g; s|`services/ai_workflows\\.py`|`services/ai_workflows/`|g' docs/adr/ADR-003-boundary-decisions-and-rollup.md docs/adr/ADR-002-plugin-spi-and-contributions.md docs/plugins.md docs/flows.md && grep -rn \"services/ai_workflows\\.py\" docs --include='*.md' | grep -v 'docs/selfdev' | cut -c1-160 || echo NONE"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_lBx8L7prlTJFBEtSJiL36644",
+      "name": "run_command",
+      "content": "[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_PJC3pchaHuBgFkTeaqiC8454",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "grep -n \"services/ai_workflows/\" docs/plugins.md docs/adr/ADR-002-plugin-spi-and-contributions.md docs/adr/ADR-003-boundary-decisions-and-rollup.md docs/flows.md | cut -c1-200"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_PJC3pchaHuBgFkTeaqiC8454",
+      "name": "run_command",
+      "content": "docs/plugins.md:241:| `assistant` | `plugins/assistant/` | 默认禁用（需显式启用） | 对话页 `/assistant`（历史会话/消息、工具调用、AI 生成标记、写入建议确认/忽略\ndocs/plugins.md:257:- **`capture`**：真实收件箱 `/capture`（筛选、创建/编辑、归档、关联周期、转证据），捕获/归档/转证据入口与 `capture.poll` JobHandler、`/api/v1\ndocs/plugins.md:258:- **`assistant`**：`/assistant` 对话页（issue #20 part B：AI 状态提示、历史会话列表/新建/删除、消息与「AI 生成」元数据、工具调用列表、写入\ndocs/adr/ADR-002-plugin-spi-and-contributions.md:146:- `plugins/capture/`（默认启用，P3A/P3B 已落地真实实现）：真实收件箱页面 `/capture`、导航（收件箱）、API `/api/v1/pl\ndocs/adr/ADR-002-plugin-spi-and-contributions.md:147:- `plugins/assistant/`（默认启用，P4A/P4B 已落地真实实现）：`/assistant` 说明页、`/ai/audit` AI 状态/审计/反馈页（含 `P\ndocs/adr/ADR-003-boundary-decisions-and-rollup.md:103:- 父复盘草稿（P3A 规则拼接逻辑保留；P4B 已接入 `services/ai_workflows/`（包，门面 `__init__.py`） 的 `generate_rollup_dra\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_ET_J8pXaVDjgWIjJAnoSBES4237",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "grep -n \"ai_workflows/\" docs/plugins.md docs/adr/ADR-002-plugin-spi-and-contributions.md docs/flows.md | sed 's/.*\\(.\\{0,60\\}services\\/ai_workflows\\/[^ ）]*\\).*/\\1/' | head"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_ET_J8pXaVDjgWIjJAnoSBES4237",
+      "name": "run_command",
+      "content": "services/ai_workflows/`（包，门面\nservices/ai_workflows/`（包，门面\nservices/ai_workflows/`（包，门面\nservices/ai_workflows/`（包，门面\nservices/ai_workflows/`（包，门面\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_37hYgoqYmT7m3MPdwKpK7747",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "sed -i 's|`services/ai_workflows/`（包，门面 `__init__.py`） 的|`services/ai_workflows/`（包，门面 `__init__.py`）的|g' docs/adr/ADR-003-boundary-decisions-and-rollup.md && sed -n 103p docs/adr/ADR-003-boundary-decisions-and-rollup.md | cut -c1-120"
+          }
+        },
+        {
+          "id": "call_01_wOWXkkWYNN4xBv0pyqFj8964",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "uv sync --all-groups 2>&1 | tail -5",
+            "timeoutMs": 300000
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_37hYgoqYmT7m3MPdwKpK7747",
+      "name": "run_command",
+      "content": "- 父复盘草稿（P3A 规则拼接逻辑保留；P4B 已接入 `services/ai_workflows/`（包，门面 `__init__.py`�\n\n[exit code 0]"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_01_wOWXkkWYNN4xBv0pyqFj8964",
+      "name": "run_command",
+      "content": " + urllib3==2.8.0\n + uvicorn==0.54.0\n + uvloop==0.23.0\n + watchfiles==1.3.0\n + websockets==17.4\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_ocXYBlvRD1g4JuWoUgbC0093",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "grep -o \"AI 工作流由 \\`services/ai_workflows/[^，]*\" docs/plugins.md | head -3; grep -o \"P4B 工作流（\\`services/ai_workflows/[^）]*）\" docs/plugins.md docs/adr/ADR-002-plugin-spi-and-contributions.md | head -3"
+          }
+        },
+        {
+          "id": "call_01_nvclbcvhA5CSNiQNXeA92317",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "uv run pytest -q 2>&1 | tail -15",
+            "timeoutMs": 600000
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_ocXYBlvRD1g4JuWoUgbC0093",
+      "name": "run_command",
+      "content": "AI 工作流由 `services/ai_workflows/`（包\nAI 工作流由 `services/ai_workflows/`（包\ndocs/plugins.md:P4B 工作流（`services/ai_workflows/`（包，门面 `__init__.py`）\ndocs/adr/ADR-002-plugin-spi-and-contributions.md:P4B 工作流（`services/ai_workflows/`（包，门面 `__init__.py`）\n\n[exit code 0]"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_01_nvclbcvhA5CSNiQNXeA92317",
+      "name": "run_command",
+      "content": "........................................................................ [ 19%]\n........................................................................ [ 25%]\n........................................................................ [ 32%]\n........................................................................ [ 38%]\n........................................................................ [ 45%]\n........................................................................ [ 51%]\n........................................................................ [ 58%]\n........................................................................ [ 64%]\n........................................................................ [ 71%]\n........................................................................ [ 77%]\n........................................................................ [ 84%]\n........................................................................ [ 90%]\n........................................................................ [ 97%]\n...............................                                          [100%]\n1111 passed in 289.30s (0:04:49)\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_MrpV8TAc1iP1TeHJX2gD8743",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "sed -i 's|（`services/ai_workflows/`（包，门面 `__init__.py`）|（`services/ai_workflows/` 包门面 `__init__.py`|g; s|`services/ai_workflows/`（包，门面 `__init__.py`）的|`services/ai_workflows/`（包门面 `__init__.py`）的|g' docs/plugins.md docs/adr/ADR-002-plugin-spi-and-contributions.md docs/adr/ADR-003-boundary-decisions-and-rollup.md docs/flows.md && grep -rn \"services/ai_workflows/\" docs --include='*.md' | grep -v docs/selfdev | grep -o \".\\{0,25\\}services/ai_workflows/.\\{0,40\\}\""
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_MrpV8TAc1iP1TeHJX2gD8743",
+      "name": "run_command",
+      "content": "ter.ai_gateway`；AI 工作流由 `services/ai_workflows/`（包，门面 `__init__.py`） 提供，用量聚合由内核 `servic\n捕获领域服务；AI 分类建议由 P4B 工作流（`services/ai_workflows/` 包门面 `__init__.py` 经 AI Gateway）提供，只写建议\nter.ai_gateway`，AI 工作流由 `services/ai_workflows/`（包，门面 `__init__.py`） 提供，用量聚合由内核 `servic\n/08-development.md:96:- `services/ai_workflows/`：`__init__.py` 门面 re-export 原公共 API 及测试\n在 core。AI 分类建议由 P4B 工作流（`services/ai_workflows/` 包门面 `__init__.py`，经 AI Gateway）提供，只写建议\ner.ai_gateway`）与 AI 工作流（`services/ai_workflows/` 包门面 `__init__.py`）由内核提供，插件页面只读展示/记录反馈，\n草稿（P3A 规则拼接逻辑保留；P4B 已接入 `services/ai_workflows/`（包门面 `__init__.py`）的 `generate_rollup_d\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_0LExN9OG3kSqlaH30xsE2230",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "sed -i 's|`services/ai_workflows/`（包，门面 `__init__.py`） 提供|`services/ai_workflows/`（包门面 `__init__.py`）提供|g; s|`services/ai_workflows/`（包，门面 `__init__.py`）|`services/ai_workflows/`（包门面 `__init__.py`）|g' docs/plugins.md docs/adr/ADR-002-plugin-spi-and-contributions.md docs/adr/ADR-003-boundary-decisions-and-rollup.md docs/flows.md && grep -rn \"包，门面\" docs --include='*.md' | grep -v docs/selfdev || echo CLEAN"
+          }
+        },
+        {
+          "id": "call_01_q0tfO8xN4iOYhVk1le1A4997",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "uv run ruff check . 2>&1 | tail -5; echo '--- FMT ---'; uv run ruff format --check . 2>&1 | tail -5; echo '--- MYPY ---'; uv run mypy src scripts 2>&1 | tail -5",
+            "timeoutMs": 600000
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_0LExN9OG3kSqlaH30xsE2230",
+      "name": "run_command",
+      "content": "docs/task-center-overview.md:162:| `planner_summaries/`（包，门面 `__init__.py`） | 周总结自动生成（上一周首次访问）、手动创建、树形父子总结、连续区间父总结、追加合并、AI 汇总/规则回退 |\n\n[exit code 0]"
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_01_q0tfO8xN4iOYhVk1le1A4997",
+      "name": "run_command",
+      "content": "All checks passed!\n--- FMT ---\n376 files already formatted\n--- MYPY ---\nSuccess: no issues found in 182 source files\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_FkWPI8sekZm4RmEH6L8M9402",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "uv run pytest -q tests/unit/test_services_split.py tests/unit/test_architecture_guards.py 2>&1 | tail -5; echo '--- GIT ---'; git status --short",
+            "timeoutMs": 300000
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_FkWPI8sekZm4RmEH6L8M9402",
+      "name": "run_command",
+      "content": "........                                                                 [100%]\n8 passed in 10.15s\n--- GIT ---\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_1PoLPMDGH04EgJAyLIZV8994",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "git rev-parse --is-inside-work-tree 2>&1; git status 2>&1 | head -5"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_1PoLPMDGH04EgJAyLIZV8994",
+      "name": "run_command",
+      "content": "true\nOn branch main\nYour branch is up to date with 'origin/main'.\n\nnothing to commit, working tree clean\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_pxdh3t5RrdrK7Tt6NDwH8262",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "ls src/task_center/services/*.py | grep -E \"ai_workflows|planner_summaries\" || echo \"LEGACY_GONE\"; git log --oneline -1; git diff --stat HEAD | tail -5"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_pxdh3t5RrdrK7Tt6NDwH8262",
+      "name": "run_command",
+      "content": "LEGACY_GONE\n90de7d7 docs: LikeWater night dev log 2026-12-25 (#22-#30)\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_10EA2IhhXm9ByjHNYKL94953",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "git ls-files | grep -E \"services/(ai_workflows|planner_summaries)\" | head; echo '---'; ls src/task_center/services/ | grep -E \"^(ai_workflows|planner_summaries)\\.py$\" || echo none"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_10EA2IhhXm9ByjHNYKL94953",
+      "name": "run_command",
+      "content": "---\nnone\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "",
+      "toolCalls": [
+        {
+          "id": "call_00_Vy1FweDrhdOHtRD77nKS0131",
+          "name": "run_command",
+          "arguments": {
+            "cmd": "git rev-parse --show-toplevel; git ls-files src | head -3; git check-ignore -v src/task_center/services/ai_workflows/__init__.py || echo not-ignored"
+          }
+        }
+      ]
+    },
+    {
+      "role": "tool",
+      "toolCallId": "call_00_Vy1FweDrhdOHtRD77nKS0131",
+      "name": "run_command",
+      "content": "/home/omar/code/LikeWater\n.gitignore:10:runs/\tsrc/task_center/services/ai_workflows/__init__.py\n\n[exit code 0]"
+    },
+    {
+      "role": "assistant",
+      "content": "全部完成。最终状态如下：\n\n## 改动文件\n\n**删除以下遗留、未使用的模块：**\n- `src/task_center/services/ai_workflows.py`（约 1825 行）\n- `src/task_center/services/planner_summaries.py`（约 1581 行）\n\n保留 `services/ai_workflows/` 与 `services/planner_summaries/` 两个包及全部子模块，行为与 API 均不变。\n\n**测试更新：**\n- `tests/unit/test_services_split.py`\n  - 新增 `test_legacy_top_level_modules_have_been_removed()`：断言旧的顶层 `ai_workflows.py` 和 `planner_summaries.py` 不存在。\n  - 新增 `test_imports_resolve_to_package_facades()`：断言 `import task_center.services.ai_workflows` / `planner_summaries` 得到的实际模块文件等于对应的包 `__init__.py`，且具有 `__path__`（确认它们确实是包）。\n  - 加固 `test_facades_are_packages_with_small_modules()`：显式校验每个包都存在 `__init__.py`，并单独确认 `__init__.py` 的行数低于门面限制 250 行（现有 136/155 行，通过）。\n\n**文档引用修正（仅更新指向已删除路径的描述性引用，不改写历史决策语境）：**\n- `docs/20-garmin-health.md`：把 `planner_summaries.py` 改为 `planner_summaries/` 包，并注明 `weekly.py`、`regenerate.py`、`health.py`。\n- `docs/task-center-overview.md`：把目录表中的 `planner_summaries.py` 改为 `planner_summaries/` 包。\n- `docs/plugins.md`、`docs/adr/ADR-002-plugin-spi-and-contributions.md`、`docs/adr/ADR-003-boundary-decisions-and-rollup.md`、`docs/flows.md`：把 `services/ai_workflows.py` 改为 `services/ai_workflows/` 包门面。\n- `docs/adr/ADR-007-ai-gateway-and-workflows.md` 已准确（标注了 issue #13 门面与子模块），因此未改动。\n- 历史叙述性引用（`docs/migration-strategy.md`、ADR-001、`docs/planning/*` 等描述 P1 之前背景）保留原样，因为它们属于历史记录，不是当前文件结构说明。\n\n## 验证结果\n\n| 检查 | 结果 |\n|---|---|\n| `uv sync --all-groups` | 成功 |\n| `uv run pytest -q` | **1111 passed**（289.30s） |\n| `uv run ruff check .` | All checks passed |\n| `uv run ruff format --check .` | 376 files already formatted |\n| `uv run mypy src scripts` | Success, no issues in 182 files |\n\n补充核对：`src`、`scripts`、`tests`、`plugins` 中无代码引用被删的 `.py` 路径；没有产生临时文件。注：工作区位于父仓库的 `runs/` 忽略目录内，因此 `git status` 干净与本次改动无关（未执行 commit/push，按要求留待评审）。"
+    }
+  ],
+  "counters": {
+    "toolCalls": 35,
+    "toolFailures": 0,
+    "toolRejected": 0,
+    "commandFailed": 0,
+    "verificationsPassed": 1,
+    "verificationsFailed": 0,
+    "escalations": 0
+  },
+  "estimate": {
+    "difficulty": 5,
+    "risk": "medium",
+    "verifiability": "objective",
+    "expectedTurns": 37,
+    "neededCapabilities": [
+      "tools"
+    ],
+    "expectedCostUsd": 1.3386595,
+    "expectedLatencyMs": 876547,
+    "confidence": 0.6,
+    "reasons": [
+      "rule-baseline:bugfix",
+      "cold-start kind average",
+      "latency-source:observed(p95=21040ms,n=65)",
+      "history:bugfix:n=2",
+      "median(turns=37,costUsd=1.3386595,latencyMs=876547)",
+      "difficulty=clamp(round(mean=4.50))"
+    ],
+    "source": "rules"
+  },
+  "decision": {
+    "modelId": "strong-a",
+    "harnessId": "execute-opencode@2",
+    "delegate": false,
+    "utility": -8.166312,
+    "reasons": [
+      "model overridden to strong-a",
+      "harness overridden to execute-opencode@2",
+      "no candidate met qualityFloor=0.8; selected highest P_success=0.45",
+      "selected strong-a × execute-opencode@2: P_success=0.45, cost_est=$0.041866, latency_est=1706516ms, composite=17.107026, utility=-8.166312 (weights cost=2, latency=0.005)"
+    ],
+    "candidates": [
+      {
+        "modelId": "strong-a",
+        "harnessId": "execute-opencode@2",
+        "pSuccess": 0.45,
+        "costEst": 0.041866,
+        "latencyEst": 1706516,
+        "composite": 17.107026,
+        "costEstUsd": 0.041866,
+        "latencyEstMs": 1706516,
+        "utility": -8.166312,
+        "passedQualityGate": true
+      }
+    ]
+  },
+  "status": "finished",
+  "outcome": "success",
+  "traceFile": "/home/omar/code/LikeWater/traces/2026-12-24/run-20261224231325-6f5cbb.jsonl"
+}

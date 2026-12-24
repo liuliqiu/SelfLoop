@@ -444,7 +444,7 @@ uv run task-center health register-fetch-task
   - `scripts/health/garmin_client.py`：token、端点 URL、请求、归一化、设备选择、fixture 读取。
   - `scripts/health/fetch_prev_week.py`：计算上一完整 ISO 周、调用取数、写文件日志。
   - `src/task_center/services/health.py`：读取周健康文件、渲染「本周数据」健康行和追加小节、父总结剥离。
-  - `src/task_center/services/planner_summaries.py`：周总结生成/重新生成接入、`append_health_section` 服务。
+  - `src/task_center/services/planner_summaries/`（包；门面 `__init__.py`，周总结生成/重新生成见 `weekly.py`/`regenerate.py`，`append_health_section` 见 `health.py`）。
   - `src/task_center/cli/main.py`：`task-center health append` 与 `register-fetch-task`。
   - `scripts/health/__init__.py`：包标记。
 - 测试：`tests/unit/test_garmin_health.py`（取数/归一化/切片）、`tests/unit/test_health.py`（周总结接入/追加/定时注册）、fixture 放 `tests/unit/fixtures/garmin_health/`。
