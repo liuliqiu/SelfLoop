@@ -57,6 +57,8 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         new_token: str = "",
         new_token_user: str = "",
         new_token_name: str = "",
+        open_dialog: str = "",
+        reset_target: str = "",
     ) -> dict[str, Any]:
         state = request.app.state.tc
         database = state.database
@@ -95,6 +97,8 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             "new_token": new_token,
             "new_token_user": new_token_user,
             "new_token_name": new_token_name,
+            "open_dialog": open_dialog or request.query_params.get("dialog", ""),
+            "reset_target": reset_target or request.query_params.get("reset", ""),
         }
 
     async def _render(
@@ -105,6 +109,8 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         new_token: str = "",
         new_token_user: str = "",
         new_token_name: str = "",
+        open_dialog: str = "",
+        reset_target: str = "",
         status_code: int = 200,
     ) -> Response:
         context = await _accounts_context(
@@ -114,6 +120,8 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             new_token=new_token,
             new_token_user=new_token_user,
             new_token_name=new_token_name,
+            open_dialog=open_dialog,
+            reset_target=reset_target,
         )
         return templates.TemplateResponse(
             request,
@@ -141,7 +149,9 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         password = _form_text(form, "password")
         role_raw = _form_text(form, "role").strip()
         if role_raw and role_raw not in HUMAN_ROLES:
-            return _redirect(error="角色无效：人类账号角色必须是 admin 或 member")
+            return _redirect(
+                dialog="create-human", error="角色无效：人类账号角色必须是 admin 或 member"
+            )
         try:
             created = await auth.create_user(
                 state.database,
@@ -151,7 +161,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 role=role_raw or None,
             )
         except AppError as exc:
-            return _redirect(error=exc.message)
+            return _redirect(dialog="create-human", error=exc.message)
         return _redirect(notice=f"已创建人类账号 {created['name']}（{created['role']}）")
 
     @router.post("/settings/accounts/agents")
@@ -163,7 +173,11 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         creator = _form_text(form, "created_by").strip()
         token_name = _form_text(form, "token_name").strip()
         if not creator:
-            return await _render(request, error="请选择人类创建者（created_by）")
+            return await _render(
+                request,
+                error="请选择人类创建者（created_by）",
+                open_dialog="create-agent",
+            )
         try:
             agent = await auth.create_user(
                 state.database,
@@ -172,7 +186,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 created_by=creator,
             )
         except AppError as exc:
-            return await _render(request, error=exc.message)
+            return await _render(request, error=exc.message, open_dialog="create-agent")
         if token_name:
             try:
                 _record, plaintext = await auth.create_api_token(
@@ -208,11 +222,15 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         form = await request.form()
         new_password = _form_text(form, "new_password")
         if user.type != "human":
-            return _redirect(error="只有人类账号可以设置密码")
+            return _redirect(
+                dialog="reset-password",
+                reset=user.id,
+                error="只有人类账号可以设置密码",
+            )
         try:
             await auth.set_password(state.database, user.name, new_password)
         except AppError as exc:
-            return _redirect(error=exc.message)
+            return _redirect(dialog="reset-password", reset=user.id, error=exc.message)
         if user.id == actor.id:
             return RedirectResponse(f"/login?next={quote(SETTINGS_ACCOUNTS_HREF)}", status_code=303)
         return _redirect(notice=f"已重置 {user.name} 的密码（旧会话已失效）")
