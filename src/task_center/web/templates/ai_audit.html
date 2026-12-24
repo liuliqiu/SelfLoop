@@ -142,6 +142,32 @@
   {% endif %}
 </section>
 
+<section class="panel" id="ai-tool-audit" data-ai-tool-audit>
+  <div class="panel-head"><h2>工具调用审计</h2>
+    <span class="muted small">逐工具持久记录（只记元数据：工具名/状态/错误/耗时/关联模型调用，不存储参数与结果）；owner 隔离。</span></div>
+  {% if tool_invocations %}
+  <table class="table compact" data-ai-tool-audit-table>
+    <thead><tr><th>时间</th><th>工具</th><th>权限/来源</th><th>状态</th><th>错误</th><th>耗时</th><th>关联模型调用</th></tr></thead>
+    <tbody>
+    {% for row in tool_invocations %}
+      <tr data-tool-audit-row data-tool-name="{{ row.tool }}" data-tool-status="{{ row.status }}" data-tool-invocation-id="{{ row.invocation_id or '' }}">
+        <td>{{ row.created_at }}</td>
+        <td>{{ row.tool }}</td>
+        <td>{{ row.permission }} / {{ row.source }}</td>
+        <td><span class="badge {{ 'status-success' if row.ok else ('status-muted' if row.status == 'pending_suggestion' else 'status-warn') }}" data-tool-status-badge>{{ row.status }}</span>
+          {% if row.confirmed is not none %}<span class="muted small">{{ '已确认' if row.confirmed else '未确认' }}</span>{% endif %}</td>
+        <td>{{ row.error or '—' }}</td>
+        <td data-tool-duration>{{ row.duration_ms }} ms</td>
+        <td>{% if row.invocation_id %}<code data-tool-invocation>{{ row.invocation_id }}</code>{% else %}—{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted" data-ai-tool-audit-empty>暂无工具调用审计记录。</p>
+  {% endif %}
+</section>
+
 <section class="panel">
   <div class="panel-head"><h2>反馈记录</h2></div>
   {% if feedback %}

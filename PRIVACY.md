@@ -34,6 +34,7 @@ SelfLoop（包名/CLI `task-center`）是**本地优先、自托管**工具。�
 ## 审计与删除
 
 - AI 调用审计记录在 `ai_invocations`（owner 内可查）：`task-center ai invocations`。
+- AI 工具调用审计记录在 `ai_tool_invocations`（owner 内可查，仅元数据：工具名、权限、来源、状态、错误摘要、是否确认、耗时、关联模型调用；不存完整参数与结果），`task-center ai purge --yes` 一并清除；`/ai/audit` 页展示。
 - 清除审计：`task-center ai purge --yes`（默认空间）。
 - 删除全部数据：停止服务后删除 `data_dir`（默认 `var/`）；删除健康数据删 `var/health/`；删除上传/产物删对应 `artifacts` 目录。
 - 删除账号/token：`task-center token revoke <id>`；用户与数据清理请直接在停服后处理数据库或删除整个 `data_dir`。

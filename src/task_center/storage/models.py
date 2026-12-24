@@ -580,6 +580,38 @@ class AiSuggestion(Base):
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
 
 
+class AiToolInvocation(Base):
+    """Audit record of one AI tool call attempt (schema v11).
+
+    Keeps only invocation metadata (tool name, permission, trigger/source,
+    status, error, confirmation flag, duration and links to the owner,
+    conversation and model invocation).  Full tool arguments and results are
+    never copied here, so secrets or note bodies do not land in long-term
+    audit storage.  Separate from ``ai_invocations`` so model-call usage,
+    token, cost and budget statistics are unaffected.
+    """
+
+    __tablename__ = "ai_tool_invocations"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    conversation_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    invocation_id: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
+    tool: Mapped[str] = mapped_column(String(120), nullable=False, index=True)
+    permission: Mapped[str] = mapped_column(String(16), nullable=False, default="read")
+    source: Mapped[str] = mapped_column(String(32), nullable=False, default="direct", index=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="ok", index=True)
+    ok: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    error: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    error_kind: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    confirmed: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    duration_ms: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+
+
 class AiFeedback(Base):
     """Owner-scoped usefulness feedback for AI outputs (useful / not_useful)."""
 

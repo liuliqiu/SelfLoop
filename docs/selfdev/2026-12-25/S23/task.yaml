@@ -1,0 +1,40 @@
+id: selfdev-20261225-s23-tool-audit
+kind: feature
+difficulty: 4
+input: |
+  在 SelfLoop 实现 GitHub issue #23：AI 助手逐工具调用的持久化审计记录，并在 `/ai/audit` 展示。最多 100 轮；读必要文件后尽快动手；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $4.0。**测试只用 mock provider/假响应，不发起真实付费 AI 调用。**
+
+  前置：HEAD 1bb57b8（1080 tests 全绿；schema v10；ai_invocations 只记模型调用；ToolRegistry._record 仅进程内 _audit；assistant 会话消息 JSON 有 tools 字段；/ai/audit 页面已有 AI 用量区块）。先读 `src/task_center/storage/models.py`、`storage/db.py`（schema 版本/迁移模式）、`ai_gateway.py`、`tool_registry.py`、`services/assistant.py`、`services/ai_usage.py`、`plugins/assistant/plugin.py`、`web/templates/ai_audit.html`、`api/routes.py`/`api/ai_workflow_routes.py`（AI 审计相关）、`tests/unit/test_ai_gateway.py`、`test_tool_registry.py`、`test_assistant_service.py`、`test_assistant_tools.py`、`tests/api/test_ai_api.py`、`docs/ai-gateway.md`、`docs/assistant.md`。
+
+  需求（issue #23）：
+  1. 新增**工具调用审计记录表**和对应数据库迁移（沿用现有迁移/版本机制，兼容旧库升级；若 v10 后需新版本则递增并补迁移测试）。`ai_invocations` 继续只记模型调用，不让工具行混入导致 `/ai/audit`、`/api/v1/ai/usage` 的调用次数/tokens/成本/预算统计变化。
+  2. 记录字段至少包含：记录 ID、`owner_id`、`actor_id`、`conversation_id`、关联的模型 `invocation_id`（同一次模型调用可关联多个工具行）、工具名、权限（read/write）、来源（source/trigger，如 assistant/read/suggested?）、状态、是否成功、错误信息、是否经过确认、耗时（ms 或 duration_ms）、created_at。审计只记录调用元数据，**不把完整参数或工具结果复制到审计表**（避免密钥/正文进入长期位置）。
+  3. 每次**实际尝试**的工具调用写一行：成功、异常、参数无效、未确认、未知工具、被 assistant 层拒绝的写工具调用都要有可区分记录/状态；助手预处理阶段的拒绝不能只留在内存或会话 JSON。写操作的「建议但未采纳」不算已执行，不记成成功执行（可记录为 pending_suggestion? 以明确设计为准，不产生成功执行记录；至少不要写成功行）。
+  4. 在 assistant `run_turn` 的工具循环里将每次工具执行/拒绝写入持久审计（可使用 ToolRegistry 审计 sink 或直接服务写入，确保 DB 与 actor/owner 一致）；ToolRegistry.execute/执行路径传递 invocation_id/conversation_id 等关联信息（不破坏现有调用者）；owner 隔离与现有 AI 审计访问边界一致。
+  5. `/ai/audit` 页面显示工具调用记录（逐工具：时间/工具名/状态/错误/耗时/owner 可见范围），能与触发它的模型调用关联（如按 invocation_id 展示/链接/分组）；保持现有模型审计列表、用量区块、owner 隔离、管理员不越权、插件禁用时核心不受影响；`/api/v1/ai/audit`（如果有）返回工具记录或兼容字段。
+  6. 测试（mock provider）：
+     - 一次模型调用触发多个工具调用（含成功与异常/未知/写拒绝/参数无效/未确认）→ 每行独立持久记录并关联同一 invocation_id，重启/新 session 读取仍在；
+     - 助手层拒绝的未知工具/写工具也有持久记录与明确状态；
+     - `/ai/audit` 页面包含逐工具记录/状态/错误/耗时/关联模型调用，owner A 不能看到 B 的工具记录；
+     - 工具审计不影响 ai_invocations 模型调用次数/tokens/成本/预算统计（/api/v1/ai/usage 数字不变）；
+     - 现有 1080 tests 适配后全绿。
+  7. 文档：`docs/ai-gateway.md`、`docs/assistant.md`、README 简短更新工具审计表/页面说明；如涉及新 schema 版本更新迁移说明。
+  8. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 4.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

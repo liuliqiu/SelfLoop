@@ -57,10 +57,11 @@ run_turn(db, config, actor, message, conversation_id=None, *,
 - AI `disabled`/`unavailable`/`missing_key`/provider 错误均返回结构化 `{ok: false, status, error, error_kind}`（不抛异常），并保存一条说明原因的 assistant 消息。
 - 工具循环最多 `max_steps` 步：每步调用 `gateway.invoke("assistant.chat", ...)`（自动写 `ai_invocations` 审计）；若 `tool_calls`：
   - 只执行白名单只读工具（kernel 只读工具，经 `gateway.execute_tool` + actor/owner context）；写工具/未知工具记录为 `rejected`，**绝不执行**；
+  - 每次实际尝试的工具调用都持久写入 `ai_tool_invocations`（成功/异常/参数无效/未确认/未知工具/写拒绝/采纳动作；来源 `assistant`/`gateway`/`adopt`），带 `conversation_id` 与触发它的模型 `invocation_id`；
   - 工具结果摘要（≤2000 字符）回填下一轮 `tool_results`；到达 `max_steps` 仍有 `tool_calls` 则停止并给出明确说明。
 - 无 `tool_calls` 时生成最终 assistant 消息（`answer` 或提示），结束时返回 `conversation`、`message`、`tools`、`pending_actions`、`ai_generated`、`steps`、`status`、`error`。
 - 整个回合受 `timeout_seconds` 限制（`asyncio.wait_for`），超时返回 `status=timeout`。
-- **写入建议**：`proposed_actions` 绝不自动执行；仅接受写工具集合（`create_capture`/`update_review_intent`/`create_plan_item`），用 ToolRegistry schema 校验参数（`summary` 必填），通过后生成 `status=pending` 动作（`id=act_*`），非法/未知工具记录为 `rejected`/`invalid_args` 并丢弃。
+- **写入建议**：`proposed_actions` 绝不自动执行；仅接受写工具集合（`create_capture`/`update_review_intent`/`create_plan_item`），用 ToolRegistry schema 校验参数（`summary` 必填），通过后生成 `status=pending` 动作（`id=act_*`），非法/未知工具记录为 `rejected`/`invalid_args` 并丢弃；这些预处理阶段的结果同样写 `ai_tool_invocations`（`pending_suggestion` 表示仅建议、非成功执行；`rejected`/`invalid_args` 带 `error_kind`）。
 
 ## 5. 建议采纳/拒绝
 
@@ -79,7 +80,7 @@ run_turn(db, config, actor, message, conversation_id=None, *,
 | `/assistant/actions/{conversation_id}/{action_id}/adopt` | POST | 调 `adopt_action`（仅 owner；采纳后业务表写入 capture/plan item/intent）；303 回会话带 `notice`/`error`；不存在的会话/动作返回 404。 |
 | `/assistant/actions/{conversation_id}/{action_id}/reject` | POST | 调 `reject_action`（不写业务表）；303 回会话带 `notice`/`error`。 |
 | `/assistant/conversations/{conversation_id}/delete` | POST | 删除 owner 会话文件；303 回 `/assistant?notice=...`；不存在/他人会话 404。 |
-| `/ai/audit`、`/ai/feedback`、`/api/v1/plugins/assistant/info` | GET/POST | 保持不变（AI 用量/审计/反馈与只读 info）。 |
+| `/ai/audit`、`/ai/feedback`、`/api/v1/plugins/assistant/info` | GET/POST | 保持不变（AI 用量/审计/反馈与只读 info）；`/ai/audit` 新增逐工具调用审计表（owner 隔离），API 见 `GET /api/v1/ai/tool-invocations`、`GET /api/v1/ai/audit`。 |
 
 - owner/auth/CSRF 隔离：所有路由需登录（未登录 303 跳 `/login`）、写请求走全局 CSRF 校验；会话与动作都按认证 actor 的 owner 目录解析，非 owner 访问/采纳/拒绝/删除返回 404（不泄露是否存在）。AI 账号空间只读规则不变（不额外放宽）。
 - 模板/样式：`web/templates/assistant.html`（中文聊天界面，复用 `panel`/`badge`/`btn`/`empty`/`code-block` 与少量 `.assistant-*` 样式）；无真实 API key/未配置模型时页面显示状态提示，提交返回明确错误消息，不阻塞人工流程。

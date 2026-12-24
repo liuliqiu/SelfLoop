@@ -122,12 +122,13 @@ async def test_legacy_planner_adapt_dry_run_and_apply(database, config) -> None:
     assert legacy_parent.content == "手动月总结"
 
 
-async def test_v9_database_migrates_to_v10_and_creates_period_tables(config) -> None:
+async def test_v9_database_migrates_to_current_and_creates_period_tables(config) -> None:
     database = await Database.open(config)
     try:
         admin = await auth.create_user(database, name="admin", password="pw", admin=True)
-        # Simulate a v9 database: drop v10 tables and roll the version back.
+        # Simulate a v9 database: drop post-v9 tables and roll the version back.
         for table in (
+            "ai_tool_invocations",
             "boundary_decisions",
             "plan_items",
             "evidence",
@@ -145,7 +146,7 @@ async def test_v9_database_migrates_to_v10_and_creates_period_tables(config) -> 
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "10"
+            assert version.value == SCHEMA_VERSION == "11"
             for table in (
                 "periods",
                 "reviews",
@@ -153,6 +154,7 @@ async def test_v9_database_migrates_to_v10_and_creates_period_tables(config) -> 
                 "evidence",
                 "plan_items",
                 "boundary_decisions",
+                "ai_tool_invocations",
                 "planner_entries",
                 "planner_summaries",
             ):
@@ -180,5 +182,53 @@ async def test_v9_database_migrates_to_v10_and_creates_period_tables(config) -> 
         await migrated.close()
 
 
+async def test_v10_database_migrates_to_v11_and_creates_tool_audit_table(config) -> None:
+    database = await Database.open(config)
+    try:
+        await database.execute(text("DROP TABLE ai_tool_invocations"))
+        await database.execute(text("UPDATE schema_meta SET value='10' WHERE key='schema_version'"))
+    finally:
+        await database.close()
+
+    migrated = await Database.open(config)
+    try:
+        async with migrated.session() as session:
+            version = await session.get(SchemaMeta, "schema_version")
+            assert version is not None
+            assert version.value == SCHEMA_VERSION == "11"
+            name = await session.scalar(
+                text(
+                    "SELECT name FROM sqlite_master WHERE type='table' "
+                    "AND name='ai_tool_invocations'"
+                )
+            )
+            assert name == "ai_tool_invocations"
+            columns = {
+                row[1]
+                for row in (
+                    await session.execute(text("PRAGMA table_info(ai_tool_invocations)"))
+                ).all()
+            }
+            assert {
+                "id",
+                "owner_id",
+                "actor_id",
+                "conversation_id",
+                "invocation_id",
+                "tool",
+                "permission",
+                "source",
+                "status",
+                "ok",
+                "error",
+                "error_kind",
+                "confirmed",
+                "duration_ms",
+                "created_at",
+            } <= columns
+    finally:
+        await migrated.close()
+
+
 def test_schema_version_bumped_for_period_domain() -> None:
-    assert SCHEMA_VERSION == "10"
+    assert SCHEMA_VERSION == "11"

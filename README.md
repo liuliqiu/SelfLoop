@@ -3,7 +3,7 @@
 SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、自托管的「周期复盘 + 自动化执行 + AI 原生工作流」中心。把通用的「周期 → 意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」内核与个人/集成功能（Garmin 健康/跑步、技术雷达、可视化出图等）通过插件 SPI 与贡献点解耦；AI 作为默认引擎接入闭环，但未配置或关闭时不外发、不阻塞人工流程。
 
 - **当前版本**：`v0.5.0`（包发行名 `task-center`、Python 模块 `task_center`、CLI `task-center`、URL 路径与配置键保持兼容，**不重命名**）。
-- **测试**：当前 **1078 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
+- **测试**：当前 **1087 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
 - **许可证**：MIT（见 [LICENSE](LICENSE) 与 [docs/open-source-scope.md](docs/open-source-scope.md)）。
 - **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-008`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)，插件所有权/冲突让位见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)），插件见 [docs/plugins.md](docs/plugins.md)，流程见 [docs/flows.md](docs/flows.md)，开发者路径见 [docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
 - **旧名兼容**：旧 Task Center 的包名/CLI `task-center`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
@@ -46,7 +46,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 
 ### AI Gateway 与 AI 工作流（P4A/P4B）
 
-- **AI Gateway**（`task_center.ai_gateway`，内核能力）：provider 抽象（OpenAI-compatible + `mock`）、`[ai.profiles.*]` 模型 profile、PromptRegistry（7 个内置版本化提示词）、ToolRegistry（只读内置工具 + 写确认 + 审计）、ContextBuilder（最小必要、来源引用、信任分级、untrusted 清洗、脱敏、显式截断）、预算/限流/重试/超时、`ai_invocations` 审计（不存原始 prompt/response）。
+- **AI Gateway**（`task_center.ai_gateway`，内核能力）：provider 抽象（OpenAI-compatible + `mock`）、`[ai.profiles.*]` 模型 profile、PromptRegistry（7 个内置版本化提示词）、ToolRegistry（只读内置工具 + 写确认 + 审计）、ContextBuilder（最小必要、来源引用、信任分级、untrusted 清洗、脱敏、显式截断）、预算/限流/重试/超时、`ai_invocations` 审计（不存原始 prompt/response）；`ai_tool_invocations`（schema v11）逐工具调用持久审计（工具名/权限/来源/状态/错误/是否确认/耗时/关联 `invocation_id`，不存参数与结果，独立于模型审计故用量统计不变），`/ai/audit` 页面新增「工具调用审计」表。
 - **默认开启 + 应急关闭**：`[ai].enabled` 默认 `true`；未配置 `model` 或缺少 key 时不外发，返回 `unavailable`；应急关闭用 `[ai].enabled = false` 或 `TASK_CENTER_AI_ENABLED=false`；`provider = "mock"` 可离线/测试。密钥只从环境变量读取。设置中心「模型」Tab 可改 profile/model/base_url/api_key_env 等，保存到 `<data_dir>/ai-config.json` 并热生效（优先级 `ai-config.json` > `task-center.toml [ai]`，env 仍最高优先；绝不落盘明文密钥）。
 - **AI 工作流**：周复盘预备（AI 草稿 + 规则回退）、输出陪练、上卷草稿（规则回退）、捕获整理（仅建议）、计划建议（人工采纳才创建计划项）、维护提醒（只读建议）；AI 输出带 `ai_generated` 标记，**人写字段不被静默改写**，AI 不可用时降级且不阻塞人工流程。
 - **AI 助手对话（issue #20，后端 + 插件 UI）**：`services/assistant.py` 提供 owner 隔离会话存储（`<data_dir>/spaces/<owner_id>/assistant/<conversation_id>.json`，0700 目录、原子写、id 校验、历史裁剪）、`run_turn`（最多 `max_steps` 步只读工具循环，只执行白名单只读工具；`assistant.chat` 提示词 v1；`ai_invocations` 审计；AI disabled/unavailable/error/timeout 均结构化返回不崩溃）、`proposed_actions` 写建议只生成 `pending` 不自动执行，以及 `adopt_action`/`reject_action`（仅 owner；采纳经 ToolRegistry 写确认执行 `create_capture`/`update_review_intent`/`create_plan_item`；拒绝不改业务数据）。ToolRegistry 新增只读 `list_requests`/`list_deliveries`/`get_recent_runs`/`get_run_summary`/`get_ai_status`/`list_plugins` 与写工具 `create_capture`/`update_review_intent`/`create_plan_item`（严格 schema、owner 隔离）。**assistant 插件 `/assistant` 对话页**（启用 assistant 插件后可用）：展示 AI 状态提示（`disabled`/`unconfigured`/`missing_key` 时明确提示并可去 `/settings/models` 配置；无真实 key 时不外发、提交返回清晰错误不 500）、当前 owner 的历史会话列表（按更新时间倒序、新建对话、删除会话）、消息气泡与「AI 生成」元数据（profile/model/prompt/usage/成本/invocation 摘要）、本次工具调用列表（name/status/结果摘要）、`proposed_actions` 写入建议卡片（参数 JSON、仅 `pending` 可「确认执行」/「忽略」，采纳后才落库业务表，重复采纳不重复创建）、输入表单（`POST /assistant/messages`，303 回会话）；采纳/拒绝/删除分别走 `POST /assistant/actions/{conversation_id}/{action_id}/adopt|reject` 与 `POST /assistant/conversations/{conversation_id}/delete`（登录 + 全局 CSRF + owner 隔离，他人会话/动作 404 不泄露，AI 空间只读规则不变）。路由契约与测试见 [docs/assistant.md](docs/assistant.md)。
@@ -308,7 +308,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 
 ```bash
 uv sync --all-groups
-uv run pytest -q                 # 当前 1078 tests（含架构守卫与仓库卫生测试）
+uv run pytest -q                 # 当前 1087 tests（含架构守卫与仓库卫生测试）
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src scripts
@@ -359,7 +359,7 @@ uv run task-center serve --no-open                   # 启用链接代理后重�
 ├── src/task_center/
 │   ├── api/                        # FastAPI app、JSON API、页面、认证/CSRF 中间件
 │   ├── parsing/                    # 命令解析、参数校验、模板渲染
-│   ├── storage/                    # SQLAlchemy 模型、SQLite、schema v10 迁移
+│   ├── storage/                    # SQLAlchemy 模型、SQLite、schema v11 迁移
 │   ├── executor/                   # 子进程、日志、超时/取消、摘要
 │   ├── scheduler/                  # 进程内 cron 调度（JobHandler）
 │   ├── services/                   # 脚本/任务/运行/链接/结果/上传/周期复盘/请求投递/AI 工作流等

@@ -49,6 +49,7 @@
 ### 阶段 2（P3）：周期模型与旧数据适配
 
 - 新增 `periods`、`reviews`、`captures`、`evidence`、`plan_items`、`boundary_decisions` 表（schema v10）。Intent 作为 `reviews.intent` 字段落位（不单独建表）；`multi_year` 长度/锚点存在 `periods.config`。旧表保留，`schema_version` 9 → 10 只做增量建表。
+- 新增 `ai_tool_invocations` 表（schema v11，issue #23 AI 逐工具调用持久审计）；`schema_version` 10 → 11 只做增量建表，旧表与 `ai_invocations` 语义不变。
 - 迁移旧 `planner_*`：`planner_entries → plan_items`、`planner_summaries → reviews + periods`（周/月/季/年日历区间；manual 内容进 `reviews.output_text`/`intent`，生成内容与旧元数据保存在 `reviews.ai_meta.legacy`；父总结关系/默认归属通过 Period 层级 + `BoundaryDecision` 默认规则按周一所在月解析）；custom 区间跳过并报告；`planner_meta` 本轮仍保留旧表（只读兼容）。
 - P3A 提供适配服务 `services/period_migration.py`：`legacy_report()` 只读 dry-run 报告（可映射/跳过统计，不写库），`adapt_legacy(apply=True)` 幂等写新表（确定性 id `pi_legacy_<entry_id>`），API `POST /api/v1/periods/adapt-legacy`（`{"apply": false}` 为 dry run）。
 - 旧表保留只读；P3A 不切换旧 `/planner` `/summaries` 读写路径（旧页面与旧测试保持通过），P3B 接新 UI 后双写窗口由适配器承担。

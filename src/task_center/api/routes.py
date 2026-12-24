@@ -107,6 +107,31 @@ async def ai_invocations(
     return {"items": rows}
 
 
+@router.get("/ai/tool-invocations")
+async def ai_tool_invocations(
+    request: Request,
+    limit: int = Query(100, ge=1, le=500),
+    status: str | None = None,
+    invocation_id: str | None = None,
+    conversation_id: str | None = None,
+) -> dict[str, object]:
+    """List persistent AI tool-call audit rows for the current owner."""
+
+    from task_center.services import ai_tool_audit
+
+    app = state(request)
+    actor = get_current_user(request)
+    rows = await ai_tool_audit.list_tool_invocations(
+        app.database,
+        actor=actor,
+        limit=limit,
+        status=status,
+        invocation_id=invocation_id,
+        conversation_id=conversation_id,
+    )
+    return {"items": rows}
+
+
 @router.get("/ai/usage")
 async def ai_usage(
     request: Request,
@@ -136,6 +161,29 @@ async def ai_invocations_delete(
         app.database, actor=actor, invocation_id=invocation_id
     )
     return {"deleted": deleted}
+
+
+@router.get("/ai/audit")
+async def ai_audit(
+    request: Request,
+    limit: int = Query(50, ge=1, le=500),
+    tool_limit: int = Query(100, ge=1, le=500),
+) -> dict[str, object]:
+    """Combined owner-scoped AI audit: model invocations + tool call rows."""
+
+    from task_center.services import ai_tool_audit
+
+    app = state(request)
+    actor = get_current_user(request)
+    invocations = await ai_gateway.list_ai_invocations(app.database, actor=actor, limit=limit)
+    tool_rows = await ai_tool_audit.list_tool_invocations(
+        app.database, actor=actor, limit=tool_limit
+    )
+    return {
+        "invocations": invocations,
+        "tool_invocations": tool_rows,
+        "items": invocations,
+    }
 
 
 @router.get("/ai/profiles")
