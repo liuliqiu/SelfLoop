@@ -111,5 +111,5 @@ uv run task-center ai purge --yes   # 删除默认空间 AI 调用与工具调�
 ## 7. AI 助手对话后端（issue #20 part A）
 
 - 会话存储、工具循环与建议采纳/拒绝见 [docs/assistant.md](assistant.md)；`assistant.chat` 提示词 v1 要求只读工具查询、写操作仅以 `proposed_actions` 建议且**不自动执行**。
-- `run_turn` 默认最多 3 步模型调用、30s 总超时；仅执行 kernel 只读工具白名单；AI 关闭/缺 key/错误/超时返回结构化状态；每次模型调用写 `ai_invocations` 审计；`adopt_action` 经 ToolRegistry 写确认后执行，`reject_action` 不改动业务数据。
+- `run_turn` 默认最多 3 步模型调用、30s 总超时；回合使用一个绝对截止时间（单调时钟），模型调用与工具执行共享剩余预算，工具执行可被超时取消（`status=timeout`/`cancelled`，审计与工具状态一致），超时后不再启动后续工具或模型调用；仅执行 kernel 只读工具白名单；AI 关闭/缺 key/错误/超时返回结构化状态；每次模型调用写 `ai_invocations` 审计；`adopt_action` 经 ToolRegistry 写确认后执行，`reject_action` 不改动业务数据。
 - UI 页面/插件接入（`plugins/assistant`）为 part B，本阶段占位页未改。

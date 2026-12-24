@@ -14,6 +14,7 @@ Design rules from planning §6:
 
 from __future__ import annotations
 
+import asyncio
 import builtins
 import contextlib
 import inspect
@@ -63,7 +64,7 @@ class ToolDefinition:
 class ToolCallResult:
     ok: bool
     tool: str
-    status: str  # ok | error | confirmation_required | confirmation_denied | invalid_args
+    status: str  # ok | error | timeout | cancelled | confirmation_* | invalid_args
     result: Any = None
     error: str = ""
     permission: str = PERMISSION_READ
@@ -227,6 +228,7 @@ class ToolRegistry:
         invocation_id: str | None = None,
         conversation_id: str | None = None,
         trigger: str = "direct",
+        timeout_seconds: float | None = None,
     ) -> ToolCallResult:
         import time
 
@@ -335,18 +337,96 @@ class ToolRegistry:
                     confirmed=False,
                     duration_ms=duration,
                 )
+        kwargs = dict(args_dict)
+        if context:
+            try:
+                parameter_names = set(inspect.signature(tool.handler).parameters)
+            except (TypeError, ValueError):
+                parameter_names = set()
+            if "_context" in parameter_names:
+                kwargs["_context"] = context
+
+        async def _invoke() -> Any:
+            if inspect.iscoroutinefunction(tool.handler):
+                return await tool.handler(**kwargs)
+            # Sync handlers may block: run them in a worker thread so the event
+            # loop stays responsive and ``wait_for`` can cancel the wait.
+            outcome = await asyncio.to_thread(tool.handler, **kwargs)
+            if inspect.isawaitable(outcome):
+                outcome = await outcome
+            return outcome
+
+        if timeout_seconds is not None and timeout_seconds <= 0:
+            duration = int((time.monotonic() - started) * 1000)
+            message = "工具执行超时（剩余预算不足）"
+            self._record(
+                tool,
+                args_dict,
+                status="timeout",
+                ok=False,
+                confirmed=confirmed,
+                error=message,
+                actor_id=actor_id,
+                owner_id=owner_id,
+                duration_ms=duration,
+                error_kind="timeout",
+                **assoc,
+            )
+            return ToolCallResult(
+                ok=False,
+                tool=name,
+                status="timeout",
+                error=message,
+                permission=tool.permission,
+                confirmed=confirmed,
+                duration_ms=duration,
+            )
         try:
-            kwargs = dict(args_dict)
-            if context:
-                try:
-                    parameter_names = set(inspect.signature(tool.handler).parameters)
-                except (TypeError, ValueError):
-                    parameter_names = set()
-                if "_context" in parameter_names:
-                    kwargs["_context"] = context
-            result = tool.handler(**kwargs)
-            if inspect.isawaitable(result):
-                result = await result
+            if timeout_seconds is None:
+                result = await _invoke()
+            else:
+                result = await asyncio.wait_for(_invoke(), timeout=timeout_seconds)
+        except TimeoutError:
+            duration = int((time.monotonic() - started) * 1000)
+            message = f"工具执行超时（{timeout_seconds}s）"
+            self._record(
+                tool,
+                args_dict,
+                status="timeout",
+                ok=False,
+                confirmed=confirmed,
+                error=message,
+                actor_id=actor_id,
+                owner_id=owner_id,
+                duration_ms=duration,
+                error_kind="timeout",
+                **assoc,
+            )
+            return ToolCallResult(
+                ok=False,
+                tool=name,
+                status="timeout",
+                error=message,
+                permission=tool.permission,
+                confirmed=confirmed,
+                duration_ms=duration,
+            )
+        except asyncio.CancelledError:
+            duration = int((time.monotonic() - started) * 1000)
+            self._record(
+                tool,
+                args_dict,
+                status="cancelled",
+                ok=False,
+                confirmed=confirmed,
+                error="工具执行已取消",
+                actor_id=actor_id,
+                owner_id=owner_id,
+                duration_ms=duration,
+                error_kind="cancelled",
+                **assoc,
+            )
+            raise
         except Exception as exc:
             duration = int((time.monotonic() - started) * 1000)
             message = f"{type(exc).__name__}: {exc}"

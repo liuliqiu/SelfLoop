@@ -743,6 +743,7 @@ class AIGateway:
         invocation_id: str | None = None,
         conversation_id: str | None = None,
         trigger: str = "gateway",
+        timeout_seconds: float | None = None,
     ) -> ToolCallResult:
         from task_center.services.ai_tool_audit import record_tool_invocation
 
@@ -785,6 +786,7 @@ class AIGateway:
             invocation_id=invocation_id,
             conversation_id=conversation_id,
             trigger=trigger,
+            timeout_seconds=timeout_seconds,
         )
         if result.status == "error":
             error_kind = "unknown_tool" if "未知 tool" in result.error else "tool_error"

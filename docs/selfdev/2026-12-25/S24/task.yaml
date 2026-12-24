@@ -1,0 +1,39 @@
+id: selfdev-20261225-s24-turn-timeout
+kind: bugfix
+difficulty: 4
+input: |
+  在 SelfLoop 实现 GitHub issue #24：AI 助手 run_turn 整个回合的超时预算覆盖工具执行阶段。最多 80 轮；读必要文件后尽快动手；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $3.0。**测试只用 mock provider/假响应，不发起真实付费 AI 调用。**
+
+  前置：HEAD cb64ef6（1087 tests 全绿；#23 已完成，工具审计持久化；services/assistant.py run_turn 只有 gateway.invoke 被 asyncio.wait_for(remaining) 包住，_execute_tool 无超时；MAX_TOOL_CALLS_PER_STEP=5；已有 test_run_turn_timeout_returns_structured_error 和 test_concurrent_turn_timeout_cancels_cleanly）。先读 `src/task_center/services/assistant.py`、`tool_registry.py`、`ai_gateway.py`、`tests/unit/test_assistant_service.py`、`test_assistant_tools.py`、`tests/api/test_assistant_pages.py`、`docs/assistant.md`。
+
+  需求（issue #24）：
+  1. `run_turn` 开始时就确定**整个回合的绝对截止时间**（基于 timeout_seconds，单调时钟），模型调用和工具执行都只允许使用剩余预算；不要在每次调用时重新获得完整 timeout_seconds。
+  2. 对 `gateway.invoke` 和 `_execute_tool`（每次工具执行/同一批工具）都施加基于剩余预算的超时，并**取消真正正在等待的协程**（asyncio.wait_for/timeout 可取消）；超时不能等工具自己返回后才检查时间。若工具是同步/阻塞函数，也要避免卡住事件循环（可在必要时 to_thread + wait_for 取消；至少调用前后检查并真正取消异步工具协程）。多工具批次中一个超时要取消剩余预算/不再启动当前批次剩余工具。
+  3. 一旦超时：不再启动当前批次剩下的工具、下一批工具或下一次模型调用；返回结构化 `timeout` 结果（与已有错误行为一致），保存当时已完成工具的状态及解释；被取消/未完成的工具**不能记为 ok**（记为 cancelled/timeout/error 等明确状态；审计记录也要反映实际结果，不得写成功），并带清晰提示。
+  4. 对将来可能加入的写工具保持同样约束：超时取消后不得重试、继续执行后续调用或产生重复写入；确认采纳/写入流程路径不受超时误伤（正常速度工具行为不变）。
+  5. 测试回归（mock provider/假慢工具，不要 sleep 太长）：
+     - 慢工具超过剩余预算时，回合在超时附近返回 timeout（如 timeout_seconds=0.1~0.2，慢工具 1s+，验证明显小于工具耗时返回），不等待工具完成；工具状态不能是 ok，且没有后续模型步；
+     - 多轮/多工具共享同一截止时间：前面成功调用耗时计入预算，后续慢工具被取消，后续工具/模型请求不再开始；
+     - 正常速度只读工具和原有成功路径不受影响；超时前已完成调用结果仍清晰保留；
+     - 超时取消后写工具/建议不会被采纳或重复写入（如适用）；审计记录与工具状态一致；
+     - 现有 1087 tests 适配后全绿。
+  6. 文档：`docs/assistant.md` / `docs/ai-gateway.md` 如描述超时语义则更新为覆盖模型+工具共享回合截止时间。
+  7. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 3.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace
