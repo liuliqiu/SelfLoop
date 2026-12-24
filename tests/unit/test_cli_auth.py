@@ -158,7 +158,7 @@ def test_cli_token_create_list_revoke_and_hash_only(
     async def inspect() -> tuple[User, ApiToken]:
         from task_center.config import load_config
 
-        database = await Database.open(load_config(tmp_path / "task-center.toml"))
+        database = await Database.open(load_config(tmp_path / "self-loop.toml"))
         try:
             async with database.session() as session:
                 user = await session.scalar(select(User).where(User.name == "alice"))

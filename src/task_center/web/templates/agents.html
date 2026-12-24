@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}智能体 · Task Center{% endblock %}
+{% block title %}智能体 · SelfLoop{% endblock %}
 {% block heading %}智能体{% endblock %}
 {% block actions %}
   <a class="btn ghost" href="/requests">我的请求</a>
@@ -12,7 +12,7 @@
 <section class="panel">
   <div class="panel-head"><h2>新 token（仅显示一次）</h2></div>
   <p class="mono small">{{ created_token }}</p>
-  <p class="muted small">请立即保存；之后只能通过 CLI <code>task-center token create</code> 重新生成。</p>
+  <p class="muted small">请立即保存；之后只能通过 CLI <code>self-loop token create</code> 重新生成。</p>
 </section>
 {% endif %}
 {% if current_user and current_user.type == 'human' %}
@@ -27,7 +27,7 @@
     <label>同时生成 token 标签（可选） <input type="text" name="token_name" maxlength="128" placeholder="default"></label>
     <button class="btn primary" type="submit">创建</button>
   </form>
-  <p class="muted small">也可以使用 API <code>POST /api/v1/agents</code> 或 CLI：<code>task-center user create &lt;name&gt; --type agent --created-by &lt;你的用户名&gt;</code>，再用 <code>task-center token create &lt;name&gt; --name default</code> 生成 token。</p>
+  <p class="muted small">也可以使用 API <code>POST /api/v1/agents</code> 或 CLI：<code>self-loop user create &lt;name&gt; --type agent --created-by &lt;你的用户名&gt;</code>，再用 <code>self-loop token create &lt;name&gt; --name default</code> 生成 token。</p>
 </section>
 {% endif %}
 

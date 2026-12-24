@@ -1,6 +1,6 @@
 # Contributing to SelfLoop
 
-SelfLoop（包名/CLI 仍为 `task-center` / `task_center` 以保持兼容）是一个本地优先、插件化的周期复盘与自动化中心。欢迎 issue、文档、插件与核心改进。
+SelfLoop（包名/CLI 仍为 `self-loop` / `task_center` 以保持兼容）是一个本地优先、插件化的周期复盘与自动化中心。欢迎 issue、文档、插件与核心改进。
 
 ## 开发环境
 
@@ -10,8 +10,8 @@ SelfLoop（包名/CLI 仍为 `task-center` / `task_center` 以保持兼容）是
 git clone https://github.com/liuliqiu/LikeWater.git
 cd LikeWater
 uv sync --all-groups        # 安装运行时 + dev 依赖（含 pytest/ruff/mypy/httpx）
-uv run task-center --help
-uv run task-center version
+uv run self-loop --help
+uv run self-loop version
 ```
 
 不需要 Node 构建（前端为 Jinja2 + 原生 JS/CSS，无打包步骤）。
@@ -33,9 +33,9 @@ uv run pytest -q
 ### 启动本地服务
 
 ```bash
-uv run task-center init
-uv run task-center user create admin --password '换成你的强密码'
-uv run task-center serve --no-open --port 8876
+uv run self-loop init
+uv run self-loop user create admin --password '换成你的强密码'
+uv run self-loop serve --no-open --port 8876
 # http://127.0.0.1:8876/health -> 200；/login -> 200
 ```
 
@@ -43,7 +43,7 @@ uv run task-center serve --no-open --port 8876
 
 ```bash
 TASK_CENTER_DATA_DIR=/tmp/selfloop-data TASK_CENTER_HOST=127.0.0.1 TASK_CENTER_PORT=8877 \
-  uv run task-center serve --no-open
+  uv run self-loop serve --no-open
 ```
 
 ## 插件开发
@@ -52,7 +52,7 @@ TASK_CENTER_DATA_DIR=/tmp/selfloop-data TASK_CENTER_HOST=127.0.0.1 TASK_CENTER_P
 
 - 最小可复制模板：[plugins/template/](plugins/template/)（默认禁用，演示 JobHandler / ReviewSectionProvider / CLI）。
 - 完整示例：[plugins/example/](plugins/example/)（默认禁用，演示 API/UI/Event）。
-- 流程：`cp -r plugins/template plugins/<my-plugin>` → 修改 `plugin.toml` 的 `id`（kebab-case）/`entrypoint` → `uv run task-center plugin enable <my-plugin>` → `task-center plugin info <my-plugin>` / `task-center doctor`。
+- 流程：`cp -r plugins/template plugins/<my-plugin>` → 修改 `plugin.toml` 的 `id`（kebab-case）/`entrypoint` → `uv run self-loop plugin enable <my-plugin>` → `self-loop plugin info <my-plugin>` / `self-loop doctor`。
 - 进程内插件是**受信任代码**，不宣称沙箱；`capabilities` 仅用于展示/审计。不要把不受信任的代码放进 `plugins/`，也不要在 Web 端提供任意插件安装。
 
 ## 架构约束

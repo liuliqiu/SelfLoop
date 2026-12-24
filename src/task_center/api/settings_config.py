@@ -21,7 +21,7 @@ from fastapi.templating import Jinja2Templates
 from task_center.api.deps import get_current_user
 from task_center.api.pages import build_context
 from task_center.api.pages import form_text as _form_text
-from task_center.config import read_plugin_configs
+from task_center.config import DEFAULT_CONFIG_NAME, read_plugin_configs
 from task_center.errors import ForbiddenError, NotFoundError
 from task_center.plugins import set_plugin_config
 
@@ -225,7 +225,11 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                     source_label = "设置已保存"
                 elif key in effective:
                     value = effective[key]
-                    source_label = "task-center.toml"
+                    source_label = (
+                        config.config_path.name
+                        if config.config_path is not None
+                        else DEFAULT_CONFIG_NAME
+                    )
                 elif "default" in spec:
                     value = spec["default"]
                     source_label = "默认值"

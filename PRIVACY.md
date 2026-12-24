@@ -1,6 +1,6 @@
 # Privacy
 
-SelfLoop（包名/CLI `task-center`）是**本地优先、自托管**工具。默认情况下所有数据都留在你运行服务的机器上；项目**不包含遥测**，也不会在未配置的情况下向任何第三方上传数据。
+SelfLoop（包名/CLI `self-loop`）是**本地优先、自托管**工具。默认情况下所有数据都留在你运行服务的机器上；项目**不包含遥测**，也不会在未配置的情况下向任何第三方上传数据。
 
 ## 数据存放在哪里
 
@@ -27,20 +27,20 @@ SelfLoop（包名/CLI `task-center`）是**本地优先、自托管**工具。�
 ## 密钥与凭据
 
 - API key **只从环境变量读取**（如 `TASK_CENTER_AI_API_KEY`、`TASK_CENTER_CHEAP_KEY`、`TECH_RADAR_AI_API_KEY`），或放在本机被忽略的本地配置/`.env`；**不要提交到仓库**。
-- `.gitignore` 忽略 `.env`、`.env.*`（保留 `.env.example`）、`task-center.local.toml`、`tech-radar.local.toml`、Garmin token（`.config/garmin/`、`garmin-token*`）、`var/`、`output/`、本地 db/缓存。
+- `.gitignore` 忽略 `.env`、`.env.*`（保留 `.env.example`）、`self-loop.local.toml`、`tech-radar.local.toml`、Garmin token（`.config/garmin/`、`garmin-token*`）、`var/`、`output/`、本地 db/缓存。
 - 密码只存 stdlib `scrypt` 哈希；session token 只存哈希；API token 明文只显示一次，数据库只保存 SHA-256 哈希。
 - 测试与示例仅使用合成假值；不要提交真实个人数据、真实 token 或真实 URL。
 
 ## 审计与删除
 
-- AI 调用审计记录在 `ai_invocations`（owner 内可查）：`task-center ai invocations`。
-- AI 工具调用审计记录在 `ai_tool_invocations`（owner 内可查，仅元数据：工具名、权限、来源、状态、错误摘要、是否确认、耗时、关联模型调用；不存完整参数与结果），`task-center ai purge --yes` 一并清除；`/ai/audit` 页展示。
-- 清除审计：`task-center ai purge --yes`（默认空间）。
+- AI 调用审计记录在 `ai_invocations`（owner 内可查）：`self-loop ai invocations`。
+- AI 工具调用审计记录在 `ai_tool_invocations`（owner 内可查，仅元数据：工具名、权限、来源、状态、错误摘要、是否确认、耗时、关联模型调用；不存完整参数与结果），`self-loop ai purge --yes` 一并清除；`/ai/audit` 页展示。
+- 清除审计：`self-loop ai purge --yes`（默认空间）。
 - 删除全部数据：停止服务后删除 `data_dir`（默认 `var/`）；删除健康数据删 `var/health/`；删除上传/产物删对应 `artifacts` 目录。
-- 删除账号/token：`task-center token revoke <id>`；用户与数据清理请直接在停服后处理数据库或删除整个 `data_dir`。
+- 删除账号/token：`self-loop token revoke <id>`；用户与数据清理请直接在停服后处理数据库或删除整个 `data_dir`。
 - 备份：停服后复制整个 `data_dir`（含 `task-center.db` 及 WAL/SHM，若存在）与本机配置（不含 `.env` 可另行安全保存）即可；不要在服务运行时仅复制 db 文件。
 
 ## 个人插件与自托管
 
-- 个人/集成插件（`garmin`、`visuals`、`tech-radar`、`health-review` 等）为可选，可在 `[plugins] disabled` 或 `task-center plugin disable <id>` 禁用；不启用/不配置时不会抓取外部数据。
+- 个人/集成插件（`garmin`、`visuals`、`tech-radar`、`health-review` 等）为可选，可在 `[plugins] disabled` 或 `self-loop plugin disable <id>` 禁用；不启用/不配置时不会抓取外部数据。
 - 自托管到跨主机/公网时请使用 HTTPS 反向代理并参考 [SECURITY.md](SECURITY.md)；你对自己的部署与数据备份负责。

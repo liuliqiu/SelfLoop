@@ -2,11 +2,11 @@
 
 SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、自托管的「周期复盘 + 自动化执行 + AI 原生工作流」中心。把通用的「周期 → 意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」内核与个人/集成功能（Garmin 健康/跑步、技术雷达、可视化出图等）通过插件 SPI 与贡献点解耦；AI 作为默认引擎接入闭环，但未配置或关闭时不外发、不阻塞人工流程。
 
-- **当前版本**：`v0.5.0`（包发行名 `task-center`、Python 模块 `task_center`、CLI `task-center`、URL 路径与配置键保持兼容，**不重命名**）。
-- **测试**：当前 **1087 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
+- **当前版本**：`v0.5.0`（包发行名 `self-loop`、Python 模块 `task_center`、CLI `self-loop`、URL 路径与配置键保持兼容，**不重命名**）。
+- **测试**：当前 **1105 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
 - **许可证**：MIT（见 [LICENSE](LICENSE) 与 [docs/open-source-scope.md](docs/open-source-scope.md)）。
 - **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-008`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)，插件所有权/冲突让位见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)），插件见 [docs/plugins.md](docs/plugins.md)，流程见 [docs/flows.md](docs/flows.md)，开发者路径见 [docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
-- **旧名兼容**：旧 Task Center 的包名/CLI `task-center`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
+- **旧名兼容**：旧 Task Center 的包名/CLI `self-loop`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
 
 ## 当前功能总览
 
@@ -22,36 +22,36 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 
 - **本地账号**：`human` / `agent` 两类；首个人类账号自动成为 `admin`，之后默认 `member`；密码只存 stdlib `scrypt` 哈希。
 - **登录 / Session / CSRF**：`/login` 页面登录；服务端 session（HttpOnly、SameSite=Lax，`tc_session` cookie），默认 7 天过期；所有写请求（页面表单与 `/api/v1` 的 POST/PUT/PATCH/DELETE）需要 CSRF（`X-CSRF-Token` 或 `_csrf`），缺失返回 403；`/health` 匿名。旧 `safe_mode` / `--full` 已退役为无安全语义的兼容参数。
-- **API token**：`task-center token create|list|revoke`；明文只显示一次，库中存 SHA-256；Bearer token 用于 AI 账号/脚本（不需要 CSRF）。
+- **API token**：`self-loop token create|list|revoke`；明文只显示一次，库中存 SHA-256；Bearer token 用于 AI 账号/脚本（不需要 CSRF）。
 - **owner 隔离**：所有业务表带 `owner_id`（空间主人）/`actor_id`（操作者）；1 账号 = 1 空间；人类只能读写自己的空间，对**自己创建**的智能体（AI 账号）空间只读可见；其他人类（含 admin）不可读；AI 只能读写自己的空间。
-- **智能体**：`task-center agent create|list`、页面 `/agents`、`/api/v1/agents*`；智能体（AI 账号，`type=agent`）拥有自己的周期/复盘/捕获/计划与每周活动视图（`/agents/{id}/activity`）。侧边栏只保留一个「智能体」入口，`/agents`、`/requests`、`/deliveries` 共用顶部三 Tab（智能体/请求/投递）。
+- **智能体**：`self-loop agent create|list`、页面 `/agents`、`/api/v1/agents*`；智能体（AI 账号，`type=agent`）拥有自己的周期/复盘/捕获/计划与每周活动视图（`/agents/{id}/activity`）。侧边栏只保留一个「智能体」入口，`/agents`、`/requests`、`/deliveries` 共用顶部三 Tab（智能体/请求/投递）。
 - **Request / Deliverable / Delivery**：人类向自己的智能体发请求（状态 `pending → running → done / failed`）；AI 产出 Deliverable；完成后结果作为**副本**投回请求者空间。投递 = 复制一份到目标空间（`delivery_copies` + `deliveries` 记录），副本独立单向、原件不动、不回流、不自动同步、**无写回标记**、**无需接收确认**；可再次投递留多条记录。页面 `/requests`、`/deliveries`，API `/api/v1/requests*`、`/api/v1/deliveries*`、`/api/v1/copies*` 与 `/api/v1/me/*`。
 
 ### 插件运行时与内置插件（P2A–P2D, P5A）
 
-- 运行时 `task_center.plugin_runtime`：从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现、校验清单、依赖排序、加载、启停、失败隔离；贡献点含 `JobHandler`、`ReviewSectionProvider`、`AITool`、`PromptProvider`、`APIRoute`、`CLICommand`、`UISlot`、事件订阅、迁移登记（`plugin_migrations`）。清单可选声明 `provides`/`consumes`/`conflicts_with`（artifact id 约定 `kind:id`；重复提供与 `conflicts_with` 声明式让位在 `plugin list`/`plugin info`/`doctor`/设置页可见；owner 表见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)）。CLI：`task-center plugin list|info|enable|disable`（`plugin info <id> --graph` 输出依赖/被依赖/提供/消费/冲突 ASCII 图）；`doctor` 提示插件状态与关系诊断。
-- **默认禁用策略**：仓库随附的全部内置/示例/模板插件清单 `enabled = false`，首次安装默认全部禁用；由管理员在 `/settings/plugins` 热启用或 `task-center plugin enable <id>` 显式启用（无批量开启；`<data_dir>/plugins-state.json` 优先级最高，见 [docs/plugins.md](docs/plugins.md)）。下列「一方通用」/「个人/集成」是仓库随附、可由管理员启用的默认推荐集合。
+- 运行时 `task_center.plugin_runtime`：从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现、校验清单、依赖排序、加载、启停、失败隔离；贡献点含 `JobHandler`、`ReviewSectionProvider`、`AITool`、`PromptProvider`、`APIRoute`、`CLICommand`、`UISlot`、事件订阅、迁移登记（`plugin_migrations`）。清单可选声明 `provides`/`consumes`/`conflicts_with`（artifact id 约定 `kind:id`；重复提供与 `conflicts_with` 声明式让位在 `plugin list`/`plugin info`/`doctor`/设置页可见；owner 表见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)）。CLI：`self-loop plugin list|info|enable|disable`（`plugin info <id> --graph` 输出依赖/被依赖/提供/消费/冲突 ASCII 图）；`doctor` 提示插件状态与关系诊断。
+- **默认禁用策略**：仓库随附的全部内置/示例/模板插件清单 `enabled = false`，首次安装默认全部禁用；由管理员在 `/settings/plugins` 热启用或 `self-loop plugin enable <id>` 显式启用（无批量开启；`<data_dir>/plugins-state.json` 优先级最高，见 [docs/plugins.md](docs/plugins.md)）。下列「一方通用」/「个人/集成」是仓库随附、可由管理员启用的默认推荐集合。
 - **一方通用插件（core 仓库随附、默认禁用、可显式启用）**：`automation`（脚本/任务/运行/调度页面与 API、`automation.argv` JobHandler）、`review`（`/periods*` 周期首页/复盘/收件箱/日历/补课页面、`/planner*` `/summaries*`、`review` / `metrics` / `verify-week` CLI、导航）、`capture`（收件箱 `/capture` 与捕获/归档/转证据入口、`capture.poll` JobHandler）、`assistant`（`/assistant` AI 助手对话页、`/ai/audit` 审计与反馈页、info API）。
 - **内置个人/集成插件（随附、默认禁用、完全可选）**：`garmin`（`health` CLI：`append` / `clean-markers` / `runs` / `register-fetch-task`，并贡献周总结健康区块）、`health-review`（独立健康区块插件；当 `garmin` 存在时让位，仅保留旧布局/测试兼容）、`visuals`（通用「JSON → image」渲染：`/visuals` 页面、`POST /visuals/render`、`/visuals/image/{path}`、导航；默认内置零依赖 SVG 引擎，imagekit 可选）、`weekly-visuals`（周数据可视化消费者，`requires = ["visuals"]`，贡献 `/visuals/weekly` 与旧 `/visuals/refresh` 兼容路径）、`radar`（原 `tech-radar`，`/results`、`radar` CLI（兼容别名 `tech-radar`）、导航；分类/规则由仓库根 `radar.toml` 配置）、`link-proxy`（`/links` `/l/{id}` `/api/v1/links` 链接代理与点击统计、导航；已从 `tech-radar` 拆出，二者互不依赖）。
 - **示例与模板（默认禁用）**：`plugins/example/`（JobHandler/ReviewSectionProvider/CLI/API/UI/Event 全量演示）、`plugins/template/`（可复制最小模板）。
-- 启停：`/settings/plugins`（仅 admin，热生效）；或 `task-center plugin enable|disable <id>`（写入 `<data_dir>/plugins-state.json`，重启/下次创建 app 生效）；或 `[plugins] enabled/disabled` 配置。禁用后相关页面 404、导航/CLI/API 撤销，核心仍可启动。
+- 启停：`/settings/plugins`（仅 admin，热生效）；或 `self-loop plugin enable|disable <id>`（写入 `<data_dir>/plugins-state.json`，重启/下次创建 app 生效）；或 `[plugins] enabled/disabled` 配置。禁用后相关页面 404、导航/CLI/API 撤销，核心仍可启动。
 - **插件非沙箱**：进程内插件是受信任代码，`capabilities` 仅用于展示/审计；Web 不提供任意安装，只安装可信插件。
 
 ### 周期复盘与捕获（P3A/P3B）
 
 - 领域模型（schema v10）：`periods`（`week`/`month`/`quarter`/`year`/`multi_year`）、`reviews`（四栏 + `intent` + `next_steps`，状态 `draft|confirmed|skipped`，人写字段与 `ai_meta` 分离）、`captures`（收件箱：来源/链接/文件/手动等，状态 `inbox|linked|archived`）、`evidence`（挂到复盘角色并保存文本快照）、`plan_items`、`boundary_decisions`（跨月周 `prev/next` 归属、可审计历史）。
 - 上卷：覆盖率/缺口/过期标记/父草稿；只汇总已确认子复盘，不覆盖人工内容；`multi_year` 只含完整年份并标记未完整覆盖。
-- UI：`/periods` 周期中心（本周期/时间线/补课/周计划/周总结 Tab；`/periods` 首页含本周卡片、快速捕获、Intent/收件箱/证据、AI 预备与待办；`/periods/{kind}/{key}` 复盘页四栏、证据、计划项、陪练、上卷；`/periods/calendar` 时间线含周/月/季/年周期列表与覆盖缺口；`/periods/catchup` 补课批量预备/确认/跳过，`skipped` 不惩罚）、`/capture` 收件箱（筛选、编辑、归档、关联周期、转证据、AI 分类建议）、`/settings` 设置中心（admin only；核心 Tab：设置 `/settings`、插件 `/settings/plugins`、账号 `/settings/accounts`、配置 `/settings/config`、模型 `/settings/models`，另有插件贡献设置 Tab，如 review 插件的「周期」Tab `/settings/periods`：多年块新建/删除、边界归属决定、复盘节奏只读展示）。「插件」Tab 支持插件列表/详情与启用/禁用热生效（默认全部禁用，无批量开启）。「账号」Tab（仅 admin）列出所有人类与智能体账号（名称/类型/角色/状态/创建者/创建时间）及其 API token（名称、ID、状态、创建时间、最后使用；不显示哈希与明文）：顶部按钮以原生 `<dialog>` 弹窗创建人类账号（admin/member）与智能体（AI 账号，必须指定人类创建者，可选同时生成 token）；列表行内「重置密码」按钮以弹窗重置人类账号密码（重置后该账号旧 session 立即失效；重置当前登录 admin 自己密码会回到登录页重新登录）；可为任意账号创建 token 与撤销 token。**token 明文只在创建时的本次响应页面显示一次**，不写入 URL/日志/数据库（库中只存 SHA-256 哈希），再次访问页面不再显示。「配置」Tab（仅 admin，`/settings/config`）按插件清单 `[plugin.config_schema.<key>]` 渲染键值表单（string/text/boolean/integer/number/path/select，含 label/help/默认值/当前保存值/required/「需重启生效」徽标），校验后保存到 `<data_dir>/plugins-state.json` 的 `configs` 并热应用到运行中插件（已启用插件热重载；禁用插件仅保存不启用；优先级 保存值 > `task-center.toml [plugins.<id>]` > 默认值）。「导航」Tab（仅 admin，`/settings/nav`）管理侧边栏导航项显示/隐藏与顺序（见「导航栏管理与命令面板」）；「模型」Tab（仅 admin，`/settings/models`）集中配置 AI 模型：顶部状态卡（`disabled/unconfigured/missing_key/ready` 中文映射、默认 profile、key 是否可用、启用/预算/限流）、全局设置（启用开关、默认 profile、预算、限流，`POST /settings/models/global`）、profile 列表（`default` + 自定义 profiles 的 provider/model/base_url/api_key_env/key 状态/单价/预算/默认/编辑/设为默认/删除）与新建/编辑表单：保存到 `<data_dir>/ai-config.json`（优先级 `ai-config.json` > `task-center.toml [ai]`；环境变量 `TASK_CENTER_AI_ENABLED=false`、`TASK_CENTER_AI_MODEL` 等仍最高优先），校验失败返回 HTTP 400 且不写盘/不改运行配置；成功即热生效（`app.state.tc.config.ai`、运行中 AI Gateway、`/api/v1/ai/status` 与 `/api/v1/ai/profiles` 立即反映，无需重启）。**密钥只从环境变量读取，设置页只填环境变量名（`api_key_env`），绝不保存/回显明文密钥**；`default` profile 不可删除、当前默认 profile 需先切换默认再删除。
+- UI：`/periods` 周期中心（本周期/时间线/补课/周计划/周总结 Tab；`/periods` 首页含本周卡片、快速捕获、Intent/收件箱/证据、AI 预备与待办；`/periods/{kind}/{key}` 复盘页四栏、证据、计划项、陪练、上卷；`/periods/calendar` 时间线含周/月/季/年周期列表与覆盖缺口；`/periods/catchup` 补课批量预备/确认/跳过，`skipped` 不惩罚）、`/capture` 收件箱（筛选、编辑、归档、关联周期、转证据、AI 分类建议）、`/settings` 设置中心（admin only；核心 Tab：设置 `/settings`、插件 `/settings/plugins`、账号 `/settings/accounts`、配置 `/settings/config`、模型 `/settings/models`，另有插件贡献设置 Tab，如 review 插件的「周期」Tab `/settings/periods`：多年块新建/删除、边界归属决定、复盘节奏只读展示）。「插件」Tab 支持插件列表/详情与启用/禁用热生效（默认全部禁用，无批量开启）。「账号」Tab（仅 admin）列出所有人类与智能体账号（名称/类型/角色/状态/创建者/创建时间）及其 API token（名称、ID、状态、创建时间、最后使用；不显示哈希与明文）：顶部按钮以原生 `<dialog>` 弹窗创建人类账号（admin/member）与智能体（AI 账号，必须指定人类创建者，可选同时生成 token）；列表行内「重置密码」按钮以弹窗重置人类账号密码（重置后该账号旧 session 立即失效；重置当前登录 admin 自己密码会回到登录页重新登录）；可为任意账号创建 token 与撤销 token。**token 明文只在创建时的本次响应页面显示一次**，不写入 URL/日志/数据库（库中只存 SHA-256 哈希），再次访问页面不再显示。「配置」Tab（仅 admin，`/settings/config`）按插件清单 `[plugin.config_schema.<key>]` 渲染键值表单（string/text/boolean/integer/number/path/select，含 label/help/默认值/当前保存值/required/「需重启生效」徽标），校验后保存到 `<data_dir>/plugins-state.json` 的 `configs` 并热应用到运行中插件（已启用插件热重载；禁用插件仅保存不启用；优先级 保存值 > `self-loop.toml [plugins.<id>]` > 默认值）。「导航」Tab（仅 admin，`/settings/nav`）管理侧边栏导航项显示/隐藏与顺序（见「导航栏管理与命令面板」）；「模型」Tab（仅 admin，`/settings/models`）集中配置 AI 模型：顶部状态卡（`disabled/unconfigured/missing_key/ready` 中文映射、默认 profile、key 是否可用、启用/预算/限流）、全局设置（启用开关、默认 profile、预算、限流，`POST /settings/models/global`）、profile 列表（`default` + 自定义 profiles 的 provider/model/base_url/api_key_env/key 状态/单价/预算/默认/编辑/设为默认/删除）与新建/编辑表单：保存到 `<data_dir>/ai-config.json`（优先级 `ai-config.json` > `self-loop.toml [ai]`；环境变量 `TASK_CENTER_AI_ENABLED=false`、`TASK_CENTER_AI_MODEL` 等仍最高优先），校验失败返回 HTTP 400 且不写盘/不改运行配置；成功即热生效（`app.state.tc.config.ai`、运行中 AI Gateway、`/api/v1/ai/status` 与 `/api/v1/ai/profiles` 立即反映，无需重启）。**密钥只从环境变量读取，设置页只填环境变量名（`api_key_env`），绝不保存/回显明文密钥**；`default` profile 不可删除、当前默认 profile 需先切换默认再删除。
 - 旧 `/planner`、`/summaries` 与旧 `planner_*` 表保持兼容，由 `services/period_migration.py` 提供只读 dry-run 与幂等适配（`POST /api/v1/periods/adapt-legacy`）。
 
 ### AI Gateway 与 AI 工作流（P4A/P4B）
 
 - **AI Gateway**（`task_center.ai_gateway`，内核能力）：provider 抽象（OpenAI-compatible + `mock`）、`[ai.profiles.*]` 模型 profile、PromptRegistry（7 个内置版本化提示词）、ToolRegistry（只读内置工具 + 写确认 + 审计）、ContextBuilder（最小必要、来源引用、信任分级、untrusted 清洗、脱敏、显式截断）、预算/限流/重试/超时、`ai_invocations` 审计（不存原始 prompt/response）；`ai_tool_invocations`（schema v11）逐工具调用持久审计（工具名/权限/来源/状态/错误/是否确认/耗时/关联 `invocation_id`，不存参数与结果，独立于模型审计故用量统计不变），`/ai/audit` 页面新增「工具调用审计」表。
-- **默认开启 + 应急关闭**：`[ai].enabled` 默认 `true`；未配置 `model` 或缺少 key 时不外发，返回 `unavailable`；应急关闭用 `[ai].enabled = false` 或 `TASK_CENTER_AI_ENABLED=false`；`provider = "mock"` 可离线/测试。密钥只从环境变量读取。设置中心「模型」Tab 可改 profile/model/base_url/api_key_env 等，保存到 `<data_dir>/ai-config.json` 并热生效（优先级 `ai-config.json` > `task-center.toml [ai]`，env 仍最高优先；绝不落盘明文密钥）。
+- **默认开启 + 应急关闭**：`[ai].enabled` 默认 `true`；未配置 `model` 或缺少 key 时不外发，返回 `unavailable`；应急关闭用 `[ai].enabled = false` 或 `TASK_CENTER_AI_ENABLED=false`；`provider = "mock"` 可离线/测试。密钥只从环境变量读取。设置中心「模型」Tab 可改 profile/model/base_url/api_key_env 等，保存到 `<data_dir>/ai-config.json` 并热生效（优先级 `ai-config.json` > `self-loop.toml [ai]`，env 仍最高优先；绝不落盘明文密钥）。
 - **AI 工作流**：周复盘预备（AI 草稿 + 规则回退）、输出陪练、上卷草稿（规则回退）、捕获整理（仅建议）、计划建议（人工采纳才创建计划项）、维护提醒（只读建议）；AI 输出带 `ai_generated` 标记，**人写字段不被静默改写**，AI 不可用时降级且不阻塞人工流程。
 - **AI 助手对话（issue #20，后端 + 插件 UI）**：`services/assistant.py` 提供 owner 隔离会话存储（`<data_dir>/spaces/<owner_id>/assistant/<conversation_id>.json`，0700 目录、原子写、id 校验、历史裁剪）、`run_turn`（最多 `max_steps` 步只读工具循环，只执行白名单只读工具；`assistant.chat` 提示词 v1；`ai_invocations` 审计；AI disabled/unavailable/error/timeout 均结构化返回不崩溃）、`proposed_actions` 写建议只生成 `pending` 不自动执行，以及 `adopt_action`/`reject_action`（仅 owner；采纳经 ToolRegistry 写确认执行 `create_capture`/`update_review_intent`/`create_plan_item`；拒绝不改业务数据）。ToolRegistry 新增只读 `list_requests`/`list_deliveries`/`get_recent_runs`/`get_run_summary`/`get_ai_status`/`list_plugins` 与写工具 `create_capture`/`update_review_intent`/`create_plan_item`（严格 schema、owner 隔离）。**assistant 插件 `/assistant` 对话页**（启用 assistant 插件后可用）：展示 AI 状态提示（`disabled`/`unconfigured`/`missing_key` 时明确提示并可去 `/settings/models` 配置；无真实 key 时不外发、提交返回清晰错误不 500）、当前 owner 的历史会话列表（按更新时间倒序、新建对话、删除会话）、消息气泡与「AI 生成」元数据（profile/model/prompt/usage/成本/invocation 摘要）、本次工具调用列表（name/status/结果摘要）、`proposed_actions` 写入建议卡片（参数 JSON、仅 `pending` 可「确认执行」/「忽略」，采纳后才落库业务表，重复采纳不重复创建）、输入表单（`POST /assistant/messages`，303 回会话）；采纳/拒绝/删除分别走 `POST /assistant/actions/{conversation_id}/{action_id}/adopt|reject` 与 `POST /assistant/conversations/{conversation_id}/delete`（登录 + 全局 CSRF + owner 隔离，他人会话/动作 404 不泄露，AI 空间只读规则不变）。路由契约与测试见 [docs/assistant.md](docs/assistant.md)。
-- **AI 用量/成本看板**：`services/ai_usage.py` 聚合当前 owner 指定月份（`month=YYYY-MM`，默认本地月）的 `ai_invocations`：调用次数（成功/回退/失败）、输入/输出/总 tokens、花费、预算/剩余/使用率、告警（>=80% 接近、>=100% 超预算、`budget_usd=0` 不限制），并按 profile/模型/天拆分；只读、owner 隔离。API `GET /api/v1/ai/usage?month=YYYY-MM`（未登录 401，非法月份 400）；CLI `task-center ai usage [--month] [--json]`；`/ai/audit` 顶部「本月 AI 用量」区块支持月份切换与无调用空态。
-- 页面 `/ai/audit`（AI 用量/状态/审计/反馈）、入口按钮位于周期/复盘/收件箱页；CLI `task-center ai status|prompts|tools|invocations|usage|purge`；API `/api/v1/ai/*` 与 `/api/v1/periods|reviews|captures/*/ai/*`。详见 [docs/ai-gateway.md](docs/ai-gateway.md) 与 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)。
+- **AI 用量/成本看板**：`services/ai_usage.py` 聚合当前 owner 指定月份（`month=YYYY-MM`，默认本地月）的 `ai_invocations`：调用次数（成功/回退/失败）、输入/输出/总 tokens、花费、预算/剩余/使用率、告警（>=80% 接近、>=100% 超预算、`budget_usd=0` 不限制），并按 profile/模型/天拆分；只读、owner 隔离。API `GET /api/v1/ai/usage?month=YYYY-MM`（未登录 401，非法月份 400）；CLI `self-loop ai usage [--month] [--json]`；`/ai/audit` 顶部「本月 AI 用量」区块支持月份切换与无调用空态。
+- 页面 `/ai/audit`（AI 用量/状态/审计/反馈）、入口按钮位于周期/复盘/收件箱页；CLI `self-loop ai status|prompts|tools|invocations|usage|purge`；API `/api/v1/ai/*` 与 `/api/v1/periods|reviews|captures/*/ai/*`。详见 [docs/ai-gateway.md](docs/ai-gateway.md) 与 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)。
 
 ### 自动化、结果与旧功能兼容
 
@@ -71,22 +71,22 @@ cd SelfLoop
 
 # 2. 安装依赖（含 dev 组：pytest/ruff/mypy/httpx）
 uv sync --all-groups        # 仅运行时可用 uv sync；个人集成依赖在可选 extra garmin/personal/all
-uv run task-center --help
+uv run self-loop --help   # 旧别名 task-center --help 仍可用
 
-# 3. 初始化配置与数据目录（生成 task-center.toml 与 var/）
-uv run task-center init
+# 3. 初始化配置与数据目录（生成 self-loop.toml 与 var/；旧 task-center.toml 仍可读）
+uv run self-loop init
 
 # 4. 创建首个 admin 人类账号（首个人类账号自动成为 admin，之后默认 member）
-uv run task-center user create admin --password '换成你的强密码'
-uv run task-center user list
+uv run self-loop user create admin --password '换成你的强密码'
+uv run self-loop user list
 
 # 5. 启动服务（默认 http://127.0.0.1:8765），浏览器打开后先登录 /login
-uv run task-center serve --open
+uv run self-loop serve --open
 ```
 
-- 首次启动前必须至少有一个账号，否则登录页会提示先运行 `task-center user create`。
+- 首次启动前必须至少有一个账号，否则登录页会提示先运行 `self-loop user create`。
 - 未登录访问业务页面会 303 跳转 `/login`；`/health`、`/login`、`/static/*` 匿名。
-- 示例配置见 [examples/task-center.example.toml](examples/task-center.example.toml)（仅回环、`provider="mock"`、禁用可选个人插件）与 [examples/plugins.toml](examples/plugins.toml)。
+- 示例配置见 [examples/self-loop.example.toml](examples/self-loop.example.toml)（仅回环、`provider="mock"`、禁用可选个人插件）与 [examples/plugins.toml](examples/plugins.toml)。旧名 `task-center` / `task-center.toml` / 环境变量 `TASK_CENTER_*` 仍兼容；`SELF_LOOP_*` 优先。
 
 ### 启动冒烟（临时目录，不污染仓库）
 
@@ -96,9 +96,9 @@ mkdir -p "$TMP/proj"
 git archive HEAD | tar -x -C "$TMP/proj"
 cd "$TMP/proj"
 uv sync --all-groups
-TASK_CENTER_DATA_DIR="$TMP/data" uv run task-center user create admin --password 'Smoke-Test-Passw0rd!'
+TASK_CENTER_DATA_DIR="$TMP/data" uv run self-loop user create admin --password 'Smoke-Test-Passw0rd!'
 TASK_CENTER_DATA_DIR="$TMP/data" TASK_CENTER_HOST=127.0.0.1 TASK_CENTER_PORT=18876 \
-  uv run task-center serve --no-open --port 18876 &
+  uv run self-loop serve --no-open --port 18876 &
 PID=$!
 # 期望：/health 200、/login 200、未登录 / 303 跳转 /login
 curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18876/health
@@ -120,25 +120,25 @@ kill $PID; rm -rf "$TMP"
 ## 常用命令
 
 ```bash
-uv run task-center version
-uv run task-center doctor            # 配置/目录/数据库/允许根/端口/插件/AI 状态
-uv run task-center user create|list|set-password
-uv run task-center token create|list|revoke
-uv run task-center agent create|list
-uv run task-center request send|list|deliveries
-uv run task-center plugin list|info|enable|disable
-uv run task-center plugin info example --graph
-uv run task-center ai status|prompts|tools|invocations|purge
-uv run task-center review prepare|status|confirm|skip   # 依赖 review 插件
-uv run task-center metrics set / verify-week            # 依赖 review 插件
-uv run task-center health append|clean-markers|runs|register-fetch-task  # 依赖 garmin 插件
-uv run task-center radar results                         # 依赖 radar 插件（tech-radar 仍为兼容别名）
-uv run task-center serve --no-open --port 8876
+uv run self-loop version
+uv run self-loop doctor            # 配置/目录/数据库/允许根/端口/插件/AI 状态
+uv run self-loop user create|list|set-password
+uv run self-loop token create|list|revoke
+uv run self-loop agent create|list
+uv run self-loop request send|list|deliveries
+uv run self-loop plugin list|info|enable|disable
+uv run self-loop plugin info example --graph
+uv run self-loop ai status|prompts|tools|invocations|purge
+uv run self-loop review prepare|status|confirm|skip   # 依赖 review 插件
+uv run self-loop metrics set / verify-week            # 依赖 review 插件
+uv run self-loop health append|clean-markers|runs|register-fetch-task  # 依赖 garmin 插件
+uv run self-loop radar results                         # 依赖 radar 插件（tech-radar 仍为兼容别名）
+uv run self-loop serve --no-open --port 8876
 ```
 
 ## 配置
 
-默认读取当前目录的 `task-center.toml`；`init` 会生成一份（旧配置键保持兼容）。完整示例见 [examples/task-center.example.toml](examples/task-center.example.toml)。关键配置：
+默认读取当前目录的 `self-loop.toml`（若不存在则回退读取旧名 `task-center.toml`；显式 `--config` 或 `SELF_LOOP_CONFIG`/`TASK_CENTER_CONFIG` 仍优先）；`self-loop init` 会生成一份 `self-loop.toml`（旧配置键保持兼容，不会覆盖已有旧配置）。完整示例见 [examples/self-loop.example.toml](examples/self-loop.example.toml)。关键配置：
 
 ```toml
 [core]
@@ -223,26 +223,26 @@ data_dir = "var/health"
 ```
 
 - 密钥只从环境变量读取：`TASK_CENTER_AI_API_KEY`、`TASK_CENTER_CHEAP_KEY`、`TECH_RADAR_AI_API_KEY` 等；`.env` 不提交（模板见 [.env.example](.env.example)）。设置页「模型」Tab 只保存环境变量名（`api_key_env`）到 `<data_dir>/ai-config.json`，绝不保存/回显明文密钥。
-- AI 配置优先级：环境变量（应急开关/覆盖） > `<data_dir>/ai-config.json`（设置页「模型」Tab 保存） > `task-center.toml [ai]` / `[ai.profiles.*]` > 默认值；`ai-config.json` 的 `profiles` 表是完整快照（可删除 profile），文件损坏/非 dict 时容忍并回退到 `task-center.toml [ai]`，不阻止启动。示例：`{"enabled": true, "default_profile": "cheap", "profiles": {"default": {...}, "cheap": {"provider": "mock", "model": "mock-model", "budget_usd": 2.0}}}`。
+- AI 配置优先级：环境变量（应急开关/覆盖） > `<data_dir>/ai-config.json`（设置页「模型」Tab 保存） > `self-loop.toml [ai]` / `[ai.profiles.*]` > 默认值；`ai-config.json` 的 `profiles` 表是完整快照（可删除 profile），文件损坏/非 dict 时容忍并回退到 `self-loop.toml [ai]`，不阻止启动。示例：`{"enabled": true, "default_profile": "cheap", "profiles": {"default": {...}, "cheap": {"provider": "mock", "model": "mock-model", "budget_usd": 2.0}}}`。
 - 文件中心只读，仅允许 `[artifacts].roots` 与可读上传目录下的文件；上传按 owner 隔离，旧 `upload_dir` 作为默认 admin 的兼容目录。
-- 定时只在 `task-center serve` 运行时生效；任务以服务进程用户身份、argv 形式执行（无 shell 管道/重定向/通配符）。
-- 插件启停写入 `<data_dir>/plugins-state.json`，不重写 `task-center.toml`。
+- 定时只在 `self-loop serve` 运行时生效；任务以服务进程用户身份、argv 形式执行（无 shell 管道/重定向/通配符）。
+- 插件启停写入 `<data_dir>/plugins-state.json`，不重写 `self-loop.toml`。
 
 ## 登录与账号
 
 ### 首次初始化 / Bootstrap
 
 ```bash
-uv run task-center user create admin --password '你的强密码'      # 首个 admin
-uv run task-center user create alice --password '...'            # member
-uv run task-center user create bob --password '...' --admin
-uv run task-center user set-password admin --password '新密码'    # 使旧 session 失效
-uv run task-center user list
+uv run self-loop user create admin --password '你的强密码'      # 首个 admin
+uv run self-loop user create alice --password '...'            # member
+uv run self-loop user create bob --password '...' --admin
+uv run self-loop user set-password admin --password '新密码'    # 使旧 session 失效
+uv run self-loop user list
 
 # AI 账号（无密码、不能设 admin、必须由人类账号创建）
-uv run task-center user create helper-ai --type agent --created-by admin
+uv run self-loop user create helper-ai --type agent --created-by admin
 # 或页面/CLI 的智能体入口
-uv run task-center agent create helper-ai
+uv run self-loop agent create helper-ai
 ```
 
 - 人类密码使用 stdlib `hashlib.scrypt` + 随机 salt，恒时比较；AI 账号由 `--created-by`/`agent create` 绑定创建者（负责人）。
@@ -253,9 +253,9 @@ uv run task-center agent create helper-ai
 ### API token（AI 账号 / 脚本）
 
 ```bash
-uv run task-center token create helper-ai --name automation   # 明文只打印一次
-uv run task-center token list helper-ai
-uv run task-center token revoke <token_id>
+uv run self-loop token create helper-ai --name automation   # 明文只打印一次
+uv run self-loop token list helper-ai
+uv run self-loop token revoke <token_id>
 
 curl -H "Authorization: Bearer tc_xxx" http://127.0.0.1:8765/api/v1/scripts
 curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/json" \
@@ -299,7 +299,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 - 入门路径：[docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)（从模板到上线：清单字段现状、`register(ctx)`、`config_schema`/`ctx.config`、`settings_section`、钩子对照表、降级与协作约定、测试示例）。
 - 流程视角：[docs/flows.md](docs/flows.md)（六条主流程、Mermaid 全景/时序图、场景 → 贡献点决策表、流程术语 ↔ 代码符号对照表）。
 - 运行时与清单/贡献点/启停/失败隔离事实来源：[docs/plugins.md](docs/plugins.md)。
-- 最小可复制模板：[plugins/template/](plugins/template/)（默认禁用；复制到 `plugins/<my-plugin>/`、改 `plugin.toml` 后 `task-center plugin enable <my-plugin>`）。
+- 最小可复制模板：[plugins/template/](plugins/template/)（默认禁用；复制到 `plugins/<my-plugin>/`、改 `plugin.toml` 后 `self-loop plugin enable <my-plugin>`）。
 - 可加载示例：[plugins/example/](plugins/example/)（JobHandler / ReviewSectionProvider / CLI / API / UI / Event / `config_schema`）。
 - 内置插件清单与贡献点见 [docs/plugins.md](docs/plugins.md)；插件之间通过事件/贡献点/公开服务交互，不互相 import。
 - 插件默认禁用（需管理员显式启用）；设置页仅 admin 可访问；进程内插件是受信任代码，**不宣称沙箱**，不要运行不受信任的插件。
@@ -308,7 +308,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 
 ```bash
 uv sync --all-groups
-uv run pytest -q                 # 当前 1087 tests（含架构守卫与仓库卫生测试）
+uv run pytest -q                 # 当前 1105 tests（含架构守卫与仓库卫生测试）
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src scripts
@@ -339,7 +339,7 @@ CI（`.github/workflows/ci.yml`）在 Python 3.11 与 3.13 上执行相同命令
 uv run python scripts/fetch/fetch_daily.py           # 每日抓取
 uv run python scripts/report_weekly.py --week last   # 生成上一周周报
 uv run python scripts/sync_radar.py                  # 从服务器同步结果
-uv run task-center serve --no-open                   # 启用链接代理后重新生成周报
+uv run self-loop serve --no-open                   # 启用链接代理后重新生成周报
 ```
 
 ## 项目结构

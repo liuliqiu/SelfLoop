@@ -16,10 +16,10 @@
 uv sync --all-groups
 
 # 运行 CLI
-uv run task-center --help
-uv run task-center version
-uv run task-center serve --no-open
-uv run task-center doctor
+uv run self-loop --help
+uv run self-loop version
+uv run self-loop serve --no-open
+uv run self-loop doctor
 
 # 技术雷达辅助工具（独立于运行时）
 uv run python scripts/fetch/fetch_daily.py
@@ -76,7 +76,7 @@ scripts/                 # 独立辅助工具：技术雷达抓取/周报（不�
 tech-radar.toml          # 技术雷达路径/抓取/代理与规则文件入口配置
 radar.toml                # 雷达分类与分类规则单文件配置（tags/keywords/source_defaults/fallback/scoring）
 tech-radar.local.toml    # 本机覆盖（忽略）；SSH 隧道参数
-.env                     # 本机环境（忽略）；代理开关/地址、Task Center URL
+.env                     # 本机环境（忽略）；代理开关/地址、SelfLoop URL
 ```
 
 分层约定：
@@ -194,7 +194,7 @@ chore(deps): add jinja2
 ```
 
 - 允许的类型：`feat`、`fix`、`docs`、`test`、`refactor`、`chore`、`perf`、`build`、`ci`。
-- 不提交：`.venv/`、`var/`、日志、数据库、密钥、`.env`、`task-center.local.toml`、`tech-radar.local.toml`。
+- 不提交：`.venv/`、`var/`、日志、数据库、密钥、`.env`、`self-loop.local.toml`、`tech-radar.local.toml`。
 - 不重写已推送的历史；本地未推送的整理可以 rebase。
 - 提交前运行：`uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts && uv run pytest`。
 
@@ -229,13 +229,13 @@ chore(deps): add jinja2
 
 ```bash
 # 启动本地 Web UI + 执行器
-uv run task-center serve --open
+uv run self-loop serve --open
 
 # 自检
-uv run task-center doctor
+uv run self-loop doctor
 
 # 提高日志级别
-uv run task-center serve -v
+uv run self-loop serve -v
 
 # 查看数据库（开发库，v0.1.0）
 sqlite3 var/task-center.db '.tables'
@@ -257,7 +257,7 @@ sqlite3 var/task-center.db 'select id, script_name, status from runs order by cr
 - 版本遵循 SemVer；v1.0 前允许破坏性变更，但必须写迁移说明。
 - 发布步骤（规划）：更新 `__version__` 与 `pyproject.toml` → 更新文档/路线图 → `uv build` → 打 tag `vX.Y.Z`。
 - 1.0 前引入 Alembic 与 CHANGELOG；发布包不包含 `var/` 与示例运行数据。
-- 构建产物：wheel + sdist；入口 `task-center`。
+- 构建产物：wheel + sdist；入口 `self-loop`。
 
 ## 10. 完成定义（Definition of Done）
 
@@ -278,4 +278,4 @@ sqlite3 var/task-center.db 'select id, script_name, status from runs order by cr
 - 行宽 100；`ruff` 启用 `E,F,I,UP,B,SIM,RUF`，测试文件放宽断言相关规则。
 - `mypy` 对 `src` 与 `scripts` 启用严格类型检查；测试文件可放宽。
 - `pytest` 默认 `testpaths = ["tests"]`，`asyncio_mode = "auto"`，`pythonpath = ["."]` 以导入 `scripts.tech_radar`。
-- 构建后端 `uv_build`，包名 `task-center`，导入名 `task_center`。
+- 构建后端 `uv_build`，包名 `self-loop`，导入名 `task_center`。

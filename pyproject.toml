@@ -1,7 +1,7 @@
 [project]
 # Distribution name stays ``task-center`` for compatibility with existing
-# installs/tooling; the import package is ``task_center`` and the console
-# script is ``task-center``.  The project itself is branded SelfLoop.
+# installs/tooling; the import package is ``task_center``.  The primary console
+# script is ``self-loop`` (issue #8), with ``task-center`` kept as a compat alias.
 name = "task-center"
 version = "0.5.0"
 description = "SelfLoop: local-first, plugin-based periodic review and automation center (task-center compatible)."
@@ -101,6 +101,8 @@ dev = [
 ]
 
 [project.scripts]
+self-loop = "task_center.cli:app"
+# Legacy alias (issue #8): existing scripts keep working.
 task-center = "task_center.cli:app"
 
 [build-system]

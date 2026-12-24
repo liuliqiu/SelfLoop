@@ -1,4 +1,4 @@
-"""Garmin health CLI contributions (``task-center health ...``).
+"""Garmin health CLI contributions (``self-loop health ...``).
 
 Migrated out of the kernel CLI: the command group is registered by the
 bundled ``garmin`` plugin through the plugin runtime.  When the plugin is
@@ -318,7 +318,7 @@ def health_register_fetch_task(
         raise typer.Exit(2) from exc
     if config.timezone != "Asia/Shanghai":
         typer.echo(
-            f"错误: 该定时任务要求 Task Center 时区为 Asia/Shanghai，当前是 {config.timezone}。",
+            f"错误: 该定时任务要求 SelfLoop 时区为 Asia/Shanghai，当前是 {config.timezone}。",
             err=True,
         )
         raise typer.Exit(2)

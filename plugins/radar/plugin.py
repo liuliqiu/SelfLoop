@@ -57,7 +57,7 @@ class Plugin:
 
         self.cli = cli_module.build_radar_app()
         ctx.register_cli_command("radar", self.cli, help="雷达结果。")
-        # Legacy CLI alias (issue #11): `task-center tech-radar ...` still works.
+        # Legacy CLI alias (issue #11): `self-loop tech-radar ...` still works.
         ctx.register_cli_command("tech-radar", self.cli, help="雷达结果（tech-radar 兼容别名）。")
 
         ctx.register_ui_slot("nav", {"title": "最新结果", "href": "/results"})

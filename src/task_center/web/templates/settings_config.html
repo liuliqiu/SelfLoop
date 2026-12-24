@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}设置 · 配置 · Task Center{% endblock %}
+{% block title %}设置 · 配置 · SelfLoop{% endblock %}
 {% block heading %}设置 · 配置{% endblock %}
 {% block content %}
 {% include "settings_tabs.html" %}
@@ -11,7 +11,7 @@
   <div class="panel-head">
     <div>
       <h2>插件配置</h2>
-      <span class="muted small">按插件清单 <code>[plugin.config_schema.&lt;key&gt;]</code> 渲染；保存写入 <code>&lt;data_dir&gt;/plugins-state.json</code> 的 <code>configs</code>，已启用插件立即热重载，禁用插件仅保存不启用。优先级：设置保存值 &gt; <code>task-center.toml [plugins.&lt;id&gt;]</code> &gt; 默认值。</span>
+      <span class="muted small">按插件清单 <code>[plugin.config_schema.&lt;key&gt;]</code> 渲染；保存写入 <code>&lt;data_dir&gt;/plugins-state.json</code> 的 <code>configs</code>，已启用插件立即热重载，禁用插件仅保存不启用。优先级：设置保存值 &gt; <code>self-loop.toml [plugins.&lt;id&gt;]</code>（旧名 <code>task-center.toml</code> 仍可读） &gt; 默认值。</span>
     </div>
   </div>
   {% if config_cards %}

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}脚本 · Task Center{% endblock %}
+{% block title %}脚本 · SelfLoop{% endblock %}
 {% block heading %}脚本{% endblock %}
 {% block actions %}
   <a class="btn primary" href="/scripts/import">导入脚本</a>
@@ -39,7 +39,7 @@
 {% else %}
 <div class="empty">
   <h2>还没有脚本</h2>
-  <p>粘贴一条已经跑通的命令，Task Center 会帮你识别参数并生成可复用脚本。</p>
+  <p>粘贴一条已经跑通的命令，SelfLoop 会帮你识别参数并生成可复用脚本。</p>
   <a class="btn primary" href="/scripts/import">导入脚本</a>
 </div>
 {% endif %}

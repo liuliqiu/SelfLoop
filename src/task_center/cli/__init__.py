@@ -1,4 +1,4 @@
-"""Command-line interface for Task Center."""
+"""Command-line interface for SelfLoop (task-center compatible)."""
 
 from task_center.cli.main import app
 

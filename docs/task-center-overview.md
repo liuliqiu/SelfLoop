@@ -1,10 +1,10 @@
-# Task Center 项目总览
+# SelfLoop 项目总览
 
 > 基于仓库当前 `main` 与 `docs/`（2026-12-21 整理）· 包版本 **v0.4.0** · 当前测试 **613 tests**（含 v0.4.1 `/visuals`、Garmin 健康/跑步扩展）
 
 ## 1. 项目定位
 
-**Task Center** 是一个**本地优先（local-first）的个人任务中心**：把跑通的 shell 命令沉淀为可复用脚本，参数化后保存为任务，在本地 Web 界面选择文件/目录并执行，随后查看输入、输出、错误、日志和摘要。
+**SelfLoop** 是一个**本地优先（local-first）的个人任务中心**：把跑通的 shell 命令沉淀为可复用脚本，参数化后保存为任务，在本地 Web 界面选择文件/目录并执行，随后查看输入、输出、错误、日志和摘要。
 
 核心领域模型：
 
@@ -35,7 +35,7 @@ Script（命令模板 + 参数定义 + 执行设置）
 
 ## 3. 总体架构
 
-单进程 `task-center serve` 内同时运行：
+单进程 `self-loop serve` 内同时运行：
 
 1. **Web/HTTP API（FastAPI）**：页面 + JSON API；
 2. **进程内调度器（Scheduler）**：把到期任务 cron 转成 `queued` Run；
@@ -44,7 +44,7 @@ Script（命令模板 + 参数定义 + 执行设置）
 
 ```text
                         ┌─────────────────────────────┐
-                        │      task-center serve      │
+                        │      self-loop serve      │
                         │      （单进程 / 本机）        │
  Browser / CLI ──────►  │  FastAPI (页面 + /api/v1)     │
                         │        │                    │
@@ -59,7 +59,7 @@ Script（命令模板 + 参数定义 + 执行设置）
                         │ (var/task-center.db)         │
                         └─────────────────────────────┘
           scripts/（技术雷达抓取/周报/sync、Garmin 健康/跑步）为独立脚本，
-          不进入服务进程，但可被 task-center 定时调用或写入结果目录。
+          不进入服务进程，但可被 SelfLoop 定时调用或写入结果目录。
 ```
 
 ### 依赖方向（AGENTS.md 约定）
@@ -96,7 +96,7 @@ task_center/
 
 ### 4.1 `config.py`
 
-- 读取当前目录 `task-center.toml`（`init` 生成）及环境变量覆盖；
+- 读取当前目录 `self-loop.toml`（`init` 生成）及环境变量覆盖；
 - 配置分节：`[core]`、`[server]`、`[fs]`、`[executor]`、`[scheduler]`、`[artifacts]`、`[ai]`、`[visuals]`、`[health]`；
 - `ensure_dirs()` 创建 `var/`、日志、上传/结果目录并设权限（如 0700）；`init_project()` 生成模板配置与目录结构。
 
@@ -140,7 +140,7 @@ SQLite 文件默认 `var/task-center.db`，异步 SQLAlchemy + WAL + 写锁串�
 - `scheduler/manager.py`：定时 tick（默认 5s，可配 `tick_seconds`），查询到期 `task_schedules`；
 - 触发逻辑：到期的启用任务创建 `queued` Run；同任务已有运行中则跳过（避免重叠）；错过超过 `missed_grace_seconds`（默认 60s）**不补跑**，只推进下一次；
 - 支持定时成功策略（`success_policy`，成功后暂停/维护策略）；失败/手动运行不暂停；
-- 定时只在 `task-center serve` 运行时生效（无独立守护进程/系统 cron 依赖）。
+- 定时只在 `self-loop serve` 运行时生效（无独立守护进程/系统 cron 依赖）。
 
 ### 4.6 `services/`（用例编排）
 
@@ -183,21 +183,21 @@ SQLite 文件默认 `var/task-center.db`，异步 SQLAlchemy + WAL + 写锁串�
 ### 4.8 `cli/`（Typer 命令）
 
 ```text
-task-center version
-task-center init [dir] [--force]          # 生成 task-center.toml 与 var/
-task-center serve [--host] [--port] [--full] [--open/--no-open]
-task-center doctor                       # 检查配置/目录/数据库/允许根/端口
-task-center verify-week <week>           # 校验某 ISO 周周总结与指标
-task-center metrics set <week> ...        # 设置周指标（体重/上班行程/工作天数）
-task-center health append <week> ...     # 历史追加/更新健康数据到周总结
-task-center health clean-markers <week>  # 清理周总结机器标记行
-task-center health runs [--cn] [--from/--to] [--fixture] [--dry-run]
-task-center health register-fetch-task    # 注册每周 Garmin 抓取定时任务
+self-loop version
+self-loop init [dir] [--force]          # 生成 self-loop.toml 与 var/
+self-loop serve [--host] [--port] [--full] [--open/--no-open]
+self-loop doctor                       # 检查配置/目录/数据库/允许根/端口
+self-loop verify-week <week>           # 校验某 ISO 周周总结与指标
+self-loop metrics set <week> ...        # 设置周指标（体重/上班行程/工作天数）
+self-loop health append <week> ...     # 历史追加/更新健康数据到周总结
+self-loop health clean-markers <week>  # 清理周总结机器标记行
+self-loop health runs [--cn] [--from/--to] [--fixture] [--dry-run]
+self-loop health register-fetch-task    # 注册每周 Garmin 抓取定时任务
 ```
 
 ### 4.9 独立辅助工具 `scripts/`
 
-技术雷达脚本与 Garmin 健康/跑步脚本**不进入服务进程**，可独立运行或由 Task Center 定时调用：
+技术雷达脚本与 Garmin 健康/跑步脚本**不进入服务进程**，可独立运行或由 SelfLoop 定时调用：
 
 - `scripts/fetch/`：抓取 GitHub Trending、AI Index、稀土掘金、Hacker News、Product Hunt、知乎热榜、华尔街见闻、财联社、凤凰网、中指云房价、易车等（支持 `--no-proxy`、`.env` 代理、SSH SOCKS5 自动隧道）；
 - `scripts/report_weekly.py`：生成周报总览 + 分类分册（`radar-<week>.md` / `radar-<week>/`），支持从 `var/radar-server/` 文件输入、历史抑制、分节、点击反馈、内容型 AI 摘要（失败回退规则）；
@@ -285,10 +285,10 @@ queued ──► running ──► success / failed / timed_out / cancelled
 ### 6.8 Garmin 健康/跑步扩展（独立脚本 + CLI 集成）
 
 - `scripts/health/fetch_garmin.py` / `fetch_prev_week.py`：使用 Garmin token 或 fixture 模式抓取睡眠、身体电量、训练状态、HRV，按天写 `var/health/daily`、按 ISO 周聚合 weekly；
-- `task-center health append` 将健康行历史追加/替换到对应周总结；`health register-fetch-task` 注册每周日 22:00 的抓取任务；
+- `self-loop health append` 将健康行历史追加/替换到对应周总结；`health register-fetch-task` 注册每周日 22:00 的抓取任务；
 - `health runs` 拉取 Garmin 跑步活动，下载/解析 FIT 获取跑步动态，按公里分段与周聚合，回写 `life/运动` 计划卡片机器块并将跑步动态加入周总结「本周数据」。
 
-## 7. 配置摘要（`task-center.toml`）
+## 7. 配置摘要（`self-loop.toml`）
 
 | 节 | 关键项 | 说明 |
 | --- | --- | --- |
@@ -315,10 +315,10 @@ queued ──► running ──► success / failed / timed_out / cancelled
 
 ```bash
 uv sync --all-groups
-uv run task-center version
-uv run task-center serve --no-open --port 8876     # 默认安全阅读模式
-uv run task-center serve --full --open             # 完整管理界面
-uv run task-center doctor
+uv run self-loop version
+uv run self-loop serve --no-open --port 8876     # 默认安全阅读模式
+uv run self-loop serve --full --open             # 完整管理界面
+uv run self-loop doctor
 uv run pytest                                      # 当前 613 tests
 uv run ruff check .
 uv run ruff format --check .

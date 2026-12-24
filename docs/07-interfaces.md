@@ -6,16 +6,16 @@
 
 ### 1.1 文件位置
 
-- 默认读取项目根目录的 `task-center.toml`。
+- 默认读取项目根目录的 `self-loop.toml`（旧名 `task-center.toml` 仍可读，`SELF_LOOP_CONFIG`/`TASK_CENTER_CONFIG` 及 `--config` 优先）。
 - 优先级：命令行参数 > 环境变量 > 配置文件 > 内置默认值。
 - `--config PATH` 或 `TASK_CENTER_CONFIG` 指定配置文件；文件不存在时除 `init`/`doctor` 外报错。
 - 配置中的相对路径（`data_dir`、`tasks_dir`）相对于**配置文件所在目录**；项目根目录即该目录。
-- 本机覆盖配置：`task-center.local.toml`（不提交），通过 `--config` 使用；或使用环境变量。
+- 本机覆盖配置：`self-loop.local.toml`（不提交），通过 `--config` 使用；或使用环境变量。
 
 ### 1.2 示例
 
 ```toml
-# task-center.toml
+# self-loop.toml
 [core]
 data_dir = "var"
 tasks_dir = "tasks"
@@ -97,7 +97,7 @@ export TASK_CENTER_API__PORT=9000
 
 ### 2.1 约定
 
-- 可执行文件：`task-center`（也支持 `python -m task_center`）。
+- 可执行文件：`self-loop`（旧别名 `task-center` 仍可用；也支持 `python -m task_center`）。
 - 全局选项：`--config PATH`、`--api-url URL`、`--json`、`--no-color`、`-v/--verbose`。
 - `--json` 输出机器可读 JSON（无 Rich 表格、无颜色）；错误也输出 JSON，便于脚本处理。
 - 人类输出使用 Rich 表格；时间按配置时区展示，并附时区名。
@@ -108,58 +108,58 @@ export TASK_CENTER_API__PORT=9000
 
 | 命令 | 作用 | 需要守护进程 |
 | --- | --- | --- |
-| `task-center init [DIR]` | 初始化配置、任务目录、数据目录 | 否 |
-| `task-center doctor` | 环境、配置、目录、数据库、端口自检 | 否 |
-| `task-center serve` | 启动调度器 + 执行器 + API | — |
-| `task-center status` | 汇总状态 | 否（读库） |
-| `task-center task list` | 任务列表 | 否 |
-| `task-center task show NAME` | 任务详情 | 否 |
-| `task-center task validate [PATH...]` | 校验清单 | 否 |
-| `task-center task reload` | 重新加载清单并同步注册表 | 是 |
-| `task-center task enable NAME` | 启用任务（写运行时覆盖） | 否 |
-| `task-center task disable NAME` | 禁用任务 | 否 |
-| `task-center run NAME` | 主动触发一次运行 | 是（或用 `--local`） |
-| `task-center runs list` | 运行历史 | 否 |
-| `task-center runs show ID` | 运行与尝试详情 | 否 |
-| `task-center runs logs ID` | 查看 stdout/stderr | 否 |
-| `task-center runs cancel ID` | 取消运行 | 是 |
+| `self-loop init [DIR]` | 初始化配置、任务目录、数据目录 | 否 |
+| `self-loop doctor` | 环境、配置、目录、数据库、端口自检 | 否 |
+| `self-loop serve` | 启动调度器 + 执行器 + API | — |
+| `self-loop status` | 汇总状态 | 否（读库） |
+| `self-loop task list` | 任务列表 | 否 |
+| `self-loop task show NAME` | 任务详情 | 否 |
+| `self-loop task validate [PATH...]` | 校验清单 | 否 |
+| `self-loop task reload` | 重新加载清单并同步注册表 | 是 |
+| `self-loop task enable NAME` | 启用任务（写运行时覆盖） | 否 |
+| `self-loop task disable NAME` | 禁用任务 | 否 |
+| `self-loop run NAME` | 主动触发一次运行 | 是（或用 `--local`） |
+| `self-loop runs list` | 运行历史 | 否 |
+| `self-loop runs show ID` | 运行与尝试详情 | 否 |
+| `self-loop runs logs ID` | 查看 stdout/stderr | 否 |
+| `self-loop runs cancel ID` | 取消运行 | 是 |
 
 ### 2.3 命令细节
 
 ```bash
 # 初始化（不覆盖已有文件，除非 --force）
-task-center init
-task-center init /srv/task-center
+self-loop init
+self-loop init /srv/task-center
 
 # 自检
-task-center doctor [--json]
+self-loop doctor [--json]
 
 # 启动守护进程
-task-center serve [--host 127.0.0.1] [--port 8765] [--no-api]
+self-loop serve [--host 127.0.0.1] [--port 8765] [--no-api]
 
 # 汇总（默认最近 24h）
-task-center status [--window 24h] [--json]
+self-loop status [--window 24h] [--json]
 
 # 任务
-task-center task list [--tag report] [--all] [--json]
-task-center task show daily_report [--json]
-task-center task validate [tasks/daily_report.yaml] [--json]
-task-center task reload [--json]
-task-center task enable daily_report
-task-center task disable daily_report
+self-loop task list [--tag report] [--all] [--json]
+self-loop task show daily_report [--json]
+self-loop task validate [tasks/daily_report.yaml] [--json]
+self-loop task reload [--json]
+self-loop task enable daily_report
+self-loop task disable daily_report
 
 # 触发
-task-center run daily_report \
+self-loop run daily_report \
   [--param date=2026-11-11]... \
   [--wait] [--wait-timeout 1h] [--local] [--json]
 
 # 运行历史
-task-center runs list [--task daily_report] [--status failed] \
+self-loop runs list [--task daily_report] [--status failed] \
   [--limit 20] [--offset 0] [--json]
-task-center runs show r_<id> [--json]
-task-center runs logs r_<id> [--attempt 1] [--stream stdout|stderr] \
+self-loop runs show r_<id> [--json]
+self-loop runs logs r_<id> [--attempt 1] [--stream stdout|stderr] \
   [--tail 200] [--follow]
-task-center runs cancel r_<id>
+self-loop runs cancel r_<id>
 ```
 
 参数规则：
@@ -174,8 +174,8 @@ task-center runs cancel r_<id>
 ### 2.4 输出示例
 
 ```text
-$ task-center status --window 24h
-Task Center  status (last 24h, Asia/Shanghai)
+$ self-loop status --window 24h
+SelfLoop  status (last 24h, Asia/Shanghai)
 Runs: 42   Success: 38   Failed: 2   Timed out: 1   Running: 1   Skipped: 0
 Success rate: 92.7%   Avg: 12.4s   P95: 48.1s
 
@@ -188,9 +188,9 @@ import_orders    failed        2026-11-11 06:15      2026-11-11 21:15      8
 
 ### 2.5 配置文件与任务清单的关系
 
-- `task-center.toml` 决定去哪里找清单、数据库放哪里。
+- `self-loop.toml` 决定去哪里找清单、数据库放哪里。
 - 任务清单是任务定义的来源；CLI 不提供创建任务的命令（避免生成不可 review 的 YAML）。
-- `task-center init` 只生成一份最小示例清单（`tasks/hello.yaml`，如不存在），不覆盖用户文件。
+- `self-loop init` 只生成一份最小示例清单（`tasks/hello.yaml`，如不存在），不覆盖用户文件。
 
 ### 2.6 退出码
 

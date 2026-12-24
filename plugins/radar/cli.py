@@ -1,4 +1,4 @@
-"""Radar CLI contribution (``task-center radar ...`` / ``task-center tech-radar ...``)."""
+"""Radar CLI contribution (``self-loop radar ...`` / ``self-loop tech-radar ...``)."""
 
 from __future__ import annotations
 

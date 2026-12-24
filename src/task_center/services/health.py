@@ -245,7 +245,7 @@ def render_week_data_run_lines(payload: dict[str, Any] | None) -> list[str]:
 
 
 def render_append_section(payload: dict[str, Any] | None) -> str:
-    """Render the historical append section used by ``task-center health append``."""
+    """Render the historical append section used by ``self-loop health append``."""
 
     if payload is None:
         body = ["- 未记录: 全部"]

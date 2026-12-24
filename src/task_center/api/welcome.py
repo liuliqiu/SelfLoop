@@ -2,8 +2,8 @@
 
 Issue #12/#17: every bundled plugin ships with ``enabled = false``.  New
 admins can open ``/welcome`` (linked from the home onboarding card, the
-settings plugins tab and ``task-center init``) to tick the features they
-want and hot-enable them in one step.  Only checked plugins are touched:
+settings plugins tab and ``self-loop init``, alias ``task-center init``) to tick
+the features they want and hot-enable them in one step.  Only checked plugins are touched:
 existing explicit ``true``/``false`` entries in ``plugins-state.json`` are
 preserved and unchecked plugins are never force-disabled.  Enabling is done
 through :meth:`PluginRuntime.enable_plugin` in dependency order with

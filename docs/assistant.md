@@ -74,7 +74,7 @@ run_turn(db, config, actor, message, conversation_id=None, *,
 
 ## 6. 插件 UI 与路由（part B）
 
-`plugins/assistant`（默认禁用，需在 `/settings/plugins` 或 `task-center plugin enable assistant` 显式启用）：
+`plugins/assistant`（默认禁用，需在 `/settings/plugins` 或 `self-loop plugin enable assistant` 显式启用）：
 
 | 路由 | 方法 | 说明 |
 | --- | --- | --- |

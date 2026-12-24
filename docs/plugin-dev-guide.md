@@ -10,7 +10,7 @@
 2. [docs/plugins.md](plugins.md)：运行时如何发现/校验/加载/卸载插件，清单字段、`PluginContext`、事件总线、`plugin_migrations`、配置与启停优先级。
 3. [docs/adr/ADR-002-plugin-spi-and-contributions.md](adr/ADR-002-plugin-spi-and-contributions.md)：内核与插件依赖方向（插件只 import 内核公开接口 + 自己的代码，插件间不互相 import）、贡献点契约、失败隔离、非沙箱边界。
 4. [plugins/template/](../plugins/template/)：最小可复制模板（`plugin.toml` + `plugin.py`），演示 JobHandler / ReviewSectionProvider / CLI 三类贡献与 `provides`/`consumes`/`conflicts_with` 声明示例。
-   - 自描述声明：`provides = ["kind:id", ...]` 声明你拥有的 artifact（如 `job_handler:my-plugin.echo`、`review_section:my-plugin.weekly`、`cli:my-plugin`），`consumes = [...]` 声明期望别人提供的 artifact（仅展示/诊断，缺失不阻止加载；硬依赖用 `requires`），`conflicts_with = ["other-plugin"]` 声明互斥（对方启用时你的插件声明式让位，不加载/不注册，`plugin info` 会显示 `conflict_reason`）。内置 owner 表见 [ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md)；改完用 `task-center plugin info <id> --graph` 查看依赖/被依赖/冲突关系。
+   - 自描述声明：`provides = ["kind:id", ...]` 声明你拥有的 artifact（如 `job_handler:my-plugin.echo`、`review_section:my-plugin.weekly`、`cli:my-plugin`），`consumes = [...]` 声明期望别人提供的 artifact（仅展示/诊断，缺失不阻止加载；硬依赖用 `requires`），`conflicts_with = ["other-plugin"]` 声明互斥（对方启用时你的插件声明式让位，不加载/不注册，`plugin info` 会显示 `conflict_reason`）。内置 owner 表见 [ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md)；改完用 `self-loop plugin info <id> --graph` 查看依赖/被依赖/冲突关系。
 5. 需要更全示例时看 [plugins/example/](../plugins/example/)（JobHandler / ReviewSectionProvider / CLI / API / UI nav / Event / `config_schema`）。
 
 > 安全与策略提醒（贯穿全文）：
@@ -162,17 +162,17 @@ class Plugin:
 
 ```bash
 # 方式 A：CLI（持久化到 <data_dir>/plugins-state.json，对新进程/重启生效）
-uv run task-center plugin enable my-plugin
-uv run task-center plugin info my-plugin      # 查看 id/version/状态/loaded/error/贡献
-uv run task-center doctor                     # 插件汇总、错误隔离提示、默认禁用策略提示
+uv run self-loop plugin enable my-plugin
+uv run self-loop plugin info my-plugin      # 查看 id/version/状态/loaded/error/贡献
+uv run self-loop doctor                     # 插件汇总、错误隔离提示、默认禁用策略提示
 
 # 方式 B：服务运行中由 admin 在 设置 → 插件（/settings/plugins）热启用/禁用
 #   等价请求：POST /settings/plugins/my-plugin/enable|disable（需 admin + CSRF）
-uv run task-center my-cli                     # 若沿用示例命令名，验证动态子命令挂载
+uv run self-loop my-cli                     # 若沿用示例命令名，验证动态子命令挂载
 ```
 
 - 启用优先级：`<data_dir>/plugins-state.json`（`plugins` 布尔，最高） > `[plugins.<id>].enabled` > `[plugins] disabled` > `[plugins] enabled` 白名单 > 清单 `enabled`。环境变量 `TASK_CENTER_PLUGINS_ENABLED` / `TASK_CENTER_PLUGINS_DISABLED` 仍可用。
-- 状态为 `error` 的插件不能直接 enable；先修复清单/代码，再 `plugin enable` 或重启。CLI `plugin enable/disable` **不重写 `task-center.toml`**（保留注释/格式），只写 JSON sidecar。
+- 状态为 `error` 的插件不能直接 enable；先修复清单/代码，再 `plugin enable` 或重启。CLI `plugin enable/disable` **不重写 `self-loop.toml`**（保留注释/格式），只写 JSON sidecar。
 - 服务运行中热启停：`PluginRuntime.enable_plugin` 会加载目标及被阻塞的已启用依赖方，并刷新周卡片/首页；`disable_plugin` 会先卸载已加载的依赖方。加载失败会把插件置 `error` 并记录，设置页显示错误，不影响其它插件与核心。
 - 若插件清单含 `config_schema`，可在 `/settings/config` 为它填配置（见 §2.6）。
 
@@ -190,7 +190,7 @@ uv run task-center my-cli                     # 若沿用示例命令名，验�
 ### 2.5 禁用 / 卸载验证
 
 ```bash
-uv run task-center plugin disable my-plugin
+uv run self-loop plugin disable my-plugin
 # 或 admin 在 /settings/plugins 点「禁用」（热生效）
 ```
 
@@ -221,7 +221,7 @@ default = "fast"
 - **校验**：清单校验会拒绝非法 `type`、类型不匹配的 `default`、缺失/不含默认值的 `options` 等（`PluginManifestError`，插件被隔离为 `error`）。
 - **保存**：`GET /settings/config`（仅 admin）列出所有带 `config_schema` 的插件卡片；`POST /settings/config/{plugin_id}`（仅 admin + CSRF）按 schema 解析表单，校验失败不落盘并 303 带 `error=`；成功写 `<data_dir>/plugins-state.json` 的 `configs[plugin_id]`（原子替换，保留 `plugins` 布尔与其他插件配置）。文件形如 `{"plugins": {"my-plugin": true}, "configs": {"my-plugin": {"greeting": "hi"}}}`。
 - **热应用**：保存后 `PluginRuntime.apply_plugin_config` 合并配置并热重载（已启用插件 unload→reload；禁用插件只保存不加载；`error` 且持久化为启用的插件会重试加载，仍失败则保持 `error` 并显示错误，不改写启用布尔）。
-- **读取 `ctx.config`**：`ctx.config` 是 `plugins-state.json` 的 `configs[<id>]` 与 `task-center.toml [plugins.<id>]` 合并后的 dict（state 覆盖同 key，保留 TOML 其他 key）。**schema 的 `default` 不会自动注入 `ctx.config`**——它用于设置页显示与保存校验时对缺省字段兜底（`boolean` 缺省为 false；可选 `integer`/`number`/`select` 空值填 `default`；`string`/`path` 空值为 `""`）。因此插件读取配置时应自行兜底默认值，如 `plugins/example/plugin.py` 的 `self.config.get("greeting", "hello")`。
+- **读取 `ctx.config`**：`ctx.config` 是 `plugins-state.json` 的 `configs[<id>]` 与 `self-loop.toml [plugins.<id>]` 合并后的 dict（state 覆盖同 key，保留 TOML 其他 key）。**schema 的 `default` 不会自动注入 `ctx.config`**——它用于设置页显示与保存校验时对缺省字段兜底（`boolean` 缺省为 false；可选 `integer`/`number`/`select` 空值填 `default`；`string`/`path` 空值为 `""`）。因此插件读取配置时应自行兜底默认值，如 `plugins/example/plugin.py` 的 `self.config.get("greeting", "hello")`。
 - **`restart_required`**：只作提示徽标；保存总会尝试热重载，但若插件在 `register` 时建立了进程级资源（如数据库连接/外部工具句柄），请提示管理员重启。
 - 全局配置：`ctx.app_config` 是完整 `Config`（只读使用，不要修改），`ctx.db`/`ctx.database` 在 lifespan 打开数据库后可用（`create_app` 返回时可能为 `None`；CLI `plugin list/info` 上下文同理）。
 
@@ -253,7 +253,7 @@ ctx.register_api_router(my_settings_router)
 | `register_review_section_provider(provider)` | 捕获 → 证据 → 周复盘（旧 `/summaries` 聚合） | 注册到 `task_center.review_sections`；实现 `async def section(ctx: ReviewContext) -> ReviewSection \| list[ReviewSection] \| None`；按 `order` 排序；provider 抛异常会被记录并跳过 | `tests/unit/test_review_sections.py`、`tests/unit/test_plugin_runtime.py`、`tests/unit/test_personal_plugins.py`、`tests/unit/test_garmin_health.py` |
 | `register_api_router(router, prefix=None)` | 任一路径的页面/API 入口 | `app.include_router(router, prefix=...)`；禁用/卸载移除该插件新增路由（404）；无 FastAPI app 上下文（`plugin list`/`doctor`）时为空操作 | `tests/unit/test_plugin_runtime.py`、`tests/unit/test_review_plugins.py`、`tests/unit/test_personal_plugins.py`、`tests/api/test_settings_plugins.py` |
 | `register_api_route(path, endpoint, methods=("GET",), name=None)` | 单个 JSON/页面路由 | `app.add_api_route`；`endpoint` 可为 async；卸载移除；无 app 时为空操作；重复路径可被既有路由遮蔽/冲突需自测 | `tests/unit/test_plugin_runtime.py`、`tests/api/test_ai_api.py`、`tests/api/test_settings_config.py`、`tests/unit/test_personal_plugins.py` |
-| `register_cli_command(name, callback, help="")` | CLI 入口（`task-center <name>`） | 接受普通可调用对象或 `typer.Typer` 子命令组；`name` 只能字母数字/`-`/`_`；重名冲突跳过；禁用/卸载后命令消失；CLI 运行时惰性加载启用插件 | `tests/unit/test_plugin_runtime.py`、`tests/unit/test_review_plugins.py`、`tests/unit/test_personal_plugins.py`、`tests/unit/test_ai_api.py`（`ai` CLI 与贡献） |
+| `register_cli_command(name, callback, help="")` | CLI 入口（`self-loop <name>`，别名 `task-center`） | 接受普通可调用对象或 `typer.Typer` 子命令组；`name` 只能字母数字/`-`/`_`；重名冲突跳过；禁用/卸载后命令消失；CLI 运行时惰性加载启用插件 | `tests/unit/test_plugin_runtime.py`、`tests/unit/test_review_plugins.py`、`tests/unit/test_personal_plugins.py`、`tests/unit/test_ai_api.py`（`ai` CLI 与贡献） |
 | `register_ui_slot(slot, entry)` | 导航 / 设置 Tab / 其他查询型 slot | `"nav"` 条目渲染到 `base.html` 侧边栏（admin 才能看到「设置」入口；非 admin 不可见）；`"settings_section"` 条目作为设置 Tab（`widget: "tab"`）；同 slot 同 `title+href` 冲突跳过；禁用/卸载撤销；其他 slot 可通过 `runtime.ui_slot_entries(slot)` 查询 | `tests/unit/test_plugin_runtime.py`、`tests/api/test_navigation.py`、`tests/api/test_settings_pages.py`、`tests/api/test_settings_plugins.py` |
 | `register_ai_tool(tool)` | AI Gateway 工具调用（§5） | 接受 `ToolDefinition`、映射或带属性的对象；写入 `ToolRegistry`（带 `permission`/`requires_confirmation`/来源 `plugin:<id>`）；写工具默认需确认；重名冲突记录并跳过；禁用/卸载撤销 | `tests/api/test_ai_api.py`（`test_plugin_can_contribute_ai_tool_and_prompt`、`test_plugin_ai_tool_conflict_is_isolated`）、`tests/unit/test_tool_registry.py`、`tests/unit/test_ai_gateway.py` |
 | `register_prompt(prompt)` | AI Gateway 提示词（§5） | 接受 `PromptTemplate` 或映射（`id`/`version`/`system`/`user`/`description`/`response_schema`）；同 `id@version` 冲突跳过；禁用/卸载撤销；版本化查询用 `PromptRegistry` | `tests/api/test_ai_api.py`、`tests/unit/test_prompt_registry.py`、`tests/unit/test_ai_gateway.py` |
@@ -268,12 +268,12 @@ ctx.register_api_router(my_settings_router)
 | 提供方贡献点 | 提供方被禁用/卸载/加载失败后，消费方/用户看到 |
 | --- | --- |
 | `APIRouter` / `APIRoute` | 该插件注册的页面/API 返回 404；其他路由与内核正常（如 `review` 禁用后 `/periods*`、`/planner*`、`/summaries*`、`/settings/periods` 404，但内核 `/api/v1/periods*` 仍在；`automation` 禁用后 `/` 回退内核 dashboard，`/scripts*` 等 404） |
-| `CLICommand` | `task-center <cmd>` 不再存在；CLI 重新创建时按当前状态加载（`review` 禁用后 `review`/`metrics`/`verify-week` 消失；`garmin` 禁用后 `health` 消失；`radar` 禁用后 `radar` 与兼容别名 `tech-radar` 消失） |
+| `CLICommand` | `self-loop <cmd>`（及旧别名 `task-center <cmd>`）不再存在；CLI 重新创建时按当前状态加载（`review` 禁用后 `review`/`metrics`/`verify-week` 消失；`garmin` 禁用后 `health` 消失；`radar` 禁用后 `radar` 与兼容别名 `tech-radar` 消失） |
 | `UISlot("nav")` | 侧边导航不显示该入口（`review` 禁用后不显示「周期」等；设置入口是内核 admin 专属，不受影响） |
 | `UISlot("settings_section")` | 设置页无对应 Tab；`/settings` 仍可访问（核心五个 Tab + 空态/其他插件 Tab）；插件贡献的设置路由 404 |
 | `JobHandler` | 注册表无该 handler；若已有 schedule 指向该 handler，调度器 tick 会记录「未知的 JobHandler」并 `disable_with_error` 停用该调度，不影响其它调度；`plugins-state` / `automation` 声明的 handler 被禁用时内核 fallback 也会移除（`_suppress_disabled_defaults`） |
 | `ReviewSectionProvider` | `collect_review_sections` 不再包含该区块（如禁用 `garmin` 后旧 `/summaries` 周总结仍生成，但「本周数据」无健康/跑步行；`health-review` 在发现 `garmin` 时本就主动让位）；provider 抛异常时记录日志并跳过该 provider |
-| `AITool` / `Prompt` | `PromptRegistry`/`ToolRegistry` 不再含该条目（`task-center ai prompts|tools` 可见变化）；AI Gateway 其余 prompt/tool 正常 |
+| `AITool` / `Prompt` | `PromptRegistry`/`ToolRegistry` 不再含该条目（`self-loop ai prompts|tools` 可见变化）；AI Gateway 其余 prompt/tool 正常 |
 | 事件订阅 | 卸载自动取消订阅，后续事件不再回调；插件间传递的自定义事件同理 |
 | `plugin_migrations` | 记录保留（只读孤儿），不阻止启动；重新启用时 `apply_migrations` 幂等跳过已登记版本 |
 
@@ -306,7 +306,7 @@ class Plugin:
 - **加载期失败**（`PluginManifestError`/坏 TOML/导入失败/`register` 抛错/依赖缺失或被禁用/版本不满足/环/迁移登记失败）：插件被隔离为 `status=error` 并在 `runtime.errors()` 记录原因；其他插件与核心照常启动；贡献错误（重复/冲突）记录在该插件的贡献错误里但不一定把插件置 `error`。
 - **运行期失败**：贡献回调异常（事件订阅、ReviewSectionProvider、JobHandler、AI 工具等）各自捕获隔离；HTTP 层统一错误处理（`AppError` → JSON `{"error":{"code","message"}}` 或错误页；未预期异常 500，不泄露堆栈到页面）。
 - **诊断入口**：
-  - CLI：`task-center plugin list [--json]`（含 `status/loaded/error/contributions`、`default_disabled_policy`）、`task-center plugin info <id> [--json]`、`task-center doctor`（已加载/错误/禁用插件与修复提示、默认禁用策略提示、AI 状态）；
+  - CLI：`self-loop plugin list [--json]`（含 `status/loaded/error/contributions`、`default_disabled_policy`）、`self-loop plugin info <id> [--json]`、`self-loop doctor`（已加载/错误/禁用插件与修复提示、默认禁用策略提示、AI 状态）；
   - 页面：`/settings/plugins`（列表/状态/错误/启用/禁用，admin only）、`/settings/plugins/{id}`（详情与贡献，admin only）、`/settings/config`（配置校验错误/热重载失败提示）；
   - 事件：`EventBus.errors()`（测试/诊断用）。
 - 常见修复：`status=error` 的插件先看 `plugin info`/`doctor` 的错误文本；`error` 状态不能直接 `enable`，修复代码/清单/依赖后重试；依赖被禁用时先启用依赖；配置保存后热重载失败会保留已保存配置与启用状态并显示错误。

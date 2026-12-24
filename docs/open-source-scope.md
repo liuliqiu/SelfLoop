@@ -42,7 +42,7 @@
 | --- | --- | --- |
 | 运行数据 | `var/`（`task-center.db`、`output/`、`var/radar/`、`var/health/`、`var/radar-server/`、日志、锁、上传） | `.gitignore` 已忽略 `var/`、`output/`；**不要删除旧 `.gitignore` 规则** |
 | SQLite 数据库 | `*.db`、`*.sqlite*` 及其 WAL/SHM | 位于 `var/` 下被忽略；不得移出 `var/` 提交 |
-| 环境与密钥 | `.env`、`.env.*`（保留 `.env.example`）、`task-center.local.toml`、`tech-radar.local.toml`、Garmin token（`.config/garmin/`、`garmin-token*`）、AI API key、易车签名密钥 | `.gitignore` 已忽略；`.env.example` 只含占位符（如 `sk-...`） |
+| 环境与密钥 | `.env`、`.env.*`（保留 `.env.example`）、`self-loop.local.toml`、`tech-radar.local.toml`、Garmin token（`.config/garmin/`、`garmin-token*`）、AI API key、易车签名密钥 | `.gitignore` 已忽略；`.env.example` 只含占位符（如 `sk-...`） |
 | 缓存/工具目录 | `.venv/`、`__pycache__/`、`.pytest_cache/`、`.mypy_cache/`、`.ruff_cache/`、`.coverage*`、`.uv-cache/` | 已忽略 |
 | 真实来源配置 | 个人订阅源/关键词/分类清单、本机路径（`/Users/...`、`~/...`） | `tech-radar.toml` 为默认示例；个人覆盖放忽略的 `tech-radar.local.toml` |
 | 真实内容 | 周计划卡片、周总结、复盘草稿、健康/跑步数据、雷达真实结果、Markdown 上传、个人提示词与调优文本 | 全部在 `var/` 或私有插件配置，不入仓 |

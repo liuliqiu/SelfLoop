@@ -1,6 +1,6 @@
 # Security Policy
 
-SelfLoop（包名/CLI `task-center`）是本地优先、自托管的单用户/小团队工具。请按下面的方式报告与部署。
+SelfLoop（包名/CLI `self-loop`）是本地优先、自托管的单用户/小团队工具。请按下面的方式报告与部署。
 
 ## 支持版本
 
@@ -28,17 +28,17 @@ SelfLoop（包名/CLI `task-center`）是本地优先、自托管的单用户/�
 
 ### 账号、Session 与 CSRF
 
-- 首次使用先用本机终端创建首个 admin 人类账号：`task-center user create admin --password '强密码'`（首个人类账号自动成为 admin，之后默认 member）；登录后尽快改密：`task-center user set-password admin --password '新密码'`（会使旧 session 失效）。
+- 首次使用先用本机终端创建首个 admin 人类账号：`self-loop user create admin --password '强密码'`（首个人类账号自动成为 admin，之后默认 member）；登录后尽快改密：`self-loop user set-password admin --password '新密码'`（会使旧 session 失效）。
 - 密码使用 `scrypt` + 随机 salt、恒时比较；session cookie 为 HttpOnly、SameSite=Lax，服务端只存哈希，默认 7 天过期（`[server].session_ttl_seconds` / `TASK_CENTER_SESSION_TTL_SECONDS` 可调）。
 - 所有改变状态的请求（页面表单与 `/api/v1` 写接口，`/login` 除外）都需要 CSRF token（`X-CSRF-Token` 或表单 `_csrf`）；缺失/错误返回 403 `csrf_invalid`。
-- API token（Bearer，供 AI 账号/脚本）明文只显示一次、库中只存 SHA-256 哈希；按用途分开、最小权限、定期轮换，泄露后 `task-center token revoke <id>` 立即撤销。Bearer 请求不需要 CSRF，但不要与 cookie 混用。
+- API token（Bearer，供 AI 账号/脚本）明文只显示一次、库中只存 SHA-256 哈希；按用途分开、最小权限、定期轮换，泄露后 `self-loop token revoke <id>` 立即撤销。Bearer 请求不需要 CSRF，但不要与 cookie 混用。
 - 本地 CLI（`user`/`token`）直接操作 SQLite，只应由本机 OS 用户使用，保护 `data_dir` 权限（默认 `0700`）。
 
 ### 插件（非沙箱）
 
 - **进程内插件是受信任代码，不是沙箱**：`capabilities` 仅用于展示/审计，不构成权限边界；插件可访问进程内一切资源。
 - 只安装/放置你信任的插件；不从 Web 安装任意插件（Web 端不提供安装入口）；不运行来源不明的 `plugins/<id>/` 或 entry point。
-- 个人/集成插件（`garmin`、`visuals`、`tech-radar`、`health-review` 等）可选：不需要时用 `task-center plugin disable <id>` 或 `[plugins] disabled` 禁用；禁用后核心可正常启动，相关页面/导航/CLI/API 撤销。
+- 个人/集成插件（`garmin`、`visuals`、`tech-radar`、`health-review` 等）可选：不需要时用 `self-loop plugin disable <id>` 或 `[plugins] disabled` 禁用；禁用后核心可正常启动，相关页面/导航/CLI/API 撤销。
 
 ### AI 与外部内容
 

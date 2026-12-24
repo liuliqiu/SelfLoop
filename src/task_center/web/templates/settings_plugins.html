@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}设置 · 插件 · Task Center{% endblock %}
+{% block title %}设置 · 插件 · SelfLoop{% endblock %}
 {% block heading %}设置 · 插件{% endblock %}
 {% block content %}
 {% include "settings_tabs.html" %}
@@ -17,7 +17,7 @@
   </div>
   <p class="muted small">
     第一次使用？打开 <a href="/welcome">首次运行引导</a> 按功能勾选并一键热启用（只处理勾选项，已有启用/禁用状态保留）。
-    命令行：<code>task-center plugin list</code> / <code>task-center plugin enable &lt;id&gt;</code>。
+    命令行：<code>self-loop plugin list</code> / <code>self-loop plugin enable &lt;id&gt;</code>。
   </p>
   {% if plugin_rows %}
   <table class="table compact plugins-table">

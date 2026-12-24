@@ -79,8 +79,11 @@
 
 ## 7. URL / CLI / 配置兼容策略
 
+- **用户可见品牌（issue #8 已完成）**：CLI 主名 `self-loop`、主配置文件名 `self-loop.toml`、页面标题与导航品牌 `SelfLoop`、启动/健康日志产品名 `SelfLoop` 已统一；文档/示例/脚本默认示例改为 `self-loop` / `self-loop.toml`。
+- **旧名仍兼容**：CLI 别名 `task-center`（同一 `task_center.cli:app`，旧脚本/测试继续可用）；配置文件查找顺序 `self-loop.toml` → `task-center.toml`（显式 `--config` 优先，显式旧文件名可读；两者同时存在时 `self-loop.toml` 优先）；旧 `task-center.toml` 不会被自动覆盖；环境变量 `SELF_LOOP_*` 优先于 `TASK_CENTER_*`（如 `SELF_LOOP_CONFIG` > `TASK_CENTER_CONFIG`，`TASK_CENTER_*` 继续兼容）。
+- **暂保留不改**：Python 导入包 `src/task_center` / `task_center`、分发名 `task-center`、数据库文件名 `task-center.db`、插件 entry point group `task_center.plugins` 按 issue #8 方案在模块/包层另计，本阶段不重命名；`/health` 响应字段契约与 URL 不变。
 - **URL**：P1/P2 保留现有全部页面与 `/api/v1` 路径（`/scripts*`、`/tasks*`、`/runs*`、`/planner*`、`/summaries*`、`/visuals*`、`/results`、`/uploads`、`/artifacts*`、`/links`、`/l/{id}` 等）；新路由只增不改；插件路由挂载确保不与现有前缀冲突（如 `/api/v1/plugins/...` 或插件前缀）。旧书签/链接保持可用。
-- **CLI**：保留 `task-center init/serve/doctor/version/verify-week/metrics/health` 及参数（`serve --full` 迁移期保留，之后按 ADR-005 由登录替代，给出弃用提示/应急只读）；新增 `task-center plugin list/enable/disable/info` 等只增不改。包名 `task-center`、模块 `task_center` 不在 P1/P2 重命名。
+- **CLI**：主名 `self-loop init/serve/doctor/version/verify-week/metrics/health` 及参数（别名 `task-center` 保留；`serve --full` 迁移期保留，之后按 ADR-005 由登录替代，给出弃用提示/应急只读）；新增 `self-loop plugin list/enable/disable/info` 等只增不改。包名 `task-center`、模块 `task_center` 不在 P1/P2 重命名。
 - **配置**：现有 `[core]/[server]/[fs]/[executor]/[scheduler]/[artifacts]/[ai]/[visuals]/[health]` 键继续可读；新增 `[plugins.<id>]` 与账户/安全配置节；旧键迁移映射并给提示（不静默丢弃）；`--full`、`safe_mode` 在新认证上线前保留。
 - **数据库**：schema v5 保持可被新代码读取（适配器）；新 schema 版本升级只在迁移阶段显式进行，旧程序若打开新库应明确报版本不匹配（沿用现有 `schema_version` 检查机制）。
 - **回环/本机默认**：认证就绪前继续默认 `127.0.0.1`、Host/Origin 校验、拒绝 `Origin: null`；认证就绪后再按 ADR-005 调整。

@@ -9,9 +9,9 @@
 - 密钥只从环境变量读取（由 `api_key_env` 指定），不写入配置、数据库或日志。
 - 测试与离线演示可用 `provider = "mock"`（不访问网络、无需 key）。
 
-## 2. 配置（`task-center.toml` 的 `[ai]` 与 `<data_dir>/ai-config.json`）
+## 2. 配置（`self-loop.toml` 的 `[ai]` 与 `<data_dir>/ai-config.json`）
 
-配置优先级（高 → 低）：**环境变量**（`TASK_CENTER_AI_ENABLED`、`TASK_CENTER_AI_MODEL`、`TASK_CENTER_AI_BASE_URL` 等，应急开关最高优先） > **`<data_dir>/ai-config.json`**（设置中心「模型」Tab 保存） > **`task-center.toml [ai]` / `[ai.profiles.*]`** > 默认值。
+配置优先级（高 → 低）：**环境变量**（`TASK_CENTER_AI_ENABLED`、`TASK_CENTER_AI_MODEL`、`TASK_CENTER_AI_BASE_URL` 等，应急开关最高优先） > **`<data_dir>/ai-config.json`**（设置中心「模型」Tab 保存） > **`self-loop.toml [ai]` / `[ai.profiles.*]`** > 默认值。
 
 - **设置中心「模型」Tab**（`/settings/models`，仅 admin）：查看状态卡（`disabled/unconfigured/missing_key/ready`、默认 profile、key 是否可用、启用/预算/限流），修改全局设置（enabled/default_profile/budget_usd/rate_limit_per_minute），新建/编辑/设为默认/删除 profile。保存写入 `<data_dir>/ai-config.json` 并**热生效**（`app.state.tc.config.ai` 与运行中 AI Gateway 立即切换，`/api/v1/ai/status`、`/api/v1/ai/profiles` 即时反映；新进程通过 `load_config` 读取）；校验失败返回 HTTP 400 且不写盘/不改运行配置。
 - **密钥只从环境变量读取**：`ai-config.json` 只保存 `api_key_env`（环境变量名）与 `base_url_env` 等，**绝不保存/回显明文 API key**；页面只显示 key 是否已设置（按 env 判断）。
@@ -75,7 +75,7 @@ max_retries = 1                    # 可重试 provider 错误的次数（0-5）
 
 | 工作流 | 入口 | 说明 |
 | --- | --- | --- |
-| 周复盘预备 | 周期首页「预备复盘」、`/periods/{kind}/{key}` 页面、`POST /api/v1/periods/{id}/ai/prepare`、`task-center review prepare` | 生成独立 `review.ai_meta.ai_draft`（`pending/accepted/ignored`）；AI 不可用/关闭时回退规则草稿；**不改人写字段**，人工采纳（adopt）才写入 |
+| 周复盘预备 | 周期首页「预备复盘」、`/periods/{kind}/{key}` 页面、`POST /api/v1/periods/{id}/ai/prepare`、`self-loop review prepare` | 生成独立 `review.ai_meta.ai_draft`（`pending/accepted/ignored`）；AI 不可用/关闭时回退规则草稿；**不改人写字段**，人工采纳（adopt）才写入 |
 | 输出陪练 | 复盘页陪练、`POST /api/v1/reviews/{id}/ai/coach` | 提问/找缺口；对话存 `ai_meta.coach_messages`，**从不写 `output_text`** |
 | 上卷草稿 | 上卷页、`POST /api/v1/periods/{id}/ai/rollup`、`POST /periods/{kind}/{key}/rollup` | 只汇总已确认子复盘；覆盖率/缺口写入 `ai_meta`；已确认父复盘不自动覆盖；不可用回退规则 |
 | 捕获整理 | 收件箱 `/capture` AI 分类、`POST /api/v1/captures/ai/classify` | 只记录建议到 `capture.meta`/`ai_suggestions`，不自动归档/删除/合并 |
@@ -88,18 +88,18 @@ max_retries = 1                    # 可重试 provider 错误的次数（0-5）
 ## 5. CLI、API 与页面
 
 ```bash
-uv run task-center ai status        # enabled/state/default_profile/profiles/key 可用性（不显示密钥）
-uv run task-center ai prompts       # PromptRegistry（内置 + 插件）
-uv run task-center ai tools         # ToolRegistry 与权限
-uv run task-center ai invocations   # 最近调用审计（默认 admin 空间 / owner 内）
-uv run task-center ai usage         # 本月 AI 用量/花费/预算/按 profile 与模型拆分（--month YYYY-MM、--json）
-uv run task-center ai purge --yes   # 删除默认空间 AI 调用与工具调用审计
+uv run self-loop ai status        # enabled/state/default_profile/profiles/key 可用性（不显示密钥）
+uv run self-loop ai prompts       # PromptRegistry（内置 + 插件）
+uv run self-loop ai tools         # ToolRegistry 与权限
+uv run self-loop ai invocations   # 最近调用审计（默认 admin 空间 / owner 内）
+uv run self-loop ai usage         # 本月 AI 用量/花费/预算/按 profile 与模型拆分（--month YYYY-MM、--json）
+uv run self-loop ai purge --yes   # 删除默认空间 AI 调用与工具调用审计
 ```
 
 - JSON API（需登录 / Bearer；写请求需 CSRF 或 token）：`GET /api/v1/ai/status`、`GET /api/v1/ai/profiles`、`GET /api/v1/ai/usage?month=YYYY-MM`、`GET|DELETE /api/v1/ai/invocations`、`GET /api/v1/ai/tool-invocations`（可按 `status`/`invocation_id`/`conversation_id` 过滤）、`GET /api/v1/ai/audit`（模型调用 + 工具调用合并审计，owner 隔离），以及 `/api/v1/periods/{id}/ai/*`、`/api/v1/reviews/{id}/ai/*`、`/api/v1/captures/ai/*`、`/api/v1/ai/suggestions*`、`/api/v1/ai/maintenance/scan`、`/api/v1/ai/feedback`。
 - 用量 API（`GET /api/v1/ai/usage`）：`month` 默认当前本地月（按 `config.timezone`），非法格式/月份返回 400（`invalid_month`）；返回 `month`/`period`、`calls`/`succeeded`/`fallback`/`failed`/`status_counts`、`tokens{input,output,total}`、`cost_usd`、`budget_usd`、`remaining_usd`、`percent`、`status`（`ok|warning|over|unlimited`）、`warning`、`by_profile`、`by_model`、`by_day`；无调用返回 0 与空数组。严格按当前登录用户空间统计（忽略 `owner_id` 越权），不写库、不调用 provider。
 - 页面：`/ai/audit`（顶部「本月 AI 用量」区块：月份选择 `?month=YYYY-MM`、调用次数/tokens/花费/剩余预算与使用率/告警、按 profile/model 小表、无调用空态；下方为 AI 状态/审计/反馈与「工具调用审计」表：逐工具记录时间/工具名/权限来源/状态/错误/耗时/关联模型 `invocation_id`，owner 隔离、管理员不越权；由 `assistant` 插件提供）、`/assistant`（助手说明页）、周期/复盘/收件箱页内的 AI 按钮。
-- `task-center doctor` 汇总 AI 状态提示。
+- `self-loop doctor` 汇总 AI 状态提示。
 
 ## 6. 隐私与安全
 

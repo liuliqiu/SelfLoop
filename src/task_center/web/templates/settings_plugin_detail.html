@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}设置 · 插件 · {{ plugin.id }} · Task Center{% endblock %}
+{% block title %}设置 · 插件 · {{ plugin.id }} · SelfLoop{% endblock %}
 {% block heading %}设置 · 插件 · {{ plugin.id }}{% endblock %}
 {% block content %}
 {% include "settings_tabs.html" %}
@@ -57,7 +57,7 @@
   <div class="panel-head">
     <div>
       <h2>依赖 / 被依赖 / 提供 / 消费关系</h2>
-      <span class="muted small">ASCII 关系图（等价于 <code>task-center plugin info {{ plugin.id }} --graph</code>）</span>
+      <span class="muted small">ASCII 关系图（等价于 <code>self-loop plugin info {{ plugin.id }} --graph</code>）</span>
     </div>
   </div>
   {% if relationships.conflicts %}
