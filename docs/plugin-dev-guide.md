@@ -83,7 +83,7 @@ ui_slots = ["nav", "settings_section"]
 | `contributions` | ✅ 已实现（仅元数据） | 表或数组，原样保留供审计/文档；**注册贡献点是 `plugin.py` 里调用 `ctx.register_*` 完成的，不是靠清单声明** |
 | `config_schema` | ✅ 已实现 | `[plugin.config_schema.<key>]`，驱动设置中心「配置」Tab 渲染/校验/保存；详见 §2.6 |
 | `provides` / `consumes` | ✅ 已实现（展示/诊断） | `kind:id` 字符串数组（非空、无重复）：`provides` 声明你拥有的 artifact（注册表据此算 owner 表并诊断重复提供冲突）；`consumes` 声明期望别人提供的 artifact（仅展示/诊断/影响分析，缺失不阻止加载；硬依赖用 `requires`）。见 [ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md) |
-| `conflicts_with` | ✅ 已实现 | kebab-case 插件 id 数组（不含自身/无重复）；对方已发现且启用时本插件声明式让位（`disabled`，`conflict_reason = "conflict_with:<id>"`，不加载/不注册）；对方禁用/不存在时正常加载。`plugin info`/`--graph`、`/settings/plugins` 可见 |
+| `conflicts_with` | ✅ 已实现 | kebab-case 插件 id 数组（不含自身/无重复）；对方已发现且启用时本插件声明式让位（`disabled`，`conflict_reason = "conflict_with:<id>"`，不加载/不注册）；对方禁用/不存在时正常加载。`plugin info`/`--graph`、`/settings/plugins/{id}` 可见（列表只保留 ID/名称/版本/API/状态/操作列） |
 
 > 入口解析与发现：`PluginRegistry.discover()` 扫描项目根 `plugins/<id>/plugin.toml`（相邻 `plugin.py`）、`plugins/*.toml` 单文件清单，以及 Python entry points group `task_center.plugins`。同一个 id 只加载一次。
 

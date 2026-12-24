@@ -120,7 +120,7 @@ def register(self, ctx):
 约定：
 
 - 重复注册：JobHandler、CLI 命令、ReviewSectionProvider、同 slot 同标题/链接的 UI 条目冲突时记录错误并跳过（不抛异常拖垮插件）；`automation.argv` 由内置 `automation` 插件注册（未发现该插件时内核保留兼容默认 handler，禁用/卸载 automation 时撤销），健康 `ReviewSectionProvider` 由 `garmin` 插件注册；`health-review` 声明 `conflicts_with = ["garmin"]`，当 `garmin` 被发现且启用时由注册表声明式让位（`disabled`，`conflict_reason = "conflict_with:garmin"`，不加载/不注册），仅在 `garmin` 禁用或不存在时加载注册。
-- 冲突诊断：注册表 `conflicts()` 记录 `duplicate_artifact`（两个启用插件提供同一 artifact：`artifact 'X' 同时由 A 与 B 提供`）与 `conflict_shadowed`（`conflicts_with` 让位）；`plugin list`/`plugin info`/`doctor`/`/settings/plugins` 均显示。`conflicts_with` 让位的插件即使被显式启用仍让位，需先禁用/移除对方。`register_cli_command` 同时接受普通可调用函数与 `typer.Typer` 子命令组（如 review 的 `metrics`/`review`、radar 的 `radar` CLI 与兼容别名 `tech-radar`、garmin 的 `health` CLI）。
+- 冲突诊断：注册表 `conflicts()` 记录 `duplicate_artifact`（两个启用插件提供同一 artifact：`artifact 'X' 同时由 A 与 B 提供`）与 `conflict_shadowed`（`conflicts_with` 让位）；`plugin list`/`plugin info`/`doctor`/`/settings/plugins/{id}` 均显示。设置页插件列表 `/settings/plugins` 仅保留 ID、名称、版本、API、状态、操作列，依赖/提供/来源/路径与关系诊断集中在插件详情页。`conflicts_with` 让位的插件即使被显式启用仍让位，需先禁用/移除对方。`register_cli_command` 同时接受普通可调用函数与 `typer.Typer` 子命令组（如 review 的 `metrics`/`review`、radar 的 `radar` CLI 与兼容别名 `tech-radar`、garmin 的 `health` CLI）。
 - CLI 命令回调为普通可调用对象（Typer 会按函数签名解析选项）；`register_api_route` 的 `endpoint` 可直接是 async 函数。
 - `register_api_router`/`register_api_route` 在无 FastAPI app 的上下文（如 `plugin list`/`doctor`）中是空操作（不报错）。
 - UI slot `"nav"` 的条目会出现在 `base.html` 侧边导航；核心「设置」入口（`/settings`）与侧边栏渲染仅对 admin 可见，非 admin 访问 `/settings` 返回 403。

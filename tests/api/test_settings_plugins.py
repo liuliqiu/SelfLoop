@@ -508,17 +508,53 @@ async def test_settings_detail_shows_relationships_and_conflict_summary(tmp_path
         assert "plugin garmin" in html
         assert "provides" in html
         assert "被依赖（required_by）" in html
+        # Detail page keeps source/path and the relationship graph.
+        assert "<th>来源</th>" in html
+        assert "local" in html
+        assert str(tmp_path / "plugins" / "garmin") in html
+        assert "依赖（requires）" in html
+        assert "提供（provides）" in html
+        assert "data-plugin-graph" in html
 
         shadowed = await client.get("/settings/plugins/health-review")
         assert shadowed.status_code == 200
         assert "conflict_with:garmin" in shadowed.text
         assert "garmin" in shadowed.text
+        assert "<th>来源</th>" in shadowed.text
+        assert "data-plugin-graph" in shadowed.text
 
         listing = await client.get("/settings/plugins")
         assert listing.status_code == 200
-        assert "conflict_with:garmin" in listing.text
-        assert "让位" in listing.text
-        assert "review_section:garmin.health" in listing.text
+        list_html = listing.text
+        assert 'class="table compact plugins-table"' in list_html
+        table_html = list_html.split('class="table compact plugins-table"', 1)[1].split(
+            "</table>", 1
+        )[0]
+        # List only keeps ID/name/version/API/status/actions columns.
+        for header in ("ID", "名称", "版本", "API", "状态", "操作"):
+            assert f"<th>{header}</th>" in table_html, header
+        assert "<th>依赖 / 提供</th>" not in table_html
+        assert "<th>来源</th>" not in table_html
+        assert table_html.count("<th>") == 6
+        assert table_html.count("<td>") == 6 * len(DEFAULT_PLUGINS)
+        # List no longer displays requires/provides/consumes/conflicts or source/path.
+        for hidden in (
+            "review_section:garmin.health",
+            "cli:health",
+            "requires:",
+            "provides:",
+            "consumes:",
+            "conflicts_with:",
+            "conflict_with:garmin",
+            "让位",
+            "data-plugin-issues",
+            "依赖/加载问题",
+            str(tmp_path / "plugins"),
+        ):
+            assert hidden not in table_html, hidden
+        assert "<th>依赖 / 提供</th>" not in list_html
+        assert "<th>来源</th>" not in list_html
+        assert "冲突诊断" not in list_html
 
 
 async def test_settings_garmin_disable_hands_section_to_health_review(tmp_path: Path) -> None:

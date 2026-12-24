@@ -71,7 +71,7 @@ conflicts_with = ["other-plugin-id"]   # kebab-case 插件 id 列表，非空、
 
 - 注册表提供 `relationships(plugin_id)`：`requires`、`required_by`（被哪些插件 `requires`，含传递基础）、`provides`、`consumes`、`conflicts_with`、`conflict_reason`、`blocker`、`conflicts`（相关诊断消息）；`format_relationship_graph()` 将其渲染为 ASCII 树。
 - CLI：`task-center plugin info <id> --graph`（别名 `--tree`）打印关系图；`plugin info`（非 graph）与 `plugin list` 显示 `provides`/`consumes`/`conflicts_with` 与 `conflict_reason`；`plugin list --json` 增加 `conflicts` 与 `artifact_owners`；`doctor` 输出关系诊断与被让位插件原因。
-- 设置页：`/settings/plugins` 列表显示 `requires`/`provides`/`consumes`/`conflicts_with` 与让位摘要、冲突诊断；`/settings/plugins/{id}` 详情展示这些字段与 ASCII 关系图（服务端渲染，无需图表库）。
+- 设置页：`/settings/plugins` 列表仅保留 `ID`/`名称`/`版本`/`API`/`状态`/`操作` 列（不展示依赖/提供、来源/路径、关系与冲突诊断）；`/settings/plugins/{id}` 详情展示 `source`/`path`、`requires`/`required_by`/`provides`/`consumes`/`conflicts_with`、让位与冲突诊断以及 ASCII 关系图（服务端渲染，无需图表库）。
 - 无 schema 变更（不新增表）；artifact owner 表是运行时从清单计算的内存视图。
 
 ## 3. 后果
