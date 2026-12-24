@@ -1,0 +1,21 @@
+{
+  "task": "S21",
+  "traceId": "run-20261224160606-42705d",
+  "outcome": "aborted",
+  "turns": 21,
+  "tokens": {
+    "input": 5347706,
+    "output": 23773
+  },
+  "costUsd": 1.540288,
+  "latencyMs": 153977,
+  "preEstimate": {
+    "source": "rules",
+    "difficulty": 3,
+    "expectedTurns": 6,
+    "expectedCostUsd": 0.00294,
+    "expectedLatencyMs": 126240
+  },
+  "verification": "uv sync --all-groups && uv run pytest -q (1078 passed); ruff check/format; mypy src scripts",
+  "accepted": true
+}

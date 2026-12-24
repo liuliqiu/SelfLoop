@@ -88,30 +88,6 @@ def _settings_plugin_status_label(record: Any) -> str:
     return str(record.status)
 
 
-def _plugin_requirement_issues(
-    records: list[Any], conflicts: list[dict[str, Any]] | None = None
-) -> list[str]:
-    """Summarize dependency/artifact conflicts visible in the current registry."""
-
-    issues: list[str] = []
-    seen: set[str] = set()
-
-    def add(message: str) -> None:
-        if message and message not in seen:
-            seen.add(message)
-            issues.append(message)
-
-    for record in records:
-        if record.error:
-            add(f"{record.id}: {record.error}")
-        reason = getattr(record, "conflict_reason", None)
-        if reason:
-            add(f"{record.id}: 已让位（{reason}）")
-    for item in conflicts or []:
-        add(str(item.get("message", "")).strip())
-    return issues
-
-
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
@@ -711,7 +687,6 @@ def create_app(config: Config) -> FastAPI:
             rows.append(data)
         return {
             "plugin_rows": rows,
-            "plugin_issues": _plugin_requirement_issues(records, runtime.conflicts()),
             "error": error or request.query_params.get("error", ""),
             "warn": warn or request.query_params.get("warn", ""),
             "notice": notice or request.query_params.get("notice", ""),

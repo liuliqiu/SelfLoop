@@ -1,0 +1,32 @@
+id: selfdev-20261225-s21-plugin-list-columns
+kind: bugfix
+difficulty: 2
+input: |
+  在 SelfLoop 实现 GitHub issue #21：插件列表隐藏「依赖 / 提供」与「来源」列，仅在插件详情页展示。最多 40 轮；读必要文件后尽快动手；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $1.5。
+
+  前置：HEAD dfe6242（1078 tests 全绿）。先读 `src/task_center/web/templates/settings_plugins.html`、`settings_plugin_detail.html`、`src/task_center/api/settings_plugins.py`（或相关路由）、`tests/api/test_settings_plugins*.py` 与 `tests/api/test_plugin_*.py`。
+
+  需求（issue #21）：
+  1. `/settings/plugins` 表格移除「依赖 / 提供」和「来源」两列表头及每行对应单元格；保留 ID、名称、版本、API、状态、操作列。列表不再展示 requires/provides/consumes/conflicts_with 与 source/path 内容。
+  2. `/settings/plugins/{id}` 详情页保持现有来源、requires/required_by/provides/consumes/conflicts_with 与关系图完整展示，不得删减。
+  3. 更新/新增页面测试断言：列表不包含「依赖 / 提供」「来源」表头及这些内容；详情页仍包含来源/依赖/提供与关系图；其余设置/插件测试不回归。
+  4. 文档如 README/docs/plugins.md 提到列表列时同步（如有）。
+  5. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 1.5
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace
