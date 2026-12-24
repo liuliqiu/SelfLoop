@@ -159,7 +159,7 @@ SQLite 文件默认 `var/task-center.db`，异步 SQLAlchemy + WAL + 写锁串�
 | `uploads.py` | 文档上传：`.md/.markdown/.txt/.docx/.xlsx/.pptx/.pdf/.csv/.json/.html/.htm/.xml`，文本要求 UTF-8 与无 NUL、大小限制、原子写入 `artifacts.upload_dir`；二进制仅保存/下载 |
 | `planner.py` | 周看板：条目 CRUD、移动日期、标签校验/chips、周视图、生成周总结 Markdown |
 | `planner_metrics.py` | 从周计划内容提取运动/体重/工作天数等指标、冲突校验/人工指标覆盖 |
-| `planner_summaries.py` | 周总结自动生成（上一周首次访问）、手动创建、树形父子总结、连续区间父总结、追加合并、AI 汇总/规则回退 |
+| `planner_summaries/`（包，门面 `__init__.py`） | 周总结自动生成（上一周首次访问）、手动创建、树形父子总结、连续区间父总结、追加合并、AI 汇总/规则回退 |
 | `visuals_scenes.py` / `weekly_visuals.py` | 最近 3–12 周指标 → imagekit 场景/PNG 缓存、失败降级 |
 | `health.py` | Garmin 健康/跑步摘要渲染、周总结健康行/跑步动态行、历史追加/替换 |
 | `health_runs.py` | Garmin 跑步活动列表/FIT 解析/按公里分段/周聚合/卡片机器块回写 |

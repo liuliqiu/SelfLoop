@@ -78,16 +78,39 @@ def test_planner_summaries_facade_exposes_public_api() -> None:
         assert hasattr(planner_summaries, name), name
 
 
+def test_legacy_top_level_modules_have_been_removed() -> None:
+    for name in ("ai_workflows.py", "planner_summaries.py"):
+        legacy = SERVICES / name
+        assert not legacy.exists(), f"legacy module still present: {legacy}"
+        assert not legacy.is_file(), f"legacy module still present: {legacy}"
+
+
+def test_imports_resolve_to_package_facades() -> None:
+    for package, module in (
+        ("ai_workflows", ai_workflows),
+        ("planner_summaries", planner_summaries),
+    ):
+        facade = SERVICES / package / "__init__.py"
+        assert facade.is_file(), facade
+        assert Path(module.__file__).resolve() == facade.resolve()
+        assert hasattr(module, "__path__"), f"{package} must be a package"
+
+
 def test_facades_are_packages_with_small_modules() -> None:
     assert (SERVICES / "ai_workflows" / "__init__.py").is_file()
     assert (SERVICES / "planner_summaries" / "__init__.py").is_file()
     for package, facade_limit in (("ai_workflows", 250), ("planner_summaries", 250)):
         modules = sorted((SERVICES / package).glob("*.py"))
         assert len(modules) >= 6
+        facade_paths = [path for path in modules if path.name == "__init__.py"]
+        assert facade_paths, f"missing __init__.py in {package}"
         for path in modules:
             lines = len(path.read_text(encoding="utf-8").splitlines())
             limit = facade_limit if path.name == "__init__.py" else 500
             assert lines < limit, (path.name, lines)
+        for facade_path in facade_paths:
+            lines = len(facade_path.read_text(encoding="utf-8").splitlines())
+            assert lines < facade_limit, (facade_path.name, lines)
 
 
 def test_split_submodules_import_independently_without_cycles() -> None:
