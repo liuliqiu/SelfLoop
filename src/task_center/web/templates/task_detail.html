@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ task.name }} · Task Center{% endblock %}
+{% block title %}{{ task.name }} · SelfLoop{% endblock %}
 {% block heading %}{{ task.name }}{% endblock %}
 {% block actions %}
   <a class="btn ghost" href="/tasks">返回任务</a>
@@ -110,7 +110,7 @@
     </label>
     {% endif %}
     <p class="hint">
-      时区：{{ schedule.timezone if schedule else config.timezone }}。只在 <code>task-center serve</code> 运行时生效（休眠/关机会错过）；
+      时区：{{ schedule.timezone if schedule else config.timezone }}。只在 <code>self-loop serve</code> 运行时生效（休眠/关机会错过）；
       错过超过 60 秒不补跑；同一任务运行中会跳过本次。示例：<code>0 7 * * *</code>、<code>*/15 * * * *</code>、<code>0 9 * * 1-5</code>。
       “暂停到次月第一次触发”只对定时运行生效；成功后本月剩余每日触发会取消，次月重新开始。
     </p>

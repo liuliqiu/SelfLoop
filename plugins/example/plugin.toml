@@ -1,6 +1,6 @@
 # 示例插件清单（默认禁用；用于演示字段、本地发现与真实加载）。
-# 复制本目录到 <项目根>/plugins/<id>/plugin.toml 即可被 `task-center plugin list` 发现，
-# 用 `task-center plugin enable example` 启用后 `plugin list/info` 会显示 loaded。
+# 复制本目录到 <项目根>/plugins/<id>/plugin.toml 即可被 `self-loop plugin list` 发现，
+# 用 `self-loop plugin enable example` 启用后 `plugin list/info` 会显示 loaded。
 # 注意：进程内插件是受信任代码；capabilities 仅用于展示/审计，不是沙箱。
 [plugin]
 id = "example"

@@ -103,7 +103,7 @@ default = "fast"
 def register(self, ctx):
     ctx.register_job_handler("example.run", handler)  # -> task_center.jobs registry
     ctx.register_review_section_provider(provider)  # -> review_sections registry（参与周总结）
-    ctx.register_cli_command("example-hello", callback, help="…")  # -> task-center CLI 子命令
+    ctx.register_cli_command("example-hello", callback, help="…")  # self-loop CLI 子命令
     ctx.register_api_router(router, prefix="/api/v1/plugins/example")  # FastAPI APIRouter
     ctx.register_api_route("/api/v1/plugins/example/ping", endpoint, methods=("GET",))
     ctx.register_ui_slot("nav", {"title": "示例插件", "href": "/example"})  # base.html 导航显示
@@ -124,7 +124,7 @@ def register(self, ctx):
 - CLI 命令回调为普通可调用对象（Typer 会按函数签名解析选项）；`register_api_route` 的 `endpoint` 可直接是 async 函数。
 - `register_api_router`/`register_api_route` 在无 FastAPI app 的上下文（如 `plugin list`/`doctor`）中是空操作（不报错）。
 - UI slot `"nav"` 的条目会出现在 `base.html` 侧边导航；核心「设置」入口（`/settings`）与侧边栏渲染仅对 admin 可见，非 admin 访问 `/settings` 返回 403。
-- 核心设置中心自带「设置」`/settings`、「插件」`/settings/plugins`（插件管理/热启停）、「账号」`/settings/accounts`（仅 admin：账号列表为主，顶部按钮弹窗创建人类/智能体账号、行内按钮弹窗重置密码、API token 创建/撤销；token 明文只显示一次，密码重置使该账号旧 session 失效）、「配置」`/settings/config`（仅 admin：按插件清单 `[plugin.config_schema.<key>]` 渲染键值表单，见 §7.1）、「模型」`/settings/models`（仅 admin：AI Gateway 模型配置——状态卡、全局启停/默认 profile/预算/限流、profiles 新建/编辑/设为默认/删除，保存到 `<data_dir>/ai-config.json` 并热生效；密钥只填环境变量名、不落盘/不回显，优先级 `ai-config.json` > `task-center.toml [ai]`，env 最高优先）五个核心 Tab，另有「导航」Tab `/settings/nav` 管理侧边栏导航显示/顺序（`nav` 偏好写入 `<data_dir>/plugins-state.json` 的 `nav` 键，见 §4 与 §7.2）；模型 Tab 详见 [docs/ai-gateway.md](../ai-gateway.md) 与 [ADR-007](adr/ADR-007-ai-gateway-and-workflows.md)。
+- 核心设置中心自带「设置」`/settings`、「插件」`/settings/plugins`（插件管理/热启停）、「账号」`/settings/accounts`（仅 admin：账号列表为主，顶部按钮弹窗创建人类/智能体账号、行内按钮弹窗重置密码、API token 创建/撤销；token 明文只显示一次，密码重置使该账号旧 session 失效）、「配置」`/settings/config`（仅 admin：按插件清单 `[plugin.config_schema.<key>]` 渲染键值表单，见 §7.1）、「模型」`/settings/models`（仅 admin：AI Gateway 模型配置——状态卡、全局启停/默认 profile/预算/限流、profiles 新建/编辑/设为默认/删除，保存到 `<data_dir>/ai-config.json` 并热生效；密钥只填环境变量名、不落盘/不回显，优先级 `ai-config.json` > `self-loop.toml [ai]`，env 最高优先）五个核心 Tab，另有「导航」Tab `/settings/nav` 管理侧边栏导航显示/顺序（`nav` 偏好写入 `<data_dir>/plugins-state.json` 的 `nav` 键，见 §4 与 §7.2）；模型 Tab 详见 [docs/ai-gateway.md](../ai-gateway.md) 与 [ADR-007](adr/ADR-007-ai-gateway-and-workflows.md)。
 - UI slot `"settings_section"` 的条目作为插件贡献的「设置 Tab」出现在核心设置页 `GET /settings`（`plugin_settings_entries` 上下文来自 `runtime.ui_slot_entries("settings_section")`，热生效随插件加载/卸载增删）；条目的 `title`/`href` 用于 Tab 导航，`widget: "tab"` 为默认形态（其它形态预留）。插件贡献的设置页面/路由需自行校验 admin（非 admin 403），禁用/卸载后其路由撤销（404）且 Tab 消失，`/settings` 仍可访问（空态）。
 - 导航偏好（issue #15/#16）：`build_context()` 通过 `task_center.navigation.effective_nav` 读取 `<data_dir>/plugins-state.json` 可选 `nav` 键（`{"hidden": ["/periods"], "order": ["/agents", "/"]}`，键为 nav 条目的 `href`），过滤 `plugin_nav_entries` 与核心导航（`sidebar_nav` 渲染到 `base.html`）；核心「设置」`/settings` 固定显示不可隐藏。隐藏仅从侧边栏/命令面板移除，页面/路由/API/CLI/设置 Tab 仍正常，插件仍为 loaded；禁用插件后其 nav 条目自然不出现（隐藏偏好保留）。管理入口为设置中心「导航」Tab `GET /settings/nav`（admin only；POST `/settings/nav` 保存显示/顺序、POST `/settings/nav/reset` 恢复默认，均需 CSRF；保存保留 `plugins` 与 `configs`）。`GET /api/v1/nav`（需登录）返回命令面板条目 `{"items": [{title, href, group, keywords, kind}]}`：核心页面、已启用插件 nav 条目、发现插件的设置链接（`/settings/plugins/{id}`）与仅 admin 返回的设置各 Tab（含插件 `settings_section` 条目），同样按 `hidden` 过滤并去重排序。
 - 其它 slot（如 `"dashboard"`）可通过 `runtime.ui_slot_entries(slot)` 查询。
@@ -166,15 +166,15 @@ foo = "bar"                   # 插件私有配置，经 ctx.config 读取
 CLI：
 
 ```bash
-task-center plugin list [--json]     # 反映真实 status/loaded/error，含 provides/consumes/conflicts 与冲突摘要
-task-center plugin info <id> [--json] # 含 provides/consumes/conflicts_with/conflict_reason
-task-center plugin info <id> --graph  # 依赖/被依赖/提供/消费/冲突 ASCII 关系图（--tree 别名）
-task-center plugin enable <id>       # 持久化到 <data_dir>/plugins-state.json，重启生效
-task-center plugin disable <id>      # 同上；重启后该插件不再加载、贡献点不存在
-task-center doctor                   # 展示已加载/错误/禁用插件与提示
+self-loop plugin list [--json]     # 反映真实 status/loaded/error，含 provides/consumes/conflicts 与冲突摘要
+self-loop plugin info <id> [--json] # 含 provides/consumes/conflicts_with/conflict_reason
+self-loop plugin info <id> --graph  # 依赖/被依赖/提供/消费/冲突 ASCII 关系图（--tree 别名）
+self-loop plugin enable <id>       # 持久化到 <data_dir>/plugins-state.json，重启生效
+self-loop plugin disable <id>      # 同上；重启后该插件不再加载、贡献点不存在
+self-loop doctor                   # 展示已加载/错误/禁用插件与提示
 ```
 
-`enable`/`disable` 不重写 `task-center.toml`（保留注释/格式），使用 JSON sidecar；状态为 `error` 的插件不能直接 enable。禁用后的插件在下次创建 app/CLI 时不再加载，其 API 路由 404、CLI 命令不存在、UI/nav 条目不显示、事件订阅不再触发。
+`enable`/`disable` 不重写 `self-loop.toml`（保留注释/格式），使用 JSON sidecar；状态为 `error` 的插件不能直接 enable。禁用后的插件在下次创建 app/CLI 时不再加载，其 API 路由 404、CLI 命令不存在、UI/nav 条目不显示、事件订阅不再触发。
 
 ### 7.1 插件配置：manifest schema、plugins-state.json 与「配置」Tab
 
@@ -184,7 +184,7 @@ task-center doctor                   # 展示已加载/错误/禁用插件与提
   `{"plugins": {"garmin": true}, "configs": {"garmin": {"data_dir": "var/health"}}}`。
   旧格式 `{"plugins": {...}}`（无 `configs`）仍可读取；写 `plugins` 布尔状态时保留 `configs`，
   写某个插件的 `configs` 时保留 `plugins` 布尔与其他插件配置（原子替换）。
-- **优先级**：`configs` 保存值 > `task-center.toml [plugins.<id>]`（保留其中其他 key） > schema `default`；
+- **优先级**：`configs` 保存值 > `self-loop.toml [plugins.<id>]`（保留其中其他 key） > schema `default`；
   `plugins-state.json` 的 `plugins` 布尔状态在启用判定中仍为最高优先级（见 §7）。
   `PluginRuntime` 构造时也会就地合入 state configs（直接构造 `Config` 也生效），并同步
   `runtime.config.plugins.configs` 与 `app.state.tc.config.plugins.configs`。
@@ -248,7 +248,7 @@ task-center doctor                   # 展示已加载/错误/禁用插件与提
 | `example` | `plugins/example/` | 默认禁用 | JobHandler / ReviewSectionProvider / CLI / API / UI nav / Event | 可加载示例 |
 | `template` | `plugins/template/` | 默认禁用 | JobHandler / ReviewSectionProvider / CLI | 可复制的最小插件模板 |
 
-**默认禁用策略（issue #3 起）**：仓库内全部内置/示例/模板插件清单均为 `enabled = false`；首次安装默认全部禁用，由管理员在设置页 `/settings/plugins` 热启用或 `task-center plugin enable <id>` 显式启用（无批量开启）。`plugins-state.json` 的 `plugins` 布尔状态优先级最高（见 §7）。README 中「一方通用插件 / 内置个人插件」描述的是**仓库随附、可由管理员启用的默认推荐集合**，不是首次安装即启用。
+**默认禁用策略（issue #3 起）**：仓库内全部内置/示例/模板插件清单均为 `enabled = false`；首次安装默认全部禁用，由管理员在设置页 `/settings/plugins` 热启用或 `self-loop plugin enable <id>` 显式启用（无批量开启）。`plugins-state.json` 的 `plugins` 布尔状态优先级最高（见 §7）。README 中「一方通用插件 / 内置个人插件」描述的是**仓库随附、可由管理员启用的默认推荐集合**，不是首次安装即启用。
 
 `automation` / `review` / `capture` / `assistant`（仓库随附的一方通用插件，默认禁用、需显式启用）与 `garmin` / `health-review` / `visuals` / `weekly-visuals` / `radar` / `link-proxy`（个人/集成插件，可启用/禁用/卸载）均由项目根 `plugins/` 发现并加载：
 
@@ -260,16 +260,16 @@ task-center doctor                   # 展示已加载/错误/禁用插件与提
 - **`health-review`**：独立旧布局/兼容区块，注册 `garmin.health` `ReviewSectionProvider`；`conflicts_with = ["garmin"]`，当 `garmin` 启用时由注册表声明式让位（`disabled`，`conflict_reason = "conflict_with:garmin"`，不加载/不注册），使 `garmin` 成为唯一健康区块来源；`garmin` 禁用或不存在时本插件正常加载注册（热启停同步切换）。两者都禁用后周总结仍生成但无健康/跑步行。
 - **`visuals`**：通用「JSON → image」渲染插件（issue #9 瘦身）：`/visuals` 页面支持粘贴/上传/选择 `<data_dir>/visuals/*.json` 文档、选择引擎、预览与下载；`POST /visuals/render` 接受表单（`document`/`file`/`source`/`engine`）或 JSON 请求体（`{"document": {...}, "engine": "svg"}`），`?format=json` 或 `Accept: application/json` 返回 `RenderResult` JSON；`/visuals/image/{path}` 安全提供 `visuals.output_dir` 下的 SVG/PNG 文件（realpath 白名单、目录穿越/隐藏文件/非图片 404，SVG `image/svg+xml`）。默认内置纯 Python `svg` 引擎（无 Node/imagekit 也能渲染，转义 XML，中文字体回退）；`imagekit` 为可选引擎，缺失时明确报错但不影响 `svg`；`config_schema.engine`（select `svg`/`imagekit`，默认 `svg`）与 `imagekit_path`/`output_dir` 覆盖 `[visuals]` 配置。插件本身不 import `planner_metrics`/`weekly_visuals`/`visuals_scenes`（AST 守卫见 `tests/api/test_visuals_generic_pages.py`）。
 - **`weekly-visuals`**：周数据可视化消费者（issue #9）：`requires = ["visuals"]`，贡献 `/visuals/weekly`（原 `/visuals` 周数据 UI：周数/周标签/数据表/`combo` + `counts` 图）与旧 `POST /visuals/refresh` 兼容路径（强制重渲染后 303 到 `/visuals/weekly`）；复用内核 `services.{visuals_scenes,weekly_visuals}`（场景 JSON、imagekit 子进程与 `.cache.json` 缓存），不 import 其他插件模块。禁用 `visuals` 时因依赖不满足进入 `error` 不加载（`/visuals*` 404，核心正常）；禁用 `weekly-visuals` 时通用 `/visuals` 与 `/visuals/render` 仍正常，`/visuals/weekly` `/visuals/refresh` 404；两者同时启用时旧周视图与通用渲染均可用。
-- **`radar`**：`/results` 最新结果页与 `radar` CLI（`results`；同时保留 `tech-radar` CLI 兼容别名）、导航（最新结果）。issue #11 由 `tech-radar` 改名：目录 `plugins/radar/`、模块前缀 `task_center_plugin_radar_`；旧配置 `[plugins.tech-radar]`、`[plugins] enabled/disabled` 中的 `tech-radar` 与 `plugins-state.json` 旧 key 均映射为 `radar`（两者并存时 `radar` 优先）；`task-center plugin list` 只显示 `radar`。`config_schema.rules_file`（默认 `radar.toml`）指向分类与规则配置（见 `docs/13-tech-radar.md`）。链接代理路由已拆出到 `link-proxy`（不强制 `requires`）；生成周报的独立脚本仍调用内核 `services.links`，未启用 `link-proxy` 时降级保留原始 URL。禁用/卸载后 `/results` 404、导航与 CLI 消失，核心与 `link-proxy` 仍正常。
+- **`radar`**：`/results` 最新结果页与 `radar` CLI（`results`；同时保留 `tech-radar` CLI 兼容别名）、导航（最新结果）。issue #11 由 `tech-radar` 改名：目录 `plugins/radar/`、模块前缀 `task_center_plugin_radar_`；旧配置 `[plugins.tech-radar]`、`[plugins] enabled/disabled` 中的 `tech-radar` 与 `plugins-state.json` 旧 key 均映射为 `radar`（两者并存时 `radar` 优先）；`self-loop plugin list` 只显示 `radar`。`config_schema.rules_file`（默认 `radar.toml`）指向分类与规则配置（见 `docs/13-tech-radar.md`）。链接代理路由已拆出到 `link-proxy`（不强制 `requires`）；生成周报的独立脚本仍调用内核 `services.links`，未启用 `link-proxy` 时降级保留原始 URL。禁用/卸载后 `/results` 404、导航与 CLI 消失，核心与 `link-proxy` 仍正常。
 - **`link-proxy`**：`/links` 链接点击统计页（按当前用户可读空间过滤）、匿名 `/l/{id}` 代理跳转与点击计数（`system=True`）、`POST|GET /api/v1/links` API 与导航（链接）。独立于 `radar`：禁用 `radar` 后 `/links` `/l/{id}` `/api/v1/links` 仍可用；禁用 `link-proxy` 后这些路由 404 而 `radar` `/results` 仍可用（原先链接页不可用）。链接服务/表仍在内核 `task_center.services.links`。
 
 **启停方式**（编辑配置或 CLI，重启后生效）：
 
 ```bash
-task-center plugin list                 # 应显示 automation/review/capture/assistant/garmin/health-review/visuals/weekly-visuals/radar/link-proxy
-task-center plugin disable review       # 持久化到 var/plugins-state.json
-task-center plugin enable review        # 恢复
-# 或 task-center.toml:
+self-loop plugin list                 # 应显示 automation/review/capture/assistant/garmin/health-review/visuals/weekly-visuals/radar/link-proxy
+self-loop plugin disable review       # 持久化到 var/plugins-state.json
+self-loop plugin enable review        # 恢复
+# 或 self-loop.toml:
 # [plugins]
 # disabled = ["review", "capture", "assistant", "garmin", "health-review", "visuals", "weekly-visuals", "radar", "link-proxy"]
 ```
@@ -286,19 +286,19 @@ task-center plugin enable review        # 恢复
 
 ```bash
 # 方式 1：直接启用仓库自带示例
-task-center plugin enable example
-task-center plugin info example      # loaded: yes
-task-center example-hello
-task-center plugin disable example
+self-loop plugin enable example
+self-loop plugin info example      # loaded: yes
+self-loop example-hello
+self-loop plugin disable example
 
 # 方式 2：从模板复制并测试自己的插件
 cp -r plugins/template plugins/my-plugin
 # 编辑 plugins/my-plugin/plugin.toml（改 id/name/entrypoint/provides）与 plugin.py
-task-center plugin enable my-plugin
-task-center plugin info my-plugin    # loaded: yes；显示 provides/consumes/conflicts_with
-task-center plugin info my-plugin --graph  # 依赖/被依赖/提供/消费/冲突 ASCII 关系图
-task-center template-hello           # 若沿用模板 CLI 名称
-task-center doctor
+self-loop plugin enable my-plugin
+self-loop plugin info my-plugin    # loaded: yes；显示 provides/consumes/conflicts_with
+self-loop plugin info my-plugin --graph  # 依赖/被依赖/提供/消费/冲突 ASCII 关系图
+self-loop template-hello           # 若沿用模板 CLI 名称
+self-loop doctor
 uv run pytest -q                     # 契约/运行时测试参考 tests/unit/test_plugin_runtime.py
 # 卸载：移除 plugins/my-plugin/ 目录（运行时状态可留在 var/plugins-state.json，不影响启动）
 rm -rf plugins/my-plugin
@@ -307,10 +307,10 @@ rm -rf plugins/my-plugin
 启用示例（复制到目标项目 `plugins/` 或直接用仓库目录）：
 
 ```bash
-task-center plugin enable example
-task-center plugin info example      # loaded: yes
-task-center example-hello
-task-center plugin disable example
+self-loop plugin enable example
+self-loop plugin info example      # loaded: yes
+self-loop example-hello
+self-loop plugin disable example
 ```
 
 最小模板（完整可运行版本见 `plugins/template/`）：

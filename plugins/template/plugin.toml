@@ -2,8 +2,8 @@
 # 用法：
 #   1. 复制本目录到 <项目根>/plugins/<my-plugin>/
 #   2. 修改 plugin.toml 中的 id / name / entrypoint（id 需 kebab-case）
-#   3. task-center plugin enable <my-plugin>
-#   4. task-center plugin info <my-plugin> / task-center doctor
+#   3. self-loop plugin enable <my-plugin>
+#   4. self-loop plugin info <my-plugin> / self-loop doctor
 # 本模板演示 3 类贡献：JobHandler、ReviewSectionProvider、CLI 命令。
 # 进程内插件是受信任代码；capabilities 仅用于展示/审计，不是沙箱。
 [plugin]

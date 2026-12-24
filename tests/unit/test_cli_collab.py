@@ -30,7 +30,7 @@ def test_cli_agent_and_request_flow(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     created_agent = runner.invoke(cli.app, ["agent", "create", "cli-ai", "--owner", "alice"])
     assert created_agent.exit_code == 0, created_agent.output
     assert "已创建智能体" in created_agent.output
-    assert "task-center token create cli-ai" in created_agent.output
+    assert "self-loop token create cli-ai" in created_agent.output
 
     listing = runner.invoke(cli.app, ["agent", "list", "--owner", "alice"])
     assert listing.exit_code == 0, listing.output

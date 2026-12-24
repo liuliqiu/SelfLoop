@@ -3,7 +3,7 @@
 The provider is registered by the bundled ``health-review`` plugin
 (``plugins/health-review``) through the plugin runtime; core no longer installs
 it directly.  The module keeps thin compatibility helpers used by the legacy
-``task-center health append`` flow.
+``self-loop health append`` flow.
 """
 
 from __future__ import annotations

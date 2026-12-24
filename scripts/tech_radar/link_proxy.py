@@ -1,4 +1,4 @@
-"""Register report links with Task Center and obtain proxy URLs."""
+"""Register report links with SelfLoop and obtain proxy URLs."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from .http import HttpClient, HttpError, UrllibHttpClient
 
 
 class LinkProxyError(RuntimeError):
-    """Task Center link registration failed."""
+    """SelfLoop link registration failed."""
 
 
 @dataclass(slots=True)
@@ -27,7 +27,7 @@ class LinkProxyClient:
         self.base_url = self.base_url.rstrip("/")
         parsed = urlsplit(self.base_url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            raise LinkProxyError(f"TASK_CENTER_URL 无效: {self.base_url}")
+            raise LinkProxyError(f"SELF_LOOP_URL/TASK_CENTER_URL 无效: {self.base_url}")
 
     def proxy_urls(self, items: Iterable[tuple[str, str]], *, source: str) -> dict[str, str]:
         mapping: dict[str, str] = {}
@@ -105,5 +105,9 @@ class LinkProxyClient:
 def link_proxy_from_env(enabled: bool | None) -> LinkProxyClient | None:
     if enabled is False:
         return None
-    base_url = os.environ.get("TASK_CENTER_URL", "http://127.0.0.1:8765")
+    base_url = (
+        os.environ.get("SELF_LOOP_URL")
+        or os.environ.get("TASK_CENTER_URL")
+        or "http://127.0.0.1:8765"
+    )
     return LinkProxyClient(base_url=base_url)

@@ -222,7 +222,7 @@ def build_combo_scene(weeks: tuple[WeekMetrics, ...]) -> dict[str, Any]:
         },
         "meanBar": True,
         "annotations": [annotation] if annotation is not None else [],
-        "footer": "来源：Task Center 周数据 · 未记录周留空",
+        "footer": "来源：SelfLoop 周数据 · 未记录周留空",
     }
     stat = _weight_stat(weeks)
     if stat is not None:
@@ -237,7 +237,7 @@ def build_combo_scene(weeks: tuple[WeekMetrics, ...]) -> dict[str, Any]:
         "meta": {
             "title": f"{len(weeks)} 周体重与跑量",
             "alt": f"组合图：{labels[0]}–{labels[-1]} 体重 {weight_text}，跑量 {run_text}",
-            "source": "Task Center 周数据",
+            "source": "SelfLoop 周数据",
         },
         "composition": {"use": "combo", "props": props},
     }
@@ -281,7 +281,7 @@ def build_counts_scene(weeks: tuple[WeekMetrics, ...]) -> dict[str, Any]:
                 f"（合计 {run_total}），力量 {strength_sequence} 次"
                 f"（合计 {strength_total}）；— 表示未记录"
             ),
-            "source": "Task Center 周数据",
+            "source": "SelfLoop 周数据",
         },
         "composition": {
             "use": "counts",
@@ -312,7 +312,7 @@ def build_counts_scene(weeks: tuple[WeekMetrics, ...]) -> dict[str, Any]:
                     "value": stat_value,
                     "unit": "次",
                 },
-                "footer": "来源：Task Center 周数据",
+                "footer": "来源：SelfLoop 周数据",
             },
         },
     }

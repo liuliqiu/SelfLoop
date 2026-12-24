@@ -155,7 +155,7 @@ async def test_login_page_hints_bootstrap_when_no_users(app) -> None:
     async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1:8765") as bare:
         page = await bare.get("/login")
         assert page.status_code == 200
-        assert "task-center user create" in page.text
+        assert "self-loop user create" in page.text
         missing = await bare.get("/tasks", follow_redirects=False)
         assert missing.status_code == 303
 

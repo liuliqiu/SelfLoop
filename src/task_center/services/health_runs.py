@@ -21,6 +21,7 @@ from task_center.storage.models import PlannerEntry
 from task_center.weekutil import week_label, week_start
 
 TOKEN_ENV = "TASK_CENTER_GARMIN_TOKEN"
+TOKEN_ENV_ALIAS = "SELF_LOOP_GARMIN_TOKEN"
 DEFAULT_TOKEN_PATH = "~/.config/garmin/token"
 ACTIVITY_LIST_PATH = "/activitylist-service/activities/search/activities"
 DOWNLOAD_PATH = "/download-service/files/activity/{activity_id}"
@@ -95,7 +96,7 @@ def default_token_path() -> Path:
 def load_garmin_token() -> str:
     """Load the same token used by the health fetch script."""
 
-    env_value = os.environ.get(TOKEN_ENV, "").strip()
+    env_value = (os.environ.get(TOKEN_ENV_ALIAS) or os.environ.get(TOKEN_ENV) or "").strip()
     if env_value:
         return env_value
 

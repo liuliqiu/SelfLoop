@@ -2,7 +2,7 @@
 
 Contributes through the plugin runtime:
 
-* the ``task-center health ...`` CLI group (``append`` / ``clean-markers`` /
+* the ``self-loop health ...`` CLI group (``append`` / ``clean-markers`` /
   ``runs`` / ``register-fetch-task``, implemented in ``cli.py`` next to this
   module);
 * the ``garmin.health`` ``ReviewSectionProvider`` for weekly summaries.

@@ -4,9 +4,9 @@
 >
 > - 本仓库是 **SelfLoop** 新项目仓库：原 Task Center 的插件化 / AI 原生化重构，保留 MIT [LICENSE](LICENSE)。
 > - 当前处于 **P0 基线 / P1 做缝** 阶段：P0 只做文档与基线（ADR、术语表、开源范围、迁移策略、基线核对表），P1 先解耦不改行为（把周总结/健康/visuals 的直接依赖改为贡献点，调度器接入 `JobHandler`，加架构测试）；**不要改对外 URL、CLI 命令、配置键、包名/模块名 `task_center`**。
-> - **架构决策以 `docs/adr/`（ADR-001 ~ ADR-006）与 `docs/planning/`（规划输入说明、简化版 v2、总览）为准**；旧 `docs/01`–`docs/21` 描述的是 Task Center 历史设计，与新 ADR 冲突时以新 ADR 为准。术语以 `docs/glossary.md` 为准。
+> - **架构决策以 `docs/adr/`（ADR-001 ~ ADR-006）与 `docs/planning/`（规划输入说明、简化版 v2、总览）为准**；旧 `docs/01`–`docs/21` 描述的是 SelfLoop 历史设计，与新 ADR 冲突时以新 ADR 为准。术语以 `docs/glossary.md` 为准。
 > - 多用户/空间模型以《SelfLoop 多用户与 AI 协作架构建议-简化版 v2》为准：1 账号 = 1 空间、`owner_id` + `actor_id`、Delivery 副本是唯一共享机制；不采用 Workspace / Membership / RBAC 权限矩阵 / Connection / Assignment 状态机。
-> - 旧项目 `/home/omar/code/task_center` 保持运行；本仓库当前基线仍是 Task Center v0.4.0（包名 `task-center`、模块 `task_center`、CLI `task-center`），迁移策略见 `docs/migration-strategy.md`。
+> - 旧项目 `/home/omar/code/task_center` 保持运行；本仓库当前基线仍是 SelfLoop v0.4.0（包名 `self-loop`、模块 `task_center`、CLI `self-loop`），迁移策略见 `docs/migration-strategy.md`。
 > - 不提交运行数据（`var/`、`.env`、SQLite、日志、缓存、密钥）；许可 MIT，开源边界见 `docs/open-source-scope.md`。
 >
 > 以下为原 Task Center `AGENTS.md` 规范，在 P0/P1 阶段继续有效（除与上述 SelfLoop 说明或 `docs/adr/` 冲突处）。
@@ -15,15 +15,15 @@
 
 ## 1. 项目定位
 
-Task Center 是一个**本地优先**的任务中心。v0.1.0 聚焦：把一条 shell 命令导入为可复用脚本，管理参数/任务，在本地 Web 界面中选择文件/目录并主动执行，查看输入、输出、错误和简洁摘要。v0.2.0 加入任务级 cron 定时；v0.2.1 加入报告链接代理、点击统计和结果文件查看；v0.2.2 默认安全阅读模式，新增最新结果页和 Markdown 上传；v0.3.0 增加定时成功策略；v0.4.0 增加周计划、周总结、父总结、追加与可选 AI 汇总；当前包版本为 v0.4.0，v0.3.0 规划的运维功能尚未实现；interval/condition 在后续版本。
+SelfLoop 是一个**本地优先**的任务中心。v0.1.0 聚焦：把一条 shell 命令导入为可复用脚本，管理参数/任务，在本地 Web 界面中选择文件/目录并主动执行，查看输入、输出、错误和简洁摘要。v0.2.0 加入任务级 cron 定时；v0.2.1 加入报告链接代理、点击统计和结果文件查看；v0.2.2 默认安全阅读模式，新增最新结果页和 Markdown 上传；v0.3.0 增加定时成功策略；v0.4.0 增加周计划、周总结、父总结、追加与可选 AI 汇总；当前包版本为 v0.4.0，v0.3.0 规划的运维功能尚未实现；interval/condition 在后续版本。
 
 - 技术栈：Python 3.11+、uv、FastAPI、Jinja2、原生 JS/CSS（无 Node 构建）、markdown-it-py（结果文件渲染）、Pydantic v2、SQLAlchemy 2 async + SQLite、Typer/Rich；可选外部出图工具 imagekit（Node，独立子进程，不进入构建链）。
 - 独立附加功能：`/visuals` 最近周数据可视化（v0.4.1，见 [19](docs/19-weekly-visuals.md)）；只读 planner 指标，调用外部 imagekit 生成 PNG，不接入周总结/调度器。
-- 独立附加工具：`scripts/health/` 下的 Garmin 健康取数（睡眠/身体电量（7 天窗口切片）/训练状态/HRV，按天 JSON 与 ISO 周聚合，见 [20](docs/20-garmin-health.md)）；周总结自动带健康行、`task-center health append` 历史追加、每周日 22:00 抓取上一周；不改数据库 schema。
-- 独立附加功能：`task-center health runs` 拉取 Garmin 跑步活动、下载解析 FIT 跑步动态（触地平衡/触地时间/垂直振幅/垂直比率/步幅），按公里分段、写入 `var/health/runs/` 与 weekly `runs`，回写 `life/运动` 周计划卡片的 `<!-- garmin:run -->` 机器块，并把跑步动态写进周总结「本周数据」（见 [21](docs/21-garmin-runs.md) 与 [18](docs/18-v0.4.0-weekly-planner.md)）；复用同一 token，不改数据库 schema。
+- 独立附加工具：`scripts/health/` 下的 Garmin 健康取数（睡眠/身体电量（7 天窗口切片）/训练状态/HRV，按天 JSON 与 ISO 周聚合，见 [20](docs/20-garmin-health.md)）；周总结自动带健康行、`self-loop health append` 历史追加、每周日 22:00 抓取上一周；不改数据库 schema。
+- 独立附加功能：`self-loop health runs` 拉取 Garmin 跑步活动、下载解析 FIT 跑步动态（触地平衡/触地时间/垂直振幅/垂直比率/步幅），按公里分段、写入 `var/health/runs/` 与 weekly `runs`，回写 `life/运动` 周计划卡片的 `<!-- garmin:run -->` 机器块，并把跑步动态写进周总结「本周数据」（见 [21](docs/21-garmin-runs.md) 与 [18](docs/18-v0.4.0-weekly-planner.md)）；复用同一 token，不改数据库 schema。
 - 领域模型：**Script（脚本模板+参数）→ Task（脚本+保存参数）→ Run（一次执行）**。
-- 运行模型：`task-center serve` 启动 Web 服务 + 进程内执行器；SQLite 是唯一状态源；任务在子进程中以 argv 执行，不经过 shell。
-- 当前阶段：**包版本 v0.4.0**：v0.2.0 任务级 cron、进程内调度器、schema v2；v0.2.1 链接代理、点击统计、结果文件查看、schema v3；v0.2.2 安全阅读模式、最新结果页、Markdown 上传；v0.3.0 定时成功策略 schema v4；v0.4.0 周计划、周总结、父总结/追加、可选 AI 汇总、schema v5；v0.4.1 独立 `/visuals` 周数据可视化；Garmin 跑步 FIT 动态与卡片回写（当前全量 613 tests）。v0.3.0 规划的 gc、备份、通知、指标尚未实现。v0.1.1 的 `cd`/解释器/`uv run`/`--help` 参数命名已实现；Bash wrapper 与 AI 解析器设计完成（[12](docs/12-ai-parser-and-shell-wrapper.md)），待实现；interval/condition/YAML/自动重试未实现。`scripts/` 另含独立的技术雷达抓取/周报/服务器结果同步辅助工具（[13](docs/13-tech-radar.md)），可通过链接 API 与 Task Center 集成。
+- 运行模型：`self-loop serve` 启动 Web 服务 + 进程内执行器；SQLite 是唯一状态源；任务在子进程中以 argv 执行，不经过 shell。
+- 当前阶段：**包版本 v0.4.0**：v0.2.0 任务级 cron、进程内调度器、schema v2；v0.2.1 链接代理、点击统计、结果文件查看、schema v3；v0.2.2 安全阅读模式、最新结果页、Markdown 上传；v0.3.0 定时成功策略 schema v4；v0.4.0 周计划、周总结、父总结/追加、可选 AI 汇总、schema v5；v0.4.1 独立 `/visuals` 周数据可视化；Garmin 跑步 FIT 动态与卡片回写（当前全量 613 tests）。v0.3.0 规划的 gc、备份、通知、指标尚未实现。v0.1.1 的 `cd`/解释器/`uv run`/`--help` 参数命名已实现；Bash wrapper 与 AI 解析器设计完成（[12](docs/12-ai-parser-and-shell-wrapper.md)），待实现；interval/condition/YAML/自动重试未实现。`scripts/` 另含独立的技术雷达抓取/周报/服务器结果同步辅助工具（[13](docs/13-tech-radar.md)），可通过链接 API 与 SelfLoop 集成。
 
 ## 2. 开始前必读
 
@@ -50,25 +50,25 @@ Task Center 是一个**本地优先**的任务中心。v0.1.0 聚焦：把一条
 4. **数据库即状态。** 队列、运行状态以 SQLite 为准；不要引入内存中的「第二事实来源」。
 5. **默认安全。** 任务以 argv 执行，不经过 shell；Web/API 默认绑定 `127.0.0.1`；mutating API 需要 Origin/Host 校验，并拒绝 `Origin: null`；参数选择器只通过 fs API 访问允许根目录且不读取内容；结果文件页只读取显式配置的 artifact roots，并限制路径/扩展名/大小。
 6. **时间统一 UTC。** 存储与 API 用 UTC；界面按配置时区展示。
-7. **不提交运行数据。** `var/`、`.venv/`、日志、数据库、`.env`、`task-center.local.toml`、密钥一律不提交。
+7. **不提交运行数据。** `var/`、`.venv/`、日志、数据库、`.env`、`self-loop.local.toml`、密钥一律不提交。
 8. **不要静默扩 scope。** v0.1.0 只做手动执行与 Web UI；v0.2.0 只做任务级 cron；v0.2.1 只做链接代理、点击统计和只读结果文件；v0.2.2 只做安全阅读模式、最新结果页和 Markdown 上传；v0.3.0 已实现定时成功策略（schema v4）；v0.4.0 只做周计划、周总结、父总结/追加与可选 AI 汇总（schema v5），gc/备份/通知/指标/鉴权等尚未实现；外链正文抓取、interval/condition/YAML/重试/通知/DAG/分布式/多用户仍不在当前版本；需要时先改路线图与版本设计。
 
 ## 4. 常用命令
 
 ```bash
 uv sync --all-groups          # 安装运行 + 开发依赖
-uv run task-center version
-uv run task-center serve --open            # 默认安全阅读模式
-uv run task-center serve --full --open     # 完整管理界面
-uv run task-center serve --no-open --port 8876
-uv run task-center doctor
-uv run task-center --help
+uv run self-loop version
+uv run self-loop serve --open            # 默认安全阅读模式
+uv run self-loop serve --full --open     # 完整管理界面
+uv run self-loop serve --no-open --port 8876
+uv run self-loop doctor
+uv run self-loop --help
 uv run pytest
 uv run pytest -q tests/unit
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src scripts
-# 技术雷达辅助工具（独立于 Task Center 运行时）
+# 技术雷达辅助工具（独立于 SelfLoop 运行时）
 uv run python scripts/fetch/fetch_daily.py
 uv run python scripts/fetch/fetch_daily.py --no-proxy
 uv run python scripts/fetch/fetch_cool_papers.py --no-proxy
@@ -90,14 +90,14 @@ uv run python scripts/health/fetch_garmin.py --fixture tests/unit/fixtures/garmi
 uv run python scripts/health/fetch_garmin.py --login
 uv run python scripts/health/fetch_garmin.py --cn --week 2026-W50
 uv run python scripts/health/fetch_prev_week.py --out var/health
-uv run task-center health append 2026-W49 --dry-run
-uv run task-center health register-fetch-task
+uv run self-loop health append 2026-W49 --dry-run
+uv run self-loop health register-fetch-task
 # Garmin 跑步 FIT 动态（复用 health token；dry-run 只打印卡片）
-uv run task-center health runs --cn --from 2026-11-23 --to 2026-12-13 --dry-run
-uv run task-center health runs --fixture tests/unit/fixtures/garmin_runs \
+uv run self-loop health runs --cn --from 2026-11-23 --to 2026-12-13 --dry-run
+uv run self-loop health runs --fixture tests/unit/fixtures/garmin_runs \
   --from 2026-12-07 --to 2026-12-08 --dry-run
-# 链接代理（先启动 Task Center，报告默认自动尝试）
-uv run task-center serve --no-open
+# 链接代理（先启动 SelfLoop，报告默认自动尝试）
+uv run self-loop serve --no-open
 uv run python scripts/report_weekly.py --week last
 ```
 
@@ -127,7 +127,7 @@ scripts/                  # 独立辅助工具：技术雷达抓取/周报/服�
 tests/                    # unit / api
 var/                      # 运行时数据（忽略）
 tech-radar.toml           # 技术雷达配置；tech-radar.local.toml 为忽略的本机覆盖
-.env                      # 忽略的本机环境；代理开关/地址、Task Center URL
+.env                      # 忽略的本机环境；代理开关/地址、SelfLoop URL
 # v0.4.0+ 规划：interval/condition、manifests/triggers、标签管理、6/7/8 天周期
 ```
 
@@ -191,7 +191,7 @@ tech-radar.toml           # 技术雷达配置；tech-radar.local.toml 为忽略
 - 用 `shell=True` 执行用户命令，或允许前端传入 executable/argv/模板。
 - 引入 Node/npm/Vite/React 构建链（v0.1.0 前端为 Jinja2 + 原生 JS）。
 - 在 v0.1.0 实现 cron/interval/condition 或后台调度器。
-- 在 `scripts/` 内实现常驻调度器；技术雷达可独立用系统 cron/launchd，或交给 Task Center 定时。
+- 在 `scripts/` 内实现常驻调度器；技术雷达可独立用系统 cron/launchd，或交给 SelfLoop 定时。
 - 绕过 Origin/Host、参数根目录、artifact roots、upload dir、realpath 校验。
 - 在安全模式下通过隐藏导航代替服务端路径白名单。
 - 抓取外链正文或把代理链接当作内容抓取入口（v0.2.1 只跳转+计数）。

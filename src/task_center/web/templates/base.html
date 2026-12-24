@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="csrf-token" content="{{ csrf_token }}">
-  <title>{% block title %}Task Center{% endblock %}</title>
+  <title>{% block title %}SelfLoop{% endblock %}</title>
   <link rel="stylesheet" href="/static/app.css">
   <script src="/static/layout_boot.js"></script>
   {% block head %}{% endblock %}
@@ -14,8 +14,8 @@
   <aside class="sidebar" id="app-sidebar">
     <div class="sidebar-head">
       <a class="brand" href="/">
-        <span class="brand-mark">TC</span>
-        <span class="brand-text">Task Center<small>v{{ app_version }}</small></span>
+        <span class="brand-mark">SL</span>
+        <span class="brand-text">SelfLoop<small>v{{ app_version }}</small></span>
       </a>
       <button class="sidebar-toggle" type="button" data-sidebar-toggle
               aria-controls="app-sidebar" aria-expanded="true" title="收起导航">‹</button>

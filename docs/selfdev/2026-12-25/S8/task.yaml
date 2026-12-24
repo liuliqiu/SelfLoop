@@ -1,0 +1,35 @@
+id: selfdev-20261225-s8-self-loop-rename
+kind: feature
+difficulty: 4
+input: |
+  在 SelfLoop 实现 GitHub issue #8：把用户可见的 CLI/配置/页面品牌/文档统一为 self-loop（保留 task-center 旧名别名与兼容）。最多 100 轮；读必要文件后尽快动手；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $4.0。
+
+  前置：HEAD 222c1ad（1094 tests 全绿）。本任务按 issue #8 验收清单完成**用户可见层**，**不要重命名 `src/task_center` 导入包、不要改数据库文件名 `task-center.db`、不要改插件 entry point group（按 issue 方案模块/包层另计，保留兼容）**。先读 `pyproject.toml`、`src/task_center/config.py`、`src/task_center/cli/main.py`、`web/templates/base.html` + 各模板 title/brand、`src/task_center/api/app.py`/health/日志品牌、`README.md`、`docs/migration-strategy.md`、`docs/*.md`、`examples/`、`scripts/`、相关测试（tests 中搜索 task-center/Task Center/config/init/serve/help 等，限定 tests 目录）。
+
+  已确认决定：CLI 主名 **`self-loop`**（连字符），**保留 `task-center` 作为别名**；文档以 `self-loop` 为主；配置文件名 `self-loop.toml` 为主，兼容旧 `task-center.toml`。
+
+  需求（issue #8 验收）：
+  1. **CLI**：`pyproject.toml` `[project.scripts]` 增加 `self-loop = "task_center.cli:app"`，保留 `task-center` 别名（可加 deprecation 提示但不得破坏旧脚本/测试；若提示只输出 stderr 且不影响 JSON/CLI 输出）。`self-loop --help`、`self-loop serve --help`、`self-loop init --help` 等可用；现有 `task-center` 仍可用。测试验证两个入口（可通过 CLI runner/子进程或静态校验）。
+  2. **配置文件**：`config.py` `DEFAULT_CONFIG_NAME`/查找/init 生成改为 `self-loop.toml`；读取顺序 `self-loop.toml` → `task-center.toml`（显式 `--config` 仍优先；显式指定的旧文件名可读）。`self-loop init` 在空目录生成 `self-loop.toml`；同时存在时优先 self-loop.toml；只有旧 task-center.toml 时旧配置仍被读取（不要自动覆盖旧文件）。环境变量：新增 `SELF_LOOP_CONFIG` 优先，保留 `TASK_CENTER_CONFIG` 兼容（两者同时存在时 SELF_LOOP_CONFIG 优先；文档说明）；其他 `TASK_CENTER_*` 环境变量可先继续以 TASK_CENTER_ 为主，但至少引入/兼容 config 查找和必要别名（若低风险可读取 SELF_LOOP_* 回退 TASK_CENTER_*，不要破坏现有测试/服务器配置）。
+  3. **页面标题/品牌**：模板 `{% block title %}` 与 `base.html` 品牌从 `Task Center` 改为 `SelfLoop`（登录页/错误页/导航等所有用户可见品牌一致；保持页面功能/测试适配）；健康检查/启动日志中用户可见产品名可同步 SelfLoop（不要改变 `/health` 响应字段契约/URL）。搜索模板中 Task Center 残留并替换。
+  4. **文档/示例**：README 以 `self-loop`、`self-loop.toml` 为主，保留「旧名 task-center / task-center.toml 仍可用」兼容说明；`docs/migration-strategy.md` 更新改名/兼容策略（用户可见层已完成、模块包名/DB 暂保留说明）；`docs/*.md`、`examples/`、`scripts/` 中用户可见命令/配置示例优先 `self-loop`/`self-loop.toml`（明确标旧别名；无需修改历史 docs/selfdev 归档）。不要大规模无意义重写历史记录。
+  5. **测试**：新增/更新测试覆盖 `self-loop` 入口/help、init 生成 self-loop.toml、self-loop.toml 优先于 task-center.toml、旧配置可读、SELF_LOOP_CONFIG 优先/TASK_CENTER_CONFIG 兼容、页面标题品牌为 SelfLoop、模板无旧品牌残留（除兼容说明）；现有 1094 tests 适配后全绿。
+  6. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 4.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

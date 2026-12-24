@@ -6,7 +6,6 @@ import asyncio
 import getpass
 import json
 import logging
-import os
 import socket
 import sys
 import threading
@@ -18,7 +17,13 @@ import uvicorn
 
 from task_center import __version__
 from task_center.api.app import create_app
-from task_center.config import ConfigError, canonical_plugin_id, init_project, load_config
+from task_center.config import (
+    ConfigError,
+    canonical_plugin_id,
+    get_env,
+    init_project,
+    load_config,
+)
 from task_center.errors import AppError
 from task_center.plugin_runtime import PluginRuntime
 from task_center.plugins import PluginRecord, format_relationship_graph, set_plugin_enabled
@@ -117,8 +122,8 @@ def _plugin_aware_group() -> Any:
 
 
 app = typer.Typer(
-    name="task-center",
-    help="Local-first script and task center.",
+    name="self-loop",
+    help="SelfLoop: local-first periodic review, automation and AI workspace (alias: task-center).",
     no_args_is_help=True,
     add_completion=False,
     cls=_plugin_aware_group(),
@@ -418,7 +423,7 @@ def user_create(
         raise typer.Exit(2) from exc
     effective_password = password
     if effective_password is None and user_type.strip().lower() == "human":
-        effective_password = os.environ.get("TASK_CENTER_USER_PASSWORD") or None
+        effective_password = get_env("TASK_CENTER_USER_PASSWORD") or None
         if effective_password is None and sys.stdin.isatty():
             first = getpass.getpass("密码: ")
             second = getpass.getpass("确认密码: ")
@@ -483,9 +488,7 @@ def user_list() -> None:
         typer.echo(f"错误: 数据库: {exc}", err=True)
         raise typer.Exit(2) from exc
     if not rows:
-        typer.echo(
-            "还没有用户。可用 task-center user create <name> --password <pw> 创建首个 admin。"
-        )
+        typer.echo("还没有用户。可用 self-loop user create <name> --password <pw> 创建首个 admin。")
         return
     typer.echo(f"{'ID':<22} {'NAME':<24} {'TYPE':<6} {'ROLE':<8} {'STATUS':<8} CREATED_BY")
     for row in rows:
@@ -670,7 +673,7 @@ def agent_create(
     typer.echo(
         f"已创建智能体: id={agent['id']} name={agent['name']} created_by={agent['created_by']}"
     )
-    typer.echo(f"下一步生成 token: task-center token create {agent['name']} --name default")
+    typer.echo(f"下一步生成 token: self-loop token create {agent['name']} --name default")
 
 
 @agent_app.command("list")
@@ -705,7 +708,7 @@ def agent_list(
         typer.echo(f"错误: 数据库: {exc}", err=True)
         raise typer.Exit(2) from exc
     if not rows:
-        typer.echo("还没有智能体。可用 task-center agent create <name> --owner <human> 创建。")
+        typer.echo("还没有智能体。可用 self-loop agent create <name> --owner <human> 创建。")
         return
     typer.echo(f"{'ID':<22} {'NAME':<24} {'CREATED_BY':<22} STATUS")
     for row in rows:
@@ -856,33 +859,33 @@ def request_deliveries(
 
 @app.callback()
 def main() -> None:
-    """Task Center command group."""
+    """SelfLoop command group."""
 
 
 @app.command()
 def version() -> None:
-    """Print the Task Center version."""
-    typer.echo(f"task-center {__version__}")
+    """Print the SelfLoop version."""
+    typer.echo(f"self-loop {__version__}")
 
 
 @app.command()
 def init(
     directory: str = typer.Argument(".", help="项目目录；默认当前目录"),
-    force: bool = typer.Option(False, "--force", help="覆盖已有 task-center.toml"),
+    force: bool = typer.Option(False, "--force", help="覆盖已有 self-loop.toml"),
 ) -> None:
-    """Create task-center.toml and the data directory."""
+    """Create self-loop.toml and the data directory."""
     try:
         path = init_project(directory, force=force)
     except ConfigError as exc:
         typer.echo(f"错误: {exc}", err=True)
         raise typer.Exit(2) from exc
     typer.echo(f"已初始化配置: {path}")
-    typer.echo("下一步: task-center user create <name> --password <密码>  （创建首个 admin 账号）")
-    typer.echo("然后: task-center serve --open")
+    typer.echo("下一步: self-loop user create <name> --password <密码>  （创建首个 admin 账号）")
+    typer.echo("然后: self-loop serve --open")
     typer.echo(
         "提示: 所有内置插件默认禁用（enabled = false）；"
         "启动后以管理员登录打开 /welcome 首次运行引导，"
-        "或在 设置 → 插件 启用，或运行 task-center plugin enable <id>。"
+        "或在 设置 → 插件 启用，或运行 self-loop plugin enable <id>。"
     )
 
 
@@ -917,16 +920,16 @@ def serve(
     if config.host not in {"127.0.0.1", "localhost", "::1"}:
         typer.echo(
             "警告: 当前监听非回环地址。请确保已创建账号并登录；HTTPS 部署请设置 "
-            "TASK_CENTER_COOKIE_SECURE=1 并使用反向代理。",
+            "SELF_LOOP_COOKIE_SECURE=1（兼容旧 TASK_CENTER_COOKIE_SECURE=1）并使用反向代理。",
             err=True,
         )
     if full:
         typer.echo("提示: --full 已弃用；安全模式退役，所有页面登录后均可访问。", err=True)
     app_instance = create_app(config)
     url = f"http://{config.host}:{config.port}"
-    typer.echo(f"Task Center v{__version__} 启动: {url}")
+    typer.echo(f"SelfLoop v{__version__} 启动: {url}")
     typer.echo(f"数据目录: {config.data_dir}")
-    typer.echo("界面模式: 需登录（首次请用 task-center user create 创建账号）")
+    typer.echo("界面模式: 需登录（首次请用 self-loop user create 创建账号）")
     typer.echo(
         "插件: 默认禁用；管理员登录后可打开 /welcome 首次运行引导，或在 /settings/plugins 启用。"
     )
@@ -1007,7 +1010,7 @@ def plugin_list(
     typer.echo(
         "默认禁用策略: 所有插件需显式启用（manifest 默认 enabled=false）；"
         "首次使用可打开 /welcome 引导，服务中可在 设置 → 插件 热启停，"
-        "或 task-center plugin enable <id>。"
+        "或 self-loop plugin enable <id>。"
     )
 
 
@@ -1195,7 +1198,7 @@ def doctor() -> None:
             typer.echo(
                 "插件策略: 默认全部禁用（manifest 默认 enabled=false）；"
                 "首次使用可打开 /welcome 引导，可在 设置 → 插件 热启用/禁用，"
-                "或 task-center plugin enable <id>。"
+                "或 self-loop plugin enable <id>。"
             )
             for record in records:
                 if record.loaded:
@@ -1220,7 +1223,7 @@ def doctor() -> None:
                 reason = f"，让位原因: {record.conflict_reason}" if record.conflict_reason else ""
                 typer.echo(
                     f"[WARN] 插件 {record.id}: 已禁用{reason}"
-                    f"（在 设置 → 插件 或 task-center plugin enable {record.id} 启用）"
+                    f"（在 设置 → 插件 或 self-loop plugin enable {record.id} 启用）"
                 )
 
     ai = config.ai

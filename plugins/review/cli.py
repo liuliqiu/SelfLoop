@@ -75,7 +75,7 @@ def verify_week(
 
 
 def build_metrics_app() -> typer.Typer:
-    """Build the ``metrics`` Typer group (``task-center metrics set ...``)."""
+    """Build the ``metrics`` Typer group (``self-loop metrics set ...``)."""
     metrics_app = typer.Typer(help="管理周指标覆盖值。", no_args_is_help=True)
 
     @metrics_app.command("set")
@@ -192,7 +192,7 @@ def _week_list(week: str | None, weeks: list[str] | None, count: int) -> list[st
 
 
 def build_review_cli() -> typer.Typer:
-    """Build the ``review`` Typer group (``task-center review ...``)."""
+    """Build the ``review`` Typer group (``self-loop review ...``)."""
     review_app = typer.Typer(help="周期复盘周节奏：预备/补课/跳过/确认。", no_args_is_help=True)
 
     @review_app.command("prepare")

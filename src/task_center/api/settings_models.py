@@ -1,8 +1,9 @@
 """Settings center "模型" tab: AI Gateway model/profile configuration (admin only).
 
-Persists the AI section to ``<data_dir>/ai-config.json`` (state file overrides
-``task-center.toml [ai]``; environment variables still take precedence) and
-hot-applies the new :class:`~task_center.config.AiConfig` to the running app
+Persists the AI section to ``<data_dir>/ai-config.json`` (the state file
+overrides ``self-loop.toml [ai]``; legacy ``task-center.toml [ai]`` is still
+read, and environment variables still take precedence) and hot-applies the new
+:class:`~task_center.config.AiConfig` to the running app
 (``app.state.tc.config``, plugin runtime config and injected AI gateway).
 
 API key **values** are never accepted, rendered, logged or persisted: only the

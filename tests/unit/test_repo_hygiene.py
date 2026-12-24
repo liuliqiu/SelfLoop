@@ -85,10 +85,11 @@ def test_readme_quickstart_mentions_install_and_smoke() -> None:
     for needle in (
         "git clone",
         "uv sync --all-groups",
-        "task-center init",
-        "task-center user create",
-        "task-center serve",
-        "task-center --help",
+        "self-loop init",
+        "self-loop user create",
+        "self-loop serve",
+        "self-loop --help",
+        "task-center.toml",
         "docs/plugins.md",
         "plugins/template/",
         "CONTRIBUTING.md",
@@ -117,6 +118,8 @@ def test_gitignore_covers_runtime_secrets_and_caches() -> None:
         ".env",
         ".env.*",
         "!.env.example",
+        "self-loop.toml",
+        "self-loop.local.toml",
         "task-center.toml",
         "task-center.local.toml",
         "tech-radar.local.toml",
@@ -139,7 +142,7 @@ def test_examples_are_fictional_and_loadable(tmp_path: Path) -> None:
     examples = ROOT / "examples"
     for name in (
         "README.md",
-        "task-center.example.toml",
+        "self-loop.example.toml",
         "plugins.toml",
         "captures.json",
         "review.json",
@@ -159,12 +162,12 @@ def test_examples_are_fictional_and_loadable(tmp_path: Path) -> None:
         link = item.get("link")
         assert not link or "example.invalid" in link
 
-    toml_text = _read(examples / "task-center.example.toml")
+    toml_text = _read(examples / "self-loop.example.toml")
     parsed = tomllib.loads(toml_text)
     assert parsed["server"]["host"] == "127.0.0.1"
     assert parsed["ai"]["provider"] == "mock"
     # The sample config itself must load cleanly in an isolated directory.
-    target = tmp_path / "task-center.toml"
+    target = tmp_path / "self-loop.toml"
     target.write_text(toml_text, encoding="utf-8")
     config = load_config(target)
     assert config.host == "127.0.0.1"
@@ -200,7 +203,13 @@ def _iter_repo_files() -> list[Path]:
 
 def test_no_tracked_secrets_or_runtime_data() -> None:
     forbidden_suffixes = (".db", ".sqlite", ".sqlite3", ".pem", ".key", ".p12", ".pfx")
-    forbidden_names = {".env", "garmin-token", "task-center.local.toml", "tech-radar.local.toml"}
+    forbidden_names = {
+        ".env",
+        "garmin-token",
+        "self-loop.local.toml",
+        "task-center.local.toml",
+        "tech-radar.local.toml",
+    }
     # Build secret-ish patterns dynamically so this test file does not match itself.
     secret_patterns = [
         re.compile("sk" + r"-[A-Za-z0-9]{20,}"),

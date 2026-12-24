@@ -1,6 +1,6 @@
 """Garmin health data client and normalization helpers.
 
-This module is intentionally independent from the Task Center runtime: it is
+This module is intentionally independent from the SelfLoop runtime: it is
 used by `scripts/health/fetch_garmin.py` and only reads/writes JSON files.
 """
 
@@ -18,6 +18,7 @@ from typing import Any, Protocol
 from urllib.parse import quote
 
 TOKEN_ENV = "TASK_CENTER_GARMIN_TOKEN"
+TOKEN_ENV_ALIAS = "SELF_LOOP_GARMIN_TOKEN"
 DEFAULT_TOKEN_PATH = "~/.config/garmin/token"
 SOCIAL_PROFILE_PATH = "/userprofile-service/socialProfile"
 BODY_BATTERY_WINDOW_DAYS = 7
@@ -50,7 +51,7 @@ def default_token_path() -> Path:
 def load_token() -> str:
     """Load a token from the environment or the default token file."""
 
-    env_value = os.environ.get(TOKEN_ENV, "").strip()
+    env_value = (os.environ.get(TOKEN_ENV_ALIAS) or os.environ.get(TOKEN_ENV) or "").strip()
     if env_value:
         return env_value
 

@@ -18,7 +18,47 @@ class ConfigError(ValueError):
     """Raised when configuration cannot be loaded or validated."""
 
 
-DEFAULT_CONFIG_NAME = "task-center.toml"
+ENV_PREFIX = "TASK_CENTER_"
+ENV_ALIAS_PREFIX = "SELF_LOOP_"
+
+
+def _env_candidates(name: str) -> tuple[str, str]:
+    """Return ``(SELF_LOOP_*, TASK_CENTER_*)`` candidates for an env variable.
+
+    Issue #8 branding: ``SELF_LOOP_*`` is preferred while ``TASK_CENTER_*``
+    remains fully supported for backwards compatibility.
+    """
+
+    suffix = name
+    for prefix in (ENV_PREFIX, ENV_ALIAS_PREFIX):
+        if suffix.startswith(prefix):
+            suffix = suffix[len(prefix) :]
+            break
+    return (f"{ENV_ALIAS_PREFIX}{suffix}", f"{ENV_PREFIX}{suffix}")
+
+
+def get_env(name: str, default: str | None = None) -> str | None:
+    """Read an env var, preferring the new ``SELF_LOOP_*`` name."""
+
+    for candidate in _env_candidates(name):
+        value = os.environ.get(candidate)
+        if value is not None:
+            return value
+    return default
+
+
+def has_env(name: str) -> bool:
+    """True when either the new or legacy env var name is set."""
+
+    return any(candidate in os.environ for candidate in _env_candidates(name))
+
+
+DEFAULT_CONFIG_NAME = "self-loop.toml"
+# Issue #8: ``self-loop.toml`` is the primary config filename; the legacy
+# ``task-center.toml`` is still discovered (only when the new name is absent)
+# and can always be passed explicitly via ``--config``.
+LEGACY_CONFIG_NAMES: tuple[str, ...] = ("task-center.toml",)
+CONFIG_CANDIDATE_NAMES: tuple[str, ...] = (DEFAULT_CONFIG_NAME, *LEGACY_CONFIG_NAMES)
 
 
 @dataclass(frozen=True)
@@ -258,7 +298,7 @@ def _toml_section(data: dict[str, Any], name: str) -> dict[str, Any]:
 
 
 def _env_bool(name: str, default: bool) -> bool:
-    raw = os.environ.get(name)
+    raw = get_env(name)
     if raw is None:
         return default
     normalized = raw.strip().lower()
@@ -580,13 +620,13 @@ def _load_plugins_config(section: dict[str, Any], data_dir: Path | None = None) 
             if not isinstance(merged_table["enabled"], bool):
                 raise ConfigError(f"plugins.{canonical}.enabled 必须是布尔值")
             overrides[canonical] = merged_table["enabled"]
-    env_enabled = os.environ.get("TASK_CENTER_PLUGINS_ENABLED")
+    env_enabled = get_env("TASK_CENTER_PLUGINS_ENABLED")
     if env_enabled is not None:
         enabled = _plugin_id_list(
             [item.strip() for item in env_enabled.split(",") if item.strip()],
             "TASK_CENTER_PLUGINS_ENABLED",
         )
-    env_disabled = os.environ.get("TASK_CENTER_PLUGINS_DISABLED")
+    env_disabled = get_env("TASK_CENTER_PLUGINS_DISABLED")
     if env_disabled is not None:
         extra = [item.strip() for item in env_disabled.split(",") if item.strip()]
         disabled = tuple(dict.fromkeys([*disabled, *extra]))
@@ -702,7 +742,7 @@ def _build_ai_config(
     # D4: AI is a default-on kernel capability. The legacy generated template
     # (and operators) can still write ``enabled = false`` as an emergency off
     # switch. Environment variables take precedence.
-    env_enabled = os.environ.get("TASK_CENTER_AI_ENABLED")
+    env_enabled = get_env("TASK_CENTER_AI_ENABLED")
     explicit_enabled = env_enabled is not None or "enabled" in section
     if env_enabled is not None:
         enabled = _env_bool("TASK_CENTER_AI_ENABLED", True)
@@ -714,27 +754,33 @@ def _build_ai_config(
     else:
         enabled = True
     provider = str(section.get("provider", "openai")).strip().lower()
-    base_url = os.environ.get(
-        "TASK_CENTER_AI_BASE_URL", str(section.get("base_url", "https://api.openai.com/v1"))
+    base_url = (
+        get_env(
+            "TASK_CENTER_AI_BASE_URL", str(section.get("base_url", "https://api.openai.com/v1"))
+        )
+        or ""
     ).strip()
-    model = os.environ.get("TASK_CENTER_AI_MODEL", str(section.get("model", ""))).strip()
-    api_key_env = os.environ.get(
-        "TASK_CENTER_AI_API_KEY_ENV", str(section.get("api_key_env", "TASK_CENTER_AI_API_KEY"))
+    model = (get_env("TASK_CENTER_AI_MODEL", str(section.get("model", ""))) or "").strip()
+    api_key_env = (
+        get_env(
+            "TASK_CENTER_AI_API_KEY_ENV", str(section.get("api_key_env", "TASK_CENTER_AI_API_KEY"))
+        )
+        or ""
     ).strip()
     try:
         timeout_seconds = float(
-            os.environ.get("TASK_CENTER_AI_TIMEOUT", str(section.get("timeout_seconds", 60)))
+            get_env("TASK_CENTER_AI_TIMEOUT", str(section.get("timeout_seconds", 60))) or "60"
         )
         max_input_chars = int(
-            os.environ.get(
-                "TASK_CENTER_AI_MAX_INPUT_CHARS", str(section.get("max_input_chars", 48000))
-            )
+            get_env("TASK_CENTER_AI_MAX_INPUT_CHARS", str(section.get("max_input_chars", 48000)))
+            or "48000"
         )
         max_output_tokens = int(
-            os.environ.get(
+            get_env(
                 "TASK_CENTER_AI_MAX_OUTPUT_TOKENS",
                 str(section.get("max_output_tokens", 4000)),
             )
+            or "4000"
         )
         temperature = float(section.get("temperature", 0.2))
         default_max_retries = int(section.get("max_retries", 1))
@@ -800,7 +846,7 @@ def _build_ai_config(
         ("TASK_CENTER_AI_MAX_OUTPUT_TOKENS", "max_output_tokens"),
     )
     for env_name, field_name in env_map:
-        if os.environ.get(env_name) is not None:
+        if has_env(env_name):
             env_forced[field_name] = getattr(legacy_profile, field_name)
     profiles: dict[str, AiProfileConfig] = {}
     for name, raw_profile in raw_profiles.items():
@@ -881,19 +927,27 @@ def load_config(
 ) -> Config:
     """Load configuration with defaults and environment overrides.
 
-    Precedence: explicit path / TASK_CENTER_CONFIG -> ./task-center.toml,
-    environment variables, then TOML values and defaults.
+    Precedence: explicit path / SELF_LOOP_CONFIG / TASK_CENTER_CONFIG ->
+    ./self-loop.toml -> ./task-center.toml (legacy), environment variables, then
+    TOML values and defaults.
     """
-    env_path = os.environ.get("TASK_CENTER_CONFIG")
+    env_path = get_env("TASK_CENTER_CONFIG")
     candidate: Path | None
     if path is not None:
-        candidate = Path(path).expanduser()
+        candidate = Path(path).expanduser().resolve()
     elif env_path:
-        candidate = Path(env_path).expanduser()
+        candidate = Path(env_path).expanduser().resolve()
     else:
-        candidate = Path.cwd() / DEFAULT_CONFIG_NAME
-    candidate = candidate.resolve()
-    if not candidate.exists():
+        candidate = None
+        for name in CONFIG_CANDIDATE_NAMES:
+            option = (Path.cwd() / name).resolve()
+            if option.exists():
+                candidate = option
+                break
+        if candidate is None and require_file:
+            missing = (Path.cwd() / DEFAULT_CONFIG_NAME).resolve()
+            raise ConfigError(f"配置文件不存在: {missing}")
+    if candidate is not None and not candidate.exists():
         if require_file:
             raise ConfigError(f"配置文件不存在: {candidate}")
         candidate = None
@@ -914,15 +968,15 @@ def load_config(
     scheduler = _toml_section(data, "scheduler")
     artifacts = _toml_section(data, "artifacts")
 
-    data_dir_value = os.environ.get("TASK_CENTER_DATA_DIR", core.get("data_dir", "var"))
+    data_dir_value = get_env("TASK_CENTER_DATA_DIR", core.get("data_dir", "var"))
     data_dir = _resolve_path(project_root, str(data_dir_value))
-    timezone = os.environ.get("TASK_CENTER_TIMEZONE", core.get("timezone", "Asia/Shanghai"))
+    timezone = get_env("TASK_CENTER_TIMEZONE", core.get("timezone", "Asia/Shanghai"))
     try:
         display_tz(str(timezone))
     except ValueError as exc:
         raise ConfigError(str(exc)) from exc
-    host = os.environ.get("TASK_CENTER_HOST", server.get("host", "127.0.0.1"))
-    port_text = os.environ.get("TASK_CENTER_PORT", server.get("port", 8765))
+    host = get_env("TASK_CENTER_HOST", str(server.get("host", "127.0.0.1"))) or "127.0.0.1"
+    port_text = get_env("TASK_CENTER_PORT", str(server.get("port", 8765))) or "8765"
     try:
         port = int(port_text)
     except (TypeError, ValueError) as exc:
@@ -933,7 +987,7 @@ def load_config(
     root_values = fs.get("allowed_roots", ["~", "/Volumes"])
     if not isinstance(root_values, list) or not all(isinstance(v, str) for v in root_values):
         raise ConfigError("fs.allowed_roots 必须是字符串数组")
-    env_roots = os.environ.get("TASK_CENTER_ALLOWED_ROOTS")
+    env_roots = get_env("TASK_CENTER_ALLOWED_ROOTS")
     if env_roots:
         root_values = [item for item in env_roots.split(os.pathsep) if item]
     allowed_roots = _allowed_roots(project_root, root_values)
@@ -1004,29 +1058,35 @@ def load_config(
             ai = _load_ai_config(ai_toml_section, state_section=ai_state)
         except ConfigError:
             # A corrupt/invalid settings state must not block startup; fall
-            # back to task-center.toml [ai] (which still gets validated).
+            # back to the TOML [ai] section (which still gets validated).
             ai = None
     if ai is None:
         ai = _load_ai_config(ai_toml_section)
 
     visuals_section = _toml_section(data, "visuals")
-    imagekit_value = os.environ.get(
-        "TASK_CENTER_IMAGEKIT_PATH",
-        str(visuals_section.get("imagekit_path", "~/code/ai_image")),
+    imagekit_value = (
+        get_env(
+            "TASK_CENTER_IMAGEKIT_PATH",
+            str(visuals_section.get("imagekit_path", "~/code/ai_image")),
+        )
+        or ""
     )
     if not imagekit_value.strip():
         raise ConfigError("visuals.imagekit_path 必须是非空字符串")
     imagekit_path = Path(os.path.expanduser(imagekit_value)).resolve()
-    visuals_output_value = os.environ.get(
-        "TASK_CENTER_VISUALS_OUTPUT_DIR",
-        str(visuals_section.get("output_dir", "output/visuals")),
+    visuals_output_value = (
+        get_env(
+            "TASK_CENTER_VISUALS_OUTPUT_DIR",
+            str(visuals_section.get("output_dir", "output/visuals")),
+        )
+        or ""
     )
     if not visuals_output_value.strip():
         raise ConfigError("visuals.output_dir 必须是非空字符串")
     visuals_output_dir = _resolve_path(project_root, visuals_output_value)
     visuals_engine = (
         str(
-            os.environ.get(
+            get_env(
                 "TASK_CENTER_VISUALS_ENGINE",
                 str(visuals_section.get("engine", "svg")),
             )
@@ -1043,9 +1103,12 @@ def load_config(
     )
 
     health_section = _toml_section(data, "health")
-    health_dir_value = os.environ.get(
-        "TASK_CENTER_HEALTH_DIR",
-        str(health_section.get("data_dir", "var/health")),
+    health_dir_value = (
+        get_env(
+            "TASK_CENTER_HEALTH_DIR",
+            str(health_section.get("data_dir", "var/health")),
+        )
+        or ""
     ).strip()
     if not health_dir_value:
         raise ConfigError("health.data_dir 必须是非空字符串")
@@ -1059,10 +1122,11 @@ def load_config(
     safe_mode = False
     try:
         session_ttl_seconds = int(
-            os.environ.get(
+            get_env(
                 "TASK_CENTER_SESSION_TTL_SECONDS",
                 str(server.get("session_ttl_seconds", 7 * 24 * 3600)),
             )
+            or ""
         )
     except (TypeError, ValueError) as exc:
         raise ConfigError("server.session_ttl_seconds 必须是整数") from exc
@@ -1119,7 +1183,8 @@ def load_config(
     return config
 
 
-DEFAULT_CONFIG_TEXT = """# SelfLoop (task-center compatible) — `task-center init` 生成
+DEFAULT_CONFIG_TEXT = """# SelfLoop (task-center compatible) — `self-loop init` 生成
+# 主配置名 self-loop.toml；旧文件名 task-center.toml 仍可读取。
 [core]
 data_dir = "var"
 timezone = "Asia/Shanghai"
@@ -1196,6 +1261,15 @@ def init_project(directory: str | Path, *, force: bool = False) -> Path:
     config_path = root / DEFAULT_CONFIG_NAME
     if config_path.exists() and not force:
         raise ConfigError(f"配置文件已存在: {config_path}")
+    if not config_path.exists() and not force:
+        for legacy_name in LEGACY_CONFIG_NAMES:
+            legacy_path = root / legacy_name
+            if legacy_path.exists():
+                # Never overwrite or silently shadow an existing legacy config.
+                raise ConfigError(
+                    f"检测到旧配置 {legacy_path}；请重命名/删除后再初始化"
+                    "（或使用 --force 生成新配置）"
+                )
     config_path.write_text(DEFAULT_CONFIG_TEXT, encoding="utf-8")
     (root / "var").mkdir(exist_ok=True)
     (root / "var" / "logs").mkdir(parents=True, exist_ok=True)

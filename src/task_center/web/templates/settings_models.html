@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}设置 · 模型 · Task Center{% endblock %}
+{% block title %}设置 · 模型 · SelfLoop{% endblock %}
 {% block heading %}设置 · 模型{% endblock %}
 {% block content %}
 {% include "settings_tabs.html" %}
@@ -11,7 +11,7 @@
   <div class="panel-head">
     <div>
       <h2>AI 模型状态</h2>
-      <span class="muted small">配置保存在 <code>&lt;data_dir&gt;/ai-config.json</code>（优先级高于 <code>task-center.toml [ai]</code>；环境变量仍最高优先，<code>TASK_CENTER_AI_ENABLED=false</code> 可应急关闭）。</span>
+      <span class="muted small">配置保存在 <code>&lt;data_dir&gt;/ai-config.json</code>（优先级高于 <code>self-loop.toml [ai]</code>（旧名 <code>task-center.toml</code> 仍可读）；环境变量仍最高优先，<code>TASK_CENTER_AI_ENABLED=false</code> 可应急关闭）。</span>
     </div>
   </div>
   <div class="alert warn" data-models-secret-hint>

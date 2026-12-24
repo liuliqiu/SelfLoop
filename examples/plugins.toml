@@ -1,5 +1,5 @@
 # [plugins] 配置片段示例（虚构示例）。
-# 可合并进你的 task-center.toml / task-center.local.toml。
+# 可合并进你的 self-loop.toml / self-loop.local.toml（旧名 task-center.toml 仍可读）。
 # 插件发现自项目根 plugins/<id>/plugin.toml 或 Python entry points。
 # 进程内插件是受信任代码；capabilities 仅用于展示/审计，不是沙箱。
 

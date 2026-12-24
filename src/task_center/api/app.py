@@ -304,9 +304,7 @@ def create_app(config: Config) -> FastAPI:
                 started_at=monotonic(),
                 plugin_runtime=plugin_runtime,
             )
-            logger.info(
-                "Task Center v%s 启动于 http://%s:%s", __version__, config.host, config.port
-            )
+            logger.info("SelfLoop v%s 启动于 http://%s:%s", __version__, config.host, config.port)
             yield
         finally:
             if plugin_runtime is not None:
@@ -320,7 +318,7 @@ def create_app(config: Config) -> FastAPI:
             await database.close()
 
     app = FastAPI(
-        title="Task Center",
+        title="SelfLoop",
         version=__version__,
         docs_url=None,
         redoc_url=None,

@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}运行 {{ script.name }} · Task Center{% endblock %}
+{% block title %}运行 {{ script.name }} · SelfLoop{% endblock %}
 {% block heading %}{% if run_data.mode == 'save_task' %}保存为任务{% elif run_data.mode == 'edit_task' %}编辑任务{% else %}运行 {{ script.name }}{% endif %}{% endblock %}
 {% block actions %}
   {% if run_data.task %}<a class="btn ghost" href="/tasks/{{ run_data.task.id }}">返回任务</a>{% else %}<a class="btn ghost" href="/scripts/{{ script.id }}">返回脚本</a>{% endif %}

@@ -1,0 +1,21 @@
+{
+  "task": "S8",
+  "traceId": "run-20261224223038-3abf59",
+  "outcome": "success",
+  "turns": 50,
+  "tokens": {
+    "input": 5683006,
+    "output": 71255
+  },
+  "costUsd": 1.68888,
+  "latencyMs": 1055026,
+  "preEstimate": {
+    "source": "rules",
+    "difficulty": 4,
+    "expectedTurns": 71,
+    "expectedCostUsd": 2.439021,
+    "expectedLatencyMs": 1278389
+  },
+  "verification": "uv sync --all-groups && uv run pytest -q (1105 passed); ruff check/format; mypy src scripts",
+  "accepted": true
+}

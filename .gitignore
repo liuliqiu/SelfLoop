@@ -31,6 +31,8 @@ output/
 *.log
 
 # Local configuration and secrets
+self-loop.toml
+self-loop.local.toml
 task-center.toml
 task-center.local.toml
 tech-radar.local.toml

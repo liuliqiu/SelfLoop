@@ -1,4 +1,4 @@
-"""Example plugin demonstrating the full Task Center plugin runtime.
+"""Example plugin demonstrating the full SelfLoop plugin runtime.
 
 It registers a job handler, a review section provider, a CLI command, an API
 route, a UI nav slot and an event subscription.  It is trusted in-process

@@ -1,6 +1,6 @@
 # 技术雷达辅助工具
 
-独立于 Task Center 运行时的抓取与周报工具。它不写入 Task Center 的数据库或 UI；可选调用 Task Center 的链接登记 API，把周报外链写成代理链接。
+独立于 SelfLoop 运行时的抓取与周报工具。它不写入 SelfLoop 的数据库或 UI；可选调用 SelfLoop 的链接登记 API，把周报外链写成代理链接。
 
 ## 快速开始
 
@@ -45,8 +45,8 @@ uv run python scripts/report_weekly.py \
 # 有旧 SQLite 时回填便携 inputs/
 uv run python scripts/export_inputs.py --home var/radar
 
-# 启用 Task Center 链接代理：先启动服务，再生成报告
-uv run task-center serve --no-open
+# 启用 SelfLoop 链接代理：先启动服务，再生成报告
+uv run self-loop serve --no-open
 uv run python scripts/report_weekly.py --week last
 
 # 查看状态
@@ -162,12 +162,12 @@ enabled = [
 - `fetch_daily.py` 读取 `[sources].enabled`；月度源 `cih_index` / `yiche` 不放在该列表中，可用单源脚本抓取，或由 `fetch_monthly.py` 作为月度聚合入口抓取。
 - `--config PATH` 指定配置；`--home PATH` 覆盖数据根目录。
 - `tech-radar.local.toml`（已忽略）会与 `tech-radar.toml` 深合并；适合放本机 SSH 隧道参数。
-- `.env`（已忽略）在 CLI 启动时读取代理开关/地址、Task Center URL 等；实际 shell 环境变量优先。
+- `.env`（已忽略）在 CLI 启动时读取代理开关/地址、SelfLoop URL 等；实际 shell 环境变量优先。
 - `raw_dir` / `markdown_dir` / `output_dir` 可指向 Obsidian、笔记目录等外部路径。
 - 来源分为 `list`（榜单型）和 `content`（内容型）；`cih_index`、`yiche` 是 content，其余是 list。类型写在 `inputs/` 的 run、报告 JSON 和过程文档中。
 - 内容型来源可启用 `[ai]` 生成逐条摘要；密钥放 `.env` 的 `TECH_RADAR_AI_API_KEY`。关闭或失败时周报回退规则摘要。
 - 月度源：`cih_index`（中指云百城房价）和 `yiche`（易车新能源零售品牌榜/车企榜）；`fetch_monthly.py` 一次运行两者。
-- 内容型条目在周报中链接到抓取 Markdown 的 `/artifacts/view?path=...`；Task Center 的 `artifacts.roots` 需要包含 `var/radar`（或同步目录 `var/radar-server`）。
+- 内容型条目在周报中链接到抓取 Markdown 的 `/artifacts/view?path=...`；SelfLoop 的 `artifacts.roots` 需要包含 `var/radar`（或同步目录 `var/radar-server`）。
 - 易车默认新能源、零售量、全国，输出品牌排行、车企排行和子品牌明细；份额分母是易车榜单内合计，不是全市场销量。分组规则在 `scripts/tech_radar/data/`。
 - 分类章节顺序/名称/优先级在 [`taxonomy.toml`](tech_radar/taxonomy.toml)；分类规则在 [`topic_rules.py`](tech_radar/topic_rules.py)。
 - 分类以 tags 为主、标题为主旨兜底，summary 不参与；report 会用当前规则重新分类，因此调整规则后无需重新抓取。
@@ -250,7 +250,7 @@ model = "gpt-4.1-mini"
 - 只对 `content` 来源调用，不逐条总结榜单型来源。
 - AI 失败/超时只产生 warning，run 为 partial，抓取和报告继续；周报回退规则摘要。
 - 摘要保存在 `inputs/` 和 SQLite 的 `extra` 中；换模型/prompt 后需要重新抓取，历史周报不会自动重算。
-- 周报内容链接为 `/artifacts/view?path=...`，不登记 `/l/{id}` 点击代理；Task Center 的 `artifacts.roots` 必须覆盖数据目录。
+- 周报内容链接为 `/artifacts/view?path=...`，不登记 `/l/{id}` 点击代理；SelfLoop 的 `artifacts.roots` 必须覆盖数据目录。
 
 ## 周报 v2：文件输入、进展过滤与反馈
 
@@ -279,7 +279,7 @@ uv run python scripts/report_weekly.py --input-dir var/radar-server --week 2026-
 - 历史默认读取前 12 周 process JSON；重复内容默认不进正文，只进过程文件。
 - 月度/季度/年度条目会显示具体数据周期。
 - 默认不拆分；设置 `max_items_per_section = N` 后，分类超过 N 条时拆成多个小节。
-- 默认读取 Task Center 点击反馈；服务不可用时自动跳过；`--no-feedback` 可关闭。
+- 默认读取 SelfLoop 点击反馈；服务不可用时自动跳过；`--no-feedback` 可关闭。
 - `--input-mode files|db` 可强制输入类型；`auto` 是默认值。
 
 ## 周报与过程文档
@@ -289,7 +289,7 @@ uv run python scripts/report_weekly.py --input-dir var/radar-server --week 2026-
 - `radar-<week>.md`：总览索引（本期要点、分类概览、分册列表、数据源状态）。
 - `radar-<week>/`：分类分册，例如 `AI 算法.md`、`AI Agent.md`、`财经.md`；一个分类的多个小节仍写在同一文件。
 - `radar-<week>.json`：结构化周报。
-- Task Center 运行时，榜单型条目的外链写成 `/l/{id}` 代理 URL；内容型条目链接到抓取 Markdown 的 `/artifacts/view?path=...`，介绍优先使用 AI 摘要。服务不可用自动回退原链接；过程文档保留原始链接。
+- SelfLoop 运行时，榜单型条目的外链写成 `/l/{id}` 代理 URL；内容型条目链接到抓取 Markdown 的 `/artifacts/view?path=...`，介绍优先使用 AI 摘要。服务不可用自动回退原链接；过程文档保留原始链接。
 - `radar-<week>.process.md`：生成过程文档。
 - `radar-<week>.process.json`：结构化中间数据。
 
@@ -325,14 +325,14 @@ uv run python scripts/report_weekly.py --week last --link-proxy
 uv run python scripts/report_weekly.py --week last --feedback
 ```
 
-- 不指定时：自动尝试 Task Center；不可用时 warning 并保留原链接。
+- 不指定时：自动尝试 SelfLoop；不可用时 warning 并保留原链接。
 - `--link-proxy` 强制启用；API 失败时报告生成失败。
 - `--no-link-proxy` 关闭链接登记，保留原链接。
-- 结果文件可在 Task Center `/artifacts` 查看，点击数据在 `/links`。
+- 结果文件可在 SelfLoop `/artifacts` 查看，点击数据在 `/links`。
 
 ## 调度
 
-推荐：每天 08:00 运行每日源，20:00 只抓快速变化源；中指云每月 1 日 08:20 抓取；易车不要按月一次抓取，使用 Task Center 从每月 7 日起每天 07:00 重试，成功后暂停到次月第一次触发；每周一 08:10 生成上一周周报。
+推荐：每天 08:00 运行每日源，20:00 只抓快速变化源；中指云每月 1 日 08:20 抓取；易车不要按月一次抓取，使用 SelfLoop 从每月 7 日起每天 07:00 重试，成功后暂停到次月第一次触发；每周一 08:10 生成上一周周报。
 
 cron 示例（把 `uv` 换成 `command -v uv` 的绝对路径）：
 
@@ -351,7 +351,7 @@ cron 示例（把 `uv` 换成 `command -v uv` 的绝对路径）：
 
 - 脚本内部按 `TECH_RADAR_TZ` 计算 ISO 周，不依赖 cron 时区。
 - 独立源脚本适合分别设置频率；`fetch_daily` 读取 `[sources].enabled`，`fetch_cih_index` / `fetch_yiche` 单独抓月度源，`fetch_monthly` 运行中指云 + 易车（易车发布不稳定时不推荐用它做定时）。
-- 易车在 Task Center 中配置：cron `0 7 7-31 * *`，命令 `uv run python scripts/fetch/fetch_yiche.py --no-proxy --require-complete`，成功后策略选“暂停到次月第一次触发”。目标月份未发布或数据不完整时退出 1，定时保持每日重试。
+- 易车在 SelfLoop 中配置：cron `0 7 7-31 * *`，命令 `uv run python scripts/fetch/fetch_yiche.py --no-proxy --require-complete`，成功后策略选“暂停到次月第一次触发”。目标月份未发布或数据不完整时退出 1，定时保持每日重试。
 - `fetch_all` 是 deprecated 兼容别名；新任务请用 `fetch_daily`。
 - fetch 幂等：重复运行只增加 observations，不重复 items。
 
@@ -424,14 +424,14 @@ uv run python scripts/sync_radar.py --include output --include markdown
 - 脚本内部使用 `rsync -az --partial --stats`；远端只读，失败时返回非零并停止后续目录。
 - 远端缺 `inputs/` 时只 warning 并继续，兼容还没回填的旧服务器；先运行 `export_inputs.py` 再同步即可。
 - 同步前确认远端没有正在运行的抓取进程；`raw/` 和 `markdown/` 会随抓取持续增加。
-- 要在 Task Center「结果文件」页预览，把 `var/radar-server` 加入 `task-center.toml`：
+- 要在 SelfLoop「结果文件」页预览，把 `var/radar-server` 加入 `self-loop.toml`：
 
   ```toml
   [artifacts]
   roots = ["var/radar", "var/radar-server"]
   ```
 
-  修改后重启 `task-center serve`。
+  修改后重启 `self-loop serve`。
 - 服务器运行命令始终带 `--no-proxy`，避免误启本地 SSH 隧道配置。
 - 不要在服务器创建 `tech-radar.local.toml`；该文件只用于本机代理。
 

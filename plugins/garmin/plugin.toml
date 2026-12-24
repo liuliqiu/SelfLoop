@@ -1,5 +1,5 @@
 # 个人/集成内置插件：Garmin 健康与跑步数据（默认禁用）。
-# 贡献 task-center health CLI（append / clean-markers / runs / register-fetch-task）
+# 贡献 self-loop health CLI（append / clean-markers / runs / register-fetch-task）
 # 与周总结健康 ReviewSectionProvider（garmin.health）；禁用/卸载后 health CLI
 # 消失、周总结不再显示健康/跑步动态行，核心服务仍可正常启动。
 # Garmin SDK 依赖仅在真实取数时惰性导入；测试/核心启动不依赖个人数据或密钥。

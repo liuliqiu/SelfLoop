@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}登录 · Task Center{% endblock %}
+{% block title %}登录 · SelfLoop{% endblock %}
 {% block heading %}登录{% endblock %}
 {% block nav %}{% endblock %}
 {% block content %}
@@ -7,7 +7,7 @@
   {% if not has_users %}
   <div class="alert warn">
     还没有任何账号。请先在服务器本机终端运行：
-    <code>task-center user create &lt;name&gt; --password &lt;密码&gt;</code>
+    <code>self-loop user create &lt;name&gt; --password &lt;密码&gt;</code>
     （首个账号会设为 admin）。
   </div>
   {% endif %}
