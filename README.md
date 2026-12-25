@@ -3,7 +3,7 @@
 SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、自托管的「周期复盘 + 自动化执行 + AI 原生工作流」中心。把通用的「周期 → 意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」内核与个人/集成功能（Garmin 健康/跑步、技术雷达、可视化出图等）通过插件 SPI 与贡献点解耦；AI 作为默认引擎接入闭环，但未配置或关闭时不外发、不阻塞人工流程。
 
 - **当前版本**：`v0.5.0`（包发行名 `self-loop`、Python 模块 `task_center`、CLI `self-loop`、URL 路径与配置键保持兼容，**不重命名**）。
-- **测试**：当前 **1133 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
+- **测试**：当前 **1188 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
 - **许可证**：MIT（见 [LICENSE](LICENSE) 与 [docs/open-source-scope.md](docs/open-source-scope.md)）。
 - **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-008`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)，插件所有权/冲突让位见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)），插件见 [docs/plugins.md](docs/plugins.md)，流程见 [docs/flows.md](docs/flows.md)，开发者路径见 [docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
 - **旧名兼容**：旧 Task Center 的包名/CLI `self-loop`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
@@ -29,10 +29,10 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 
 ### 插件运行时与内置插件（P2A–P2D, P5A）
 
-- 运行时 `task_center.plugin_runtime`：从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现、校验清单、依赖排序、加载、启停、失败隔离；贡献点含 `JobHandler`、`ReviewSectionProvider`、`AITool`、`PromptProvider`、`APIRoute`、`CLICommand`、`UISlot`、事件订阅、迁移登记（`plugin_migrations`）。清单可选声明 `provides`/`consumes`/`conflicts_with`（artifact id 约定 `kind:id`；重复提供与 `conflicts_with` 声明式让位在 `plugin list`/`plugin info`/`doctor`/设置页可见；owner 表见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)）。CLI：`self-loop plugin list|info|enable|disable`（`plugin info <id> --graph` 输出依赖/被依赖/提供/消费/冲突 ASCII 图）；`doctor` 提示插件状态与关系诊断。
+- 运行时 `task_center.plugin_runtime`：从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现、校验清单、依赖排序、加载、启停、失败隔离；贡献点含 `JobHandler`、`ReviewSectionProvider`、`AITool`、`PromptProvider`、`APIRoute`、`CLICommand`、`UISlot`、通用 `artifact_opener`（文件中心单文件操作入口，issue #25：`ctx.register_artifact_opener(suffixes/title/url_builder)`，`plugin_id` 由运行时注入，禁用/卸载自动撤销）、事件订阅、迁移登记（`plugin_migrations`）。清单可选声明 `provides`/`consumes`/`conflicts_with`（artifact id 约定 `kind:id`；重复提供与 `conflicts_with` 声明式让位在 `plugin list`/`plugin info`/`doctor`/设置页可见；owner 表见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)）。CLI：`self-loop plugin list|info|enable|disable`（`plugin info <id> --graph` 输出依赖/被依赖/提供/消费/冲突 ASCII 图）；`doctor` 提示插件状态与关系诊断。
 - **默认禁用策略**：仓库随附的全部内置/示例/模板插件清单 `enabled = false`，首次安装默认全部禁用；由管理员在 `/settings/plugins` 热启用或 `self-loop plugin enable <id>` 显式启用（无批量开启；`<data_dir>/plugins-state.json` 优先级最高，见 [docs/plugins.md](docs/plugins.md)）。下列「一方通用」/「个人/集成」是仓库随附、可由管理员启用的默认推荐集合。
 - **一方通用插件（core 仓库随附、默认禁用、可显式启用）**：`automation`（统一入口 `/automation` + 页内脚本/任务/运行三 Tab，兼容旧 `/scripts` `/tasks` `/runs` 页面与 API、`automation.argv` JobHandler）、`review`（`/periods*` 周期首页/复盘/收件箱/日历/补课页面、`/planner*` `/summaries*`、`review` / `metrics` / `verify-week` CLI、导航）、`capture`（收件箱 `/capture`，作为智能体页组第四 Tab，与捕获/归档/转证据入口、`capture.poll` JobHandler）、`assistant`（`/assistant` AI 助手对话页、`/ai/audit` 审计与反馈页、info API）。
-- **内置个人/集成插件（随附、默认禁用、完全可选）**：`garmin`（`health` CLI：`append` / `clean-markers` / `runs` / `register-fetch-task`，并贡献周总结健康区块）、`health-review`（独立健康区块插件；当 `garmin` 存在时让位，仅保留旧布局/测试兼容）、`visuals`（通用「JSON → image」渲染：`/visuals` 页面、`POST /visuals/render`、`/visuals/image/{path}`、导航；默认内置零依赖 SVG 引擎，imagekit 可选）、`weekly-visuals`（周数据可视化消费者，`requires = ["visuals"]`，贡献 `/visuals/weekly` 与旧 `/visuals/refresh` 兼容路径）、`radar`（原 `tech-radar`，`/results`、`radar` CLI（兼容别名 `tech-radar`）、导航；分类/规则由仓库根 `radar.toml` 配置）、`link-proxy`（`/links` `/l/{id}` `/api/v1/links` 链接代理与点击统计、导航；已从 `tech-radar` 拆出，二者互不依赖）。
+- **内置个人/集成插件（随附、默认禁用、完全可选）**：`garmin`（`health` CLI：`append` / `clean-markers` / `runs` / `register-fetch-task`，并贡献周总结健康区块）、`health-review`（独立健康区块插件；当 `garmin` 存在时让位，仅保留旧布局/测试兼容）、`visuals`（通用「JSON → image」渲染：`/visuals` 页面、`POST /visuals/render`、`/visuals/image/{path}`、导航；默认内置零依赖 SVG 引擎，imagekit 可选）、`weekly-visuals`（周数据可视化消费者，`requires = ["visuals"]`，贡献 `/visuals/weekly` 与旧 `/visuals/refresh` 兼容路径）、`radar`（原 `tech-radar`，`/results`、`radar` CLI（兼容别名 `tech-radar`）、导航；分类/规则由仓库根 `radar.toml` 配置）、`link-proxy`（`/links` `/l/{id}` `/api/v1/links` 链接代理与点击统计、导航；已从 `tech-radar` 拆出，二者互不依赖）、`reader`（文档阅读插件：不注册 `nav`，通过通用 `artifact_opener` 为文件中心的 `.pdf`/`.md`/`.markdown`/`.html`/`.htm` 贡献「阅读」入口 → `/reader?path=...`，阅读页左侧文档 + 右侧笔记/问答面板；PDF 用本地打包的 PDF.js，Markdown 安全渲染，HTML 清洗后禁脚本沙箱 iframe；笔记/会话按 owner 隔离并绑定文档内容哈希版本，旧版本笔记保留不误挂；问答仅基于选区/当前页/章节并带出处可跳回，AI 未配置时明确提示；所有路由复用文件中心 owner/访问范围检查；禁用后入口消失、`/reader*` 404，上传文件与已有笔记保留）。
 - **示例与模板（默认禁用）**：`plugins/example/`（JobHandler/ReviewSectionProvider/CLI/API/UI/Event 全量演示）、`plugins/template/`（可复制最小模板）。
 - 启停：`/settings/plugins`（仅 admin，热生效）；或 `self-loop plugin enable|disable <id>`（写入 `<data_dir>/plugins-state.json`，重启/下次创建 app 生效）；或 `[plugins] enabled/disabled` 配置。禁用后相关页面 404、导航/CLI/API 撤销，核心仍可启动。
 - **插件非沙箱**：进程内插件是受信任代码，`capabilities` 仅用于展示/审计；Web 不提供任意安装，只安装可信插件。
@@ -56,7 +56,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 ### 自动化、结果与旧功能兼容
 
 - **脚本/任务/运行**：由 `automation` 插件提供统一入口 `/automation`（侧边栏「自动化」），页内「脚本 / 任务 / 运行」三 Tab（`?tab=scripts|tasks|runs`），沿用旧 `/scripts` `/tasks` `/runs` 页面与 `/api/v1/scripts|tasks|runs` API；从命令导入脚本、参数化管理、Web 选择文件/目录执行、历史参数、任务复用、运行记录（stdout/stderr/退出码/耗时/摘要）、任务级 5 段 cron（仅 `serve` 运行时生效，错过不补跑，同任务运行中跳过）。
-- **文件中心与链接**：`/l/{id}` 链接代理与点击统计（`/links`，由 `link-proxy` 插件提供）、`/results` 最新结果（由 `radar` 插件提供；旧名 `tech-radar` 仍兼容配置/CLI 别名）、`/artifacts` 文件中心（只读浏览结果目录 + 用户上传文档）、`/uploads` 上传文档（按 owner 隔离，默认 admin 兼容旧目录）；文件中心顶部两 Tab：文件 `/artifacts` / 上传 `/uploads`。
+- **文件中心与链接**：`/l/{id}` 链接代理与点击统计（`/links`，由 `link-proxy` 插件提供）、`/results` 最新结果（由 `radar` 插件提供；旧名 `tech-radar` 仍兼容配置/CLI 别名）、`/artifacts` 文件中心（只读浏览结果目录 + 用户上传文档）、`/uploads` 上传文档（按 owner 隔离，默认 admin 兼容旧目录）；文件中心顶部两 Tab：文件 `/artifacts` / 上传 `/uploads`。文件中心列表与详情页对匹配的普通文件渲染已加载插件贡献的 `artifact opener` 按钮（目录与非匹配后缀不显示，内核模板不含具体插件判断）；启用 `reader` 插件后 PDF、Markdown、HTML 文件出现「阅读」入口进入 `/reader?path=...`（左侧文档、右侧笔记/问答，PDF 支持翻页/缩放/选字；笔记按用户与文档内容哈希版本隔离，文档更新后旧笔记保留在旧版本并提示；问答带出处，仅带选区/当前页/章节，AI 未配置/关闭时明确提示，回答仅在用户明确操作时保存为笔记）；禁用/卸载 `reader` 后入口消失、`/reader*` 404，文件中心原有上传/列表/预览/下载不变。PDF 渲染使用仓库内置本地打包的 PDF.js（`plugins/reader/static/pdfjs`，`pdfjs-dist` 4.10.38，Apache-2.0，来源 npm 包 `pdfjs-dist-4.10.38.tgz`，含 LICENSE/`standard_fonts`/`cmaps`，离线可用、无 CDN、不用浏览器原生 PDF iframe）；详见 [docs/plugins.md](docs/plugins.md) 与 [docs/15-v0.2.1-link-proxy-and-artifacts.md](docs/15-v0.2.1-link-proxy-and-artifacts.md)。
 - **周计划/周总结旧版**：`/planner` 七列看板、`/summaries` 周总结/父总结/追加/AI 汇总（由 `review` 插件提供，旧表与旧 URL 保留）。
 - **Garmin / 可视化**：`health` CLI 与周总结健康/跑步区块；`/visuals` 为通用「JSON → image」渲染页（默认内置纯 Python SVG 引擎，零外部依赖；imagekit 可选）；周数据可视化由 `weekly-visuals` 消费者插件提供（`/visuals/weekly`，图片仍由 `/visuals/image/{path}` 提供，imagekit 不配置时页面显示数据表并提示）。
 
@@ -308,7 +308,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 
 ```bash
 uv sync --all-groups
-uv run pytest -q                 # 当前 1133 tests（含架构守卫与仓库卫生测试）
+uv run pytest -q                 # 当前 1188 tests（含架构守卫与仓库卫生测试）
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src scripts
@@ -352,7 +352,7 @@ uv run self-loop serve --no-open                   # 启用链接代理后重新
 ├── pyproject.toml / uv.lock
 ├── .github/workflows/ci.yml        # CI：ruff/mypy/pytest，Python 3.11 + 3.13
 ├── docs/                           # ADR(001-008)、flows、plugin-dev-guide、plugins、ai-gateway、迁移、术语、历史设计（selfdev 为归档）
-├── plugins/                        # automation/review/capture/assistant + garmin/visuals/weekly-visuals/radar/link-proxy/health-review + example/template
+├── plugins/                        # automation/review/capture/assistant + garmin/visuals/weekly-visuals/radar/link-proxy/health-review/reader + example/template
 ├── examples/                       # 虚构样例（配置、captures/review JSON）
 ├── scripts/                        # 技术雷达/健康等独立辅助工具
 ├── tech-radar.toml / tech-radar.local.toml.example

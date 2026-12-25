@@ -36,6 +36,7 @@ flowchart LR
         VS["visuals：/visuals /visuals/render /visuals/image/{path}"]
         WV["weekly-visuals：/visuals/weekly /visuals/refresh（requires visuals）"]
         AT["automation：/ /automation(脚本/任务/运行) + automation.argv"]
+        RD["reader：artifact opener（文件中心「阅读」→ /reader）+ 笔记/问答（无 nav）"]
     end
 
     PR --> PL2
@@ -48,6 +49,7 @@ flowchart LR
     PG -. 分类建议 .-> C
     PG -. 上卷草稿 .-> RU
     REQ -. 交付副本 .-> O
+    RD -. artifact opener + 阅读页 .-> O
 ```
 
 > 读图说明：箭头表示**数据/流程方向**，虚线表示插件或内核能力对该环节的贡献；AI 永不静默改写人写字段（`intent`/`input_summary`/`output_text`/`change_did`/`change_self`/`next_steps`）。
@@ -70,7 +72,7 @@ flowchart LR
 - 启停/配置持久化：`<data_dir>/plugins-state.json`（`{"plugins": {"<id>": true|false}, "configs": {"<id>": {...}}}`；旧格式 `{"plugins": {...}}` 或裸 `{id: bool}` 兼容读取，原子替换写入；**不重写 `self-loop.toml`**）；
 - 其它初始化：DB 打开、执行器/调度器启动、设置中心账号/模型写入 `users`/`api_tokens`/`sessions`（账号 Tab）与 `<data_dir>/ai-config.json`（模型 Tab）。
 
-**涉及插件**：全部发现到的插件（项目根 `plugins/<id>/plugin.toml`、`plugins/*.toml`、entry points `task_center.plugins`）；内置 `automation`/`review`/`capture`/`assistant` 与个人/集成 `garmin`/`health-review`/`visuals`/`weekly-visuals`/`radar`/`link-proxy`，示例/模板 `example`/`template`。清单可选声明 `provides`/`consumes`/`conflicts_with`：发现后注册表据 `provides` 计算 artifact owner 表并诊断重复提供冲突，`conflicts_with` 声明让位（`health-review` 在 `garmin` 启用时 `disabled` + `conflict_with:garmin`，不加载/不注册）；关系图见 `self-loop plugin info <id> --graph` 与 `/settings/plugins/{id}`（[ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md)）。
+**涉及插件**：全部发现到的插件（项目根 `plugins/<id>/plugin.toml`、`plugins/*.toml`、entry points `task_center.plugins`）；内置 `automation`/`review`/`capture`/`assistant` 与个人/集成 `garmin`/`health-review`/`visuals`/`weekly-visuals`/`radar`/`link-proxy`/`reader`，示例/模板 `example`/`template`。清单可选声明 `provides`/`consumes`/`conflicts_with`：发现后注册表据 `provides` 计算 artifact owner 表并诊断重复提供冲突，`conflicts_with` 声明让位（`health-review` 在 `garmin` 启用时 `disabled` + `conflict_with:garmin`，不加载/不注册）；关系图见 `self-loop plugin info <id> --graph` 与 `/settings/plugins/{id}`（[ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md)）。
 
 **默认禁用策略（现状）**：
 - 所有内置插件清单均为 `enabled = false`，**首次安装默认全部禁用**，需管理员显式启用（`self-loop plugin enable <id>` 写 `plugins-state.json`，或在 `/settings/plugins` 热启用；CLI `plugin list` 输出 `default_disabled_policy: true`）。
@@ -372,6 +374,7 @@ sequenceDiagram
 | --- | --- | --- | --- |
 | 给周期/复盘加页面或 JSON API | `APIRoute` / `APIRouter` | `ctx.register_api_router(router, prefix=...)` 或 `ctx.register_api_route(path, endpoint, methods=...)` | `plugins/review/plugin.py`、`plugins/capture/plugin.py`；`tests/unit/test_plugin_runtime.py`、`tests/api/test_settings_plugins.py` |
 | 增加侧边栏入口 | `UISlot("nav")` | `ctx.register_ui_slot("nav", {"title": "...", "href": "..."})` | `plugins/automation/plugin.py`、`plugins/visuals/plugin.py`；`tests/api/test_navigation.py`、`tests/api/test_visuals_generic_pages.py` |
+| 给文件中心单个文件增加操作入口（如「阅读」） | 通用 `artifact_opener` SPI | `ctx.register_artifact_opener({"title": "阅读", "suffixes": [".pdf", ".md"], "url_builder": lambda artifact: "/reader?path=..."})`（`plugin_id` 运行时注入；禁用/卸载撤销；路由复用 `services.artifacts.readable_roots`/`read_artifact_bytes` 访问范围检查） | `plugins/reader/plugin.py`；`tests/unit/test_artifact_openers.py`、`tests/api/test_reader_plugin.py` |
 | 增加管理员设置 Tab（多年块/边界/自定义设置） | `UISlot("settings_section")` + 自己的 admin 路由 | `ctx.register_ui_slot("settings_section", {"title": "周期", "href": "/settings/periods", "widget": "tab"})` | `plugins/review/plugin.py` + `plugins/review/settings_pages.py`；`tests/api/test_settings_pages.py` |
 | 给旧周总结「本周数据」等区块加一行/多行内容 | `ReviewSectionProvider` | `ctx.register_review_section_provider(provider)`（实现 `async def section(ctx) -> ReviewSection \| list[...] \| None`） | `plugins/garmin/plugin.py`、`plugins/health-review/plugin.py`；`tests/unit/test_review_sections.py`、`tests/unit/test_personal_plugins.py` |
 | 定时执行自己的逻辑（轮询/抓取/提醒） | `JobHandler` | `ctx.register_job_handler("my.handler", handler)`（`async def run(ctx) -> JobResult`） | `plugins/automation/plugin.py`、`plugins/capture/plugin.py`；`tests/unit/test_job_handlers.py`、`tests/unit/test_review_plugins.py` |
@@ -382,7 +385,9 @@ sequenceDiagram
 | 声明插件配置并在设置中心「配置」Tab 可编辑 | `config_schema` + `ctx.config` | `[plugin.config_schema.<key>]` + 在 `register` 读取 `ctx.config`（`register_migration(version, note)` 登记插件迁移） | `plugins/garmin/plugin.toml`、`plugins/example/plugin.toml`；`tests/api/test_settings_config.py`、`tests/unit/test_plugin_runtime.py`（迁移幂等） |
 | 声明依赖另一个插件 | 无新贡献点，用清单 `requires` | `requires = ["other-plugin>=0.1.0"]`（缺失/禁用/版本不满足/环则拒绝加载；禁用被依赖插件会连带卸载依赖方） | `tests/unit/test_plugins.py`、`tests/api/test_settings_plugins.py`（依赖卸载） |
 
-> 尚无贡献点：`CaptureSource` 目前只有 `plugins/capture/plugin.py` 内的占位 dataclass，并未接入运行时注册；插件间协作的 `provides`/`consumes`、Web 插件安装、沙箱均未实现。
+> 尚无贡献点：`CaptureSource` 目前只有 `plugins/capture/plugin.py` 内的占位 dataclass，并未接入运行时注册；Web 插件安装、沙箱均未实现。
+>
+> 文件中心（内核能力，非插件）：侧边栏单一「文件中心」入口（`/artifacts` 文件 Tab + `/uploads` 上传 Tab），上传支持 `.md/.markdown/.txt/.docx/.xlsx/.pptx/.pdf/.csv/.json/.html/.htm/.xml`，只读根与上传目录按 owner 解析（`services.artifacts.readable_roots`）。内核只提供通用 `artifact_opener` 贡献点；PDF/Markdown/HTML 的阅读入口由可选 `reader` 插件贡献（默认禁用、无 `nav`；`/reader?path=...` 页面左侧文档、右侧笔记/问答；PDF 用本地打包 PDF.js 4.10.38（Apache-2.0，`plugins/reader/static/pdfjs`），Markdown 安全渲染，HTML 清洗后禁脚本 `sandbox=""` iframe；笔记/会话按 owner 与文档内容哈希版本隔离，旧版本笔记保留提示；问答经 `AIGateway`，仅带选区/当前页/章节并附出处，AI 未配置/关闭时明确提示不崩溃；插件自管表 `reader_*` 首次使用时幂等建表，`register_migration` 只登记版本；禁用/卸载后入口与 `/reader*` 撤销，上传文件与已有笔记保留）。
 
 ---
 

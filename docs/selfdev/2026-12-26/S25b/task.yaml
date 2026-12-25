@@ -1,0 +1,30 @@
+id: selfdev-20261226-s25b-reader-docs
+kind: docs
+difficulty: 2
+input: |
+  SelfLoop issue #25 返工收尾：reader 插件与 artifact opener SPI 已实现并提交（2abf68d，1188 tests 全绿，PDF.js 已本地打包在 plugins/reader/static/pdfjs），但 README/docs 尚未同步。请只做文档/必要最小修正，不改功能。最多 30 轮；读必要文件后尽快动手；不要全仓 grep/读 docs/selfdev 大文件；最后统一验证。预算上限 $1.2。
+
+  要求（对照 `gh issue view 25 -R liuliqiu/SelfLoop --json body` 验收“更新插件贡献点文档和文件中心相关说明”）：
+  1. 更新 `docs/plugins.md`：内置插件列表加入 `reader`（默认禁用、无 nav、opener 后缀、笔记/问答、PDF.js 本地资源、权限/版本/禁用保留说明）；贡献点说明加入通用 `artifact_opener` SPI（`ctx.register_artifact_opener(suffixes/title/url_builder)`、plugin_id 注入、禁用/卸载撤销、文件中心渲染规则、访问范围复用）。
+  2. 更新 `docs/plugin-dev-guide.md`：补充 artifact opener 示例/契约与插件自管表幂等初始化提示，链接 docs。
+  3. 更新 `README.md` 与 `docs/flows.md`/文件中心相关文档：文件中心支持 PDF/Markdown/HTML 阅读入口（启用 reader 后）、笔记按用户/版本隔离、问答带出处/仅选区页章节/AI 未配置提示、PDF.js 版本与许可证来源说明、默认禁用 rss 等，保持中文与现有风格。
+  4. 如有文档测试/链接检查/插件列表断言需适配，一并更新；确保不破坏现有 1188 tests。
+  5. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 1.2
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

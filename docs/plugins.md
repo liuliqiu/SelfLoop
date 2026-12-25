@@ -112,6 +112,14 @@ def register(self, ctx):
         "settings_section",
         {"title": "示例设置", "href": "/settings/example", "widget": "tab"},
     )
+    # 通用 artifact opener：文件中心列表/详情对匹配后缀的普通文件显示操作按钮
+    ctx.register_artifact_opener(
+        {
+            "title": "示例打开",
+            "suffixes": [".md", ".txt"],
+            "url_builder": lambda artifact: f"/example-open?path={artifact['path']}",
+        }
+    )
     ctx.subscribe_event("request.created", callback)  # 卸载自动取消订阅
     ctx.emit_event("plugin.example.pinged", {"ok": True})
     ctx.register_migration(manifest.version, "initial")
@@ -134,7 +142,14 @@ AI 工具（`register_ai_tool`）与助手（issue #26）：
 - UI slot `"settings_section"` 的条目作为插件贡献的「设置 Tab」出现在核心设置页 `GET /settings`（`plugin_settings_entries` 上下文来自 `runtime.ui_slot_entries("settings_section")`，热生效随插件加载/卸载增删）；条目的 `title`/`href` 用于 Tab 导航，`widget: "tab"` 为默认形态（其它形态预留）。插件贡献的设置页面/路由需自行校验 admin（非 admin 403），禁用/卸载后其路由撤销（404）且 Tab 消失，`/settings` 仍可访问（空态）。
 - 导航偏好（issue #15/#16）：`build_context()` 通过 `task_center.navigation.effective_nav` 读取 `<data_dir>/plugins-state.json` 可选 `nav` 键（`{"hidden": ["/periods"], "order": ["/agents", "/"]}`，键为 nav 条目的 `href`），过滤 `plugin_nav_entries` 与核心导航（`sidebar_nav` 渲染到 `base.html`）；核心「设置」`/settings` 固定显示不可隐藏。隐藏仅从侧边栏/命令面板移除，页面/路由/API/CLI/设置 Tab 仍正常，插件仍为 loaded；禁用插件后其 nav 条目自然不出现（隐藏偏好保留）。管理入口为设置中心「导航」Tab `GET /settings/nav`（admin only；POST `/settings/nav` 保存显示/顺序、POST `/settings/nav/reset` 恢复默认，均需 CSRF；保存保留 `plugins` 与 `configs`）。`GET /api/v1/nav`（需登录）返回命令面板条目 `{"items": [{title, href, group, keywords, kind}]}`：核心页面、已启用插件 nav 条目、发现插件的设置链接（`/settings/plugins/{id}`）与仅 admin 返回的设置各 Tab（含插件 `settings_section` 条目），同样按 `hidden` 过滤并去重排序。
 - 其它 slot（如 `"dashboard"`）可通过 `runtime.ui_slot_entries(slot)` 查询。
-- 卸载/禁用：调用 `unload()`/`shutdown()`，撤销 job handler、review provider、CLI 命令、API 路由、UI slot、事件订阅，并更新运行态记录。
+- **通用 `artifact_opener` SPI（文件中心单文件操作，issue #25）**：`ctx.register_artifact_opener(opener)` 为文件中心列表与详情页贡献「按文件后缀显示的操作入口」（如 `reader` 插件的「阅读」）。`opener` 可为映射或带同名属性的对象，字段：
+  - `suffixes`：非空后缀列表（大小写不敏感、自动补前导 `.` 并去重，如 `[".pdf", ".md"]` 或 `["PDF"]`）；
+  - `title`：按钮文字（非空，如「阅读」）；
+  - `url_builder`：可调用对象，接收当前 artifact 映射（含 `path`/`name`/`suffix`/`relative` 等）并返回**站内绝对路径** URL（必须以 `/` 开头、不能是 `//` 开头、不能含 `\` 或控制字符；否则记录日志并跳过该入口）。
+  - `plugin_id` 由运行时注入并记录所有权，插件不能伪造；`unload`/禁用/卸载时随其它贡献点自动撤销（`runtime.artifact_openers()` / `artifact_opener_entries(artifact, kind=...)` 只返回已加载插件的 opener；`contributions()["artifact_openers"]` 显示 `plugin_id:title`）。
+  - 文件中心渲染规则：`/artifacts` 仅对普通文件（`kind == "file"`）且后缀匹配时渲染 opener 按钮（`data-artifact-opener="<plugin_id>"`）；目录与非匹配后缀不显示；`/artifacts/view` 详情页渲染匹配 opener。内核模板只遍历通用 opener 列表，不写死 `reader`/`/reader`；原有上传、列表、预览、下载入口不变。
+  - 访问范围复用：opener 只生成入口 URL，插件路由必须复用内核 `services.artifacts.readable_roots(database, config, actor)` 与 `read_artifact_bytes(config, raw_path, upload_roots=...)` 做与 `/artifacts` 相同的 owner/realpath/后缀/大小检查，不得直接信任查询参数中的任意文件系统路径。
+- 卸载/禁用：调用 `unload()`/`shutdown()`，撤销 job handler、review provider、CLI 命令、API 路由、UI slot、artifact opener、事件订阅，并更新运行态记录。
 
 ## 5. 事件总线
 
@@ -251,12 +266,13 @@ self-loop doctor                   # 展示已加载/错误/禁用插件与提�
 | `weekly-visuals` | `plugins/weekly-visuals/` | 默认禁用（需显式启用；`requires = ["visuals"]`） | 页面 `/visuals/weekly`、旧 `POST /visuals/refresh` 兼容路径（303 → `/visuals/weekly`）；图片仍由 `visuals` 的 `/visuals/image/{path}` 提供 | 周数据可视化消费者插件（issue #9）：原 `/visuals` 周指标 UI 移到这里，复用内核 `services.visuals_scenes`/`weekly_visuals`（imagekit 场景与缓存）；`visuals` 禁用时因依赖不满足报错/不加载，禁用本插件时通用 `/visuals` 仍正常 |
 | `radar` | `plugins/radar/` | 默认禁用（需显式启用） | 页面 `/results`、CLI `radar`（兼容别名 `tech-radar`）、UI nav（最新结果）、`config_schema.rules_file` | 个人/集成插件（issue #11 由 `tech-radar` 改名）：雷达结果页与 CLI；抓取脚本仍在 `scripts/tech_radar` 独立运行；链接代理已拆到 `link-proxy`，生成周报仍调用内核 `services.links`（未启用 `link-proxy` 时保留原始 URL 降级）。旧配置键 `[plugins.tech-radar]` 与 `plugins-state.json` 旧 key `tech-radar` 仍作为 `radar` 的别名读取（两者同时存在时 `radar` 优先） |
 | `link-proxy` | `plugins/link-proxy/` | 默认禁用（需显式启用） | 页面 `/links`、`/l/{id}` 匿名代理跳转、API `POST|GET /api/v1/links`、UI nav（链接） | 个人/集成插件：链接代理/点击统计入口（issue #10 从 `tech-radar` 拆出）；领域服务与 `links` 表仍在内核 `task_center.services.links`；不依赖 `radar`，禁用后 `/links` `/l/{id}` `/api/v1/links` 404，而 `radar` `/results` 与核心仍正常 |
+| `reader` | `plugins/reader/` | 默认禁用（需显式启用） | 通用 `artifact opener`（`.pdf`/`.md`/`.markdown`/`.html`/`.htm` → `/reader?path=`，按钮「阅读」）、阅读页 `/reader`、文件字节 `/reader/file`、本地静态资源 `/reader/static/{asset_path:path}`、API `/reader/api/document`、笔记 `POST /reader/notes` 与 `/reader/notes/{note_id}/delete`、问答 `POST /reader/qa`、AI 提示词 `reader.qa@1`；**无 `nav` slot** | 文档阅读插件（issue #25）：在文件中心提供 PDF/Markdown/HTML 阅读入口（启用后列表/详情显示「阅读」，禁用后入口消失、`/reader*` 404、文件中心其余功能正常）；PDF 用仓库内置本地 PDF.js（`plugins/reader/static/pdfjs`，4.10.38，Apache-2.0，离线可用、无 CDN/原生 iframe），Markdown 服务端安全渲染，HTML 白名单清洗后放入禁脚本 `sandbox=""` srcdoc iframe；文档版本按内容哈希，旧笔记保留在旧版本；笔记/会话/文档版本表由插件首次使用时幂等自建（`reader_documents`/`reader_blocks`/`reader_notes`/`reader_messages`，按 owner 隔离）；问答仅带当前选区/当前页（PDF）/当前章节或块（Markdown/HTML），回答带出处（页码/块）并可点击跳回原文，AI 未配置/关闭时明确提示不崩溃，回答仅在用户明确操作时保存为笔记；所有路由复用内核 `services.artifacts` 的 owner/realpath/后缀/大小检查 |
 | `example` | `plugins/example/` | 默认禁用 | JobHandler / ReviewSectionProvider / CLI / API / UI nav / Event | 可加载示例 |
 | `template` | `plugins/template/` | 默认禁用 | JobHandler / ReviewSectionProvider / CLI | 可复制的最小插件模板 |
 
 **默认禁用策略（issue #3 起）**：仓库内全部内置/示例/模板插件清单均为 `enabled = false`；首次安装默认全部禁用，由管理员在设置页 `/settings/plugins` 热启用或 `self-loop plugin enable <id>` 显式启用（无批量开启）。`plugins-state.json` 的 `plugins` 布尔状态优先级最高（见 §7）。README 中「一方通用插件 / 内置个人插件」描述的是**仓库随附、可由管理员启用的默认推荐集合**，不是首次安装即启用。
 
-`automation` / `review` / `capture` / `assistant`（仓库随附的一方通用插件，默认禁用、需显式启用）与 `garmin` / `health-review` / `visuals` / `weekly-visuals` / `radar` / `link-proxy`（个人/集成插件，可启用/禁用/卸载）均由项目根 `plugins/` 发现并加载：
+`automation` / `review` / `capture` / `assistant`（仓库随附的一方通用插件，默认禁用、需显式启用）与 `garmin` / `health-review` / `visuals` / `weekly-visuals` / `radar` / `link-proxy` / `reader`（个人/集成插件，可启用/禁用/卸载）均由项目根 `plugins/` 发现并加载：
 
 - **`automation`**：单一侧边栏入口「自动化」→ `/automation`，页内「脚本 / 任务 / 运行」三 Tab（`?tab=scripts|tasks|runs`，缺失/非法回退 `scripts`；顶部主按钮随 Tab：脚本「导入脚本」→ `/scripts/import`、任务「新建任务」→ `/tasks/new`、运行无主按钮；统一 `q` 搜索按当前 Tab 服务端过滤并 owner 隔离，与 `include_archived`/`status`/`script_id`/`task_id`/`offset` 组合；任务行显示最近运行状态与时刻，无运行显示「尚未运行」；空态区分筛选无结果与尚无数据）。旧 `/scripts*` `/tasks*` `/runs*` 及详情/新建/编辑/运行路由继续可用并进入统一页面壳高亮对应 Tab；`/api/v1/scripts|tasks|runs`、`automation.argv` JobHandler 与 `/` 概览行为不变。禁用后 `/automation`、`/scripts*` `/tasks*` `/runs*` 与 API 404、导航入口消失，但核心登录/health/links/requests/deliveries 等仍正常；automation 的 Task/周计划链接与导航在 review 禁用时仍工作。
 - **`review`**：`/periods*` 周期中心（`/periods` 本周期、`/periods?tab=timeline|catchup|planner|summaries` 303 跳转、`/periods/calendar` 时间线、`/periods/catchup` 补课、`/periods/{kind}/{key}` 复盘、收件箱入口）与旧 `/planner*` `/summaries*` 页面（周计划/周总结作为周期中心 Tab 复用旧 URL）、设置页 `/settings/periods`（多年块/边界归属/复盘节奏，admin only）、单一导航入口（周期）与设置 Tab（周期）、CLI `review`（`prepare`/`status`/`confirm`/`skip`）与 `metrics set`、`verify-week`。核心 `api/app.py` 不再定义或导入这些路由，`cli/main.py` 不再硬编码这些命令；启用时 URL/行为/owner 隔离与旧测试完全不变。禁用后核心启动、登录、health、plugins、requests、deliveries、automation 正常，`/periods*` `/planner*` `/summaries*` `/settings/periods` 返回 404，导航不显示「周期」、设置页无「周期」Tab（`/settings` 仍可访问并显示空态），`review`/`metrics`/`verify-week` CLI 命令消失；重新启用即恢复。领域服务 `task_center.services.planner*` 保留在 core 供兼容导入与 `planner_summaries` 使用（`ReviewSectionProvider` 聚合仍由 kernel SPI `task_center.review_sections` 提供，健康区块仍参与周总结）。
@@ -268,16 +284,17 @@ self-loop doctor                   # 展示已加载/错误/禁用插件与提�
 - **`weekly-visuals`**：周数据可视化消费者（issue #9）：`requires = ["visuals"]`，贡献 `/visuals/weekly`（原 `/visuals` 周数据 UI：周数/周标签/数据表/`combo` + `counts` 图）与旧 `POST /visuals/refresh` 兼容路径（强制重渲染后 303 到 `/visuals/weekly`）；复用内核 `services.{visuals_scenes,weekly_visuals}`（场景 JSON、imagekit 子进程与 `.cache.json` 缓存），不 import 其他插件模块。禁用 `visuals` 时因依赖不满足进入 `error` 不加载（`/visuals*` 404，核心正常）；禁用 `weekly-visuals` 时通用 `/visuals` 与 `/visuals/render` 仍正常，`/visuals/weekly` `/visuals/refresh` 404；两者同时启用时旧周视图与通用渲染均可用。
 - **`radar`**：`/results` 最新结果页与 `radar` CLI（`results`；同时保留 `tech-radar` CLI 兼容别名）、导航（最新结果）。issue #11 由 `tech-radar` 改名：目录 `plugins/radar/`、模块前缀 `task_center_plugin_radar_`；旧配置 `[plugins.tech-radar]`、`[plugins] enabled/disabled` 中的 `tech-radar` 与 `plugins-state.json` 旧 key 均映射为 `radar`（两者并存时 `radar` 优先）；`self-loop plugin list` 只显示 `radar`。`config_schema.rules_file`（默认 `radar.toml`）指向分类与规则配置（见 `docs/13-tech-radar.md`）。链接代理路由已拆出到 `link-proxy`（不强制 `requires`）；生成周报的独立脚本仍调用内核 `services.links`，未启用 `link-proxy` 时降级保留原始 URL。禁用/卸载后 `/results` 404、导航与 CLI 消失，核心与 `link-proxy` 仍正常。
 - **`link-proxy`**：`/links` 链接点击统计页（按当前用户可读空间过滤）、匿名 `/l/{id}` 代理跳转与点击计数（`system=True`）、`POST|GET /api/v1/links` API 与导航（链接）。独立于 `radar`：禁用 `radar` 后 `/links` `/l/{id}` `/api/v1/links` 仍可用；禁用 `link-proxy` 后这些路由 404 而 `radar` `/results` 仍可用（原先链接页不可用）。链接服务/表仍在内核 `task_center.services.links`。
+- **`reader`**：文档阅读插件（issue #25，默认禁用、需显式启用，**不注册 `nav` slot**，启用前后都无「阅读」主导航项）。`provides = ["page:reader", "api:reader", "artifact_opener:reader"]`；在 `register(ctx)` 中通过 `ctx.register_artifact_opener` 为 `.pdf`/`.md`/`.markdown`/`.html`/`.htm` 贡献按钮「阅读」→ `/reader?path=<urlencoded path>`，并注册 `reader.qa@1` 提示词与 `/reader*` 路由；PDF 使用仓库内置本地 PDF.js（`plugins/reader/static/pdfjs`，`pdfjs-dist` 4.10.38，Apache-2.0，附 LICENSE/standard_fonts/cmaps，离线无需 CDN，页面用 canvas + 文本层支持翻页/缩放/选字）；Markdown 安全渲染（标题/段落/列表/引用/代码/表格/链接，原始 HTML 不执行），HTML 白名单清洗后放入 `sandbox=""`（无 `allow-scripts`）的 srcdoc iframe，样式不影响应用壳。文档版本由内容哈希确定，文本块 ID 在该版本内稳定（PDF 页码、Markdown 标题路径+块、HTML 块/标题），重传/改写后旧笔记保留在旧版本并明确提示，不自动挂到新内容；笔记/问答消息按 owner 隔离存于插件自管表（首次使用幂等建表，`register_migration` 仅登记版本号而非建表 SQL），笔记读写不修改原文件；问答经内核 `AIGateway`，仅带当前选区、当前页（PDF）或当前章节/块（Markdown/HTML）及必要上下文，回答附出处（页码或块，可点击跳回原文），AI 未配置/关闭/缺 key 时页面明确提示且接口返回可理解信息不崩溃，回答仅在用户明确操作时保存为笔记；所有阅读路由复用内核 `services.artifacts.readable_roots`/`read_artifact_bytes`（与 `/artifacts` 相同的 owner/realpath/后缀/大小检查，伪造路径或他人文件被拒绝）。禁用/卸载后文件中心 opener 消失、`/reader*` 404、文件中心其余功能正常，上传文件不删除、已有笔记保留（重新启用后可读；卸载时插件表记录保留为孤儿只读）。
 
 **启停方式**（编辑配置或 CLI，重启后生效）：
 
 ```bash
-self-loop plugin list                 # 应显示 automation/review/capture/assistant/garmin/health-review/visuals/weekly-visuals/radar/link-proxy
+self-loop plugin list                 # 应显示 automation/review/capture/assistant/garmin/health-review/visuals/weekly-visuals/radar/link-proxy/reader
 self-loop plugin disable review       # 持久化到 var/plugins-state.json
 self-loop plugin enable review        # 恢复
 # 或 self-loop.toml:
 # [plugins]
-# disabled = ["review", "capture", "assistant", "garmin", "health-review", "visuals", "weekly-visuals", "radar", "link-proxy"]
+# disabled = ["review", "capture", "assistant", "garmin", "health-review", "visuals", "weekly-visuals", "radar", "link-proxy", "reader"]
 ```
 
 **核心无 review/capture/assistant/个人插件也可启动**：去掉这些插件目录或禁用后，核心仍能启动并完成登录/health/plugins/requests/deliveries/automation；相应页面 404、导航项与 CLI 命令消失（`capture` 无独立导航项，其收件箱 Tab 在插件禁用/卸载后随之隐藏，前三个智能体 Tab 保持可用）。
@@ -347,8 +364,8 @@ class Plugin:
 
 ## 10. 边界（当前不做）
 
-- 当前三方分类：内核（SPI/运行时/调度/DB/AI Gateway/审计等）；core 仓库随附的一方通用插件（`automation` / `review` / `capture` / `assistant`，默认禁用、由管理员显式启用；`assistant` 的只读工具循环会消费插件贡献的 `permission=read` AI 工具）；个人/集成插件（`garmin` / `health-review` / `visuals` / `weekly-visuals` / `radar` / `link-proxy`，可启用/禁用/卸载，不影响核心启动）。不存在尚未迁出的个人运行时模块（`scripts/` 下的外部抓取工具仍可独立运行，不由服务核心导入）；
+- 当前三方分类：内核（SPI/运行时/调度/DB/AI Gateway/审计等）；core 仓库随附的一方通用插件（`automation` / `review` / `capture` / `assistant`，默认禁用、由管理员显式启用；`assistant` 的只读工具循环会消费插件贡献的 `permission=read` AI 工具）；个人/集成插件（`garmin` / `health-review` / `visuals` / `weekly-visuals` / `radar` / `link-proxy` / `reader`，可启用/禁用/卸载，不影响核心启动）。不存在尚未迁出的个人运行时模块（`scripts/` 下的外部抓取工具仍可独立运行，不由服务核心导入）；
 - 不提供 Web 插件安装/上传，不宣称沙箱或权限隔离；插件间协作通过清单 `provides`/`consumes`/`conflicts_with` 声明、事件与公开服务（`consumes` 仅展示/诊断，缺失不阻止加载；硬依赖用 `requires`；owner 表与让位规则见 [ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md)）；
-- 文件中心（内核，非插件）：侧边栏单一「文件中心」入口（`/artifacts` 文件 Tab + `/uploads` 上传 Tab），上传支持文档格式 `.md/.markdown/.txt/.docx/.xlsx/.pptx/.pdf/.csv/.json/.html/.htm/.xml`（Markdown 渲染，其他文本只读预览，二进制仅保存/下载）；
+- 文件中心（内核，非插件）：侧边栏单一「文件中心」入口（`/artifacts` 文件 Tab + `/uploads` 上传 Tab），上传支持文档格式 `.md/.markdown/.txt/.docx/.xlsx/.pptx/.pdf/.csv/.json/.html/.htm/.xml`（Markdown 渲染，其他文本只读预览，二进制仅保存/下载）；内核只提供通用 `artifact_opener` SPI，PDF/Markdown/HTML 的「阅读」入口由可选的 `reader` 插件贡献（默认禁用，启用后文件中心列表/详情对 `.pdf/.md/.markdown/.html/.htm` 显示「阅读」，禁用/卸载即消失，内核模板不含 `reader` 专用判断）；
 - `async register` 仅 best-effort 调度，推荐同步注册；复杂初始化应在首次使用或事件回调中完成；
 - 发现/加载失败只禁用并记录，在 `doctor` 提示。
