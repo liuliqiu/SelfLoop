@@ -86,6 +86,33 @@ class MigrationDeclaration:
     note: str = ""
 
 
+@dataclass
+class ArtifactOpener:
+    """Plugin-contributed action shown for matching files in the file center.
+
+    ``suffixes`` are normalized lowercase with a leading dot.  ``url_builder``
+    receives the artifact mapping (entry or read metadata) and returns an
+    in-app URL (starting with ``/``).  ``plugin_id`` is injected by the
+    runtime so plugins cannot spoof ownership.
+    """
+
+    plugin_id: str
+    title: str
+    suffixes: tuple[str, ...]
+    url_builder: Callable[[Mapping[str, Any]], str]
+
+    def matches(self, suffix: str) -> bool:
+        return suffix.lower() in self.suffixes
+
+    def to_dict(self, artifact: Mapping[str, Any]) -> dict[str, str]:
+        href = str(self.url_builder(dict(artifact)) or "").strip()
+        if not href.startswith("/") or href.startswith("//") or "\\" in href:
+            raise ValueError("artifact opener URL 必须以 / 开头")
+        if any(ord(char) < 32 for char in href):
+            raise ValueError("artifact opener URL 不能包含控制字符")
+        return {"plugin_id": self.plugin_id, "title": self.title, "href": href}
+
+
 class MigrationRegistry:
     """Per-plugin migration declaration helper exposed on ``PluginContext``."""
 
@@ -179,6 +206,11 @@ class PluginContext:
     def register_ui_slot(self, slot: str, entry: Mapping[str, Any] | str) -> None:
         self._runtime.register_ui_slot(self.plugin_id, slot, entry)
 
+    def register_artifact_opener(self, opener: Mapping[str, Any] | Any) -> None:
+        """Contribute a per-file action for the file center (generic opener SPI)."""
+
+        self._runtime.register_artifact_opener(self.plugin_id, opener)
+
     def subscribe_event(self, event: str, callback: Callable[[dict[str, Any]], Any]) -> Any:
         return self._runtime.subscribe_event(self.plugin_id, event, callback)
 
@@ -243,6 +275,7 @@ class PluginRuntime:
         self._cli_commands: dict[str, dict[str, Any]] = {}
         self._api_routes: dict[str, list[Any]] = {}
         self._ui_slots: dict[str, list[dict[str, Any]]] = {}
+        self._artifact_openers: list[ArtifactOpener] = []
         self._migrations: dict[str, list[MigrationDeclaration]] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
 
@@ -937,6 +970,58 @@ class PluginRuntime:
 
         self._track_cleanup(plugin_id, _cleanup)
 
+    def register_artifact_opener(self, plugin_id: str, opener: Mapping[str, Any] | Any) -> None:
+        """Register one artifact opener owned by ``plugin_id``."""
+
+        if isinstance(opener, Mapping):
+            raw_title = opener.get("title")
+            raw_suffixes = opener.get("suffixes")
+            builder = opener.get("url_builder") or opener.get("build_url")
+        else:
+            raw_title = getattr(opener, "title", None)
+            raw_suffixes = getattr(opener, "suffixes", None)
+            builder = getattr(opener, "url_builder", None) or getattr(opener, "build_url", None)
+        title = str(raw_title or "").strip()
+        if not title:
+            raise PluginRegistrationError("artifact opener 必须提供 title")
+        if not callable(builder):
+            raise PluginRegistrationError("artifact opener 必须提供可调用的 url_builder")
+        if isinstance(raw_suffixes, str) or not isinstance(raw_suffixes, Iterable):
+            raise PluginRegistrationError("artifact opener suffixes 必须是非空列表")
+        suffixes: list[str] = []
+        for raw in raw_suffixes:
+            if not isinstance(raw, str):
+                raise PluginRegistrationError("artifact opener 后缀必须是字符串")
+            clean = raw.strip().lower()
+            if not clean:
+                continue
+            if not clean.startswith("."):
+                clean = f".{clean}"
+            if clean not in suffixes:
+                suffixes.append(clean)
+        if not suffixes:
+            raise PluginRegistrationError("artifact opener 至少需要一个后缀")
+        entry = ArtifactOpener(
+            plugin_id=plugin_id,
+            title=title,
+            suffixes=tuple(suffixes),
+            url_builder=builder,
+        )
+        loaded = self._loaded.get(plugin_id)
+        if loaded is not None:
+            self._artifact_openers.append(entry)
+
+            def _cleanup() -> None:
+                self._artifact_openers = [
+                    item for item in self._artifact_openers if item is not entry
+                ]
+
+            self._track_cleanup(plugin_id, _cleanup)
+        else:
+            # Register called outside a loaded record: store and rely on
+            # rollback safety net by plugin id.
+            self._artifact_openers.append(entry)
+
     def subscribe_event(
         self, plugin_id: str, event: str, callback: Callable[[dict[str, Any]], Any]
     ) -> Any:
@@ -1039,6 +1124,9 @@ class PluginRuntime:
         # Remove UI slot entries owned by this plugin as a safety net.
         for slot, entries in self._ui_slots.items():
             self._ui_slots[slot] = [e for e in entries if e.get("plugin_id") != plugin_id]
+        self._artifact_openers = [
+            item for item in self._artifact_openers if item.plugin_id != plugin_id
+        ]
         # Remove CLI commands owned by this plugin.
         for name in [
             name
@@ -1106,6 +1194,33 @@ class PluginRuntime:
     def ui_slot_entries(self, slot: str) -> builtins.list[dict[str, Any]]:
         return [dict(entry) for entry in self._ui_slots.get(slot, [])]
 
+    def artifact_openers(self) -> builtins.list[ArtifactOpener]:
+        """All currently registered artifact openers (loaded plugins only)."""
+
+        return [item for item in self._artifact_openers if item.plugin_id in self._loaded]
+
+    def artifact_opener_entries(
+        self, artifact: Mapping[str, Any], *, kind: str = "file"
+    ) -> builtins.list[dict[str, str]]:
+        """Opener buttons for one artifact; directories/other kinds get none."""
+
+        if kind != "file":
+            return []
+        suffix = str(artifact.get("suffix") or "").lower()
+        if not suffix and isinstance(artifact.get("name"), str):
+            suffix = Path(str(artifact["name"])).suffix.lower()
+        entries: list[dict[str, str]] = []
+        for opener in self.artifact_openers():
+            if not opener.matches(suffix):
+                continue
+            try:
+                entries.append(opener.to_dict(artifact))
+            except Exception:  # pragma: no cover - defensive against bad builders
+                LOGGER.warning(
+                    "插件 %s 的 artifact opener URL 生成失败", opener.plugin_id, exc_info=True
+                )
+        return entries
+
     def contributions(self) -> dict[str, Any]:
         return {
             "plugins": self.loaded_ids(),
@@ -1116,6 +1231,9 @@ class PluginRuntime:
             "cli_commands": sorted(self._cli_commands),
             "api_routes": {k: len(v) for k, v in self._api_routes.items()},
             "ui_slots": {k: len(v) for k, v in self._ui_slots.items()},
+            "artifact_openers": sorted(
+                f"{item.plugin_id}:{item.title}" for item in self.artifact_openers()
+            ),
         }
 
     # -- migrations ----------------------------------------------------

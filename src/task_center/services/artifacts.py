@@ -1,7 +1,20 @@
-"""Read-only browser for configured result/artifact directories."""
+"""Read-only browser for configured result/artifact directories.
+
+Public access helpers (used by the kernel file-center routes and by plugin
+routes such as the ``reader`` plugin's ``/reader?path=...`` page):
+
+* :func:`readable_roots` resolves the upload roots an authenticated actor may
+  read (own space + agent spaces created by the actor, plus the legacy admin
+  upload dir) using the same owner rules as ``/artifacts``;
+* :func:`read_artifact_bytes` validates an artifact path against those roots
+  (realpath containment, regular file only, suffix whitelist, size cap) and
+  returns the raw bytes + sha256 content hash.  Plugin routes must use these
+  helpers instead of accepting arbitrary filesystem paths.
+"""
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -63,6 +76,106 @@ def roots(config: Config, *, upload_roots: tuple[Path, ...] | None = None) -> li
         {"name": root.name or str(root), "path": str(root)}
         for root in _roots(config, upload_roots=upload_roots)
     ]
+
+
+async def readable_roots(
+    database: Any, config: Config, actor: Any
+) -> tuple[list[str], str, tuple[Path, ...]]:
+    """Resolve the owner/upload scope for ``actor`` (public file-center scope).
+
+    Returns ``(owner_ids, legacy_admin_id, upload_roots)``.  This is the single
+    source of truth shared by the kernel ``/artifacts`` routes and plugin
+    routes, so plugins perform the exact same owner/space containment checks.
+    """
+
+    from task_center.services import access, uploads
+
+    owners = await access.readable_owner_ids(database, actor)
+    admin = await access.ensure_default_admin(database)
+    paths = uploads.scoped_upload_dirs(config, owners, legacy_admin_id=admin.id, create=False)
+    return owners, admin.id, tuple(paths)
+
+
+def resolve_path(
+    config: Config, raw_path: str | None, *, upload_roots: tuple[Path, ...] | None = None
+) -> tuple[Path, Path]:
+    """Resolve ``raw_path`` inside the allowed artifact/upload roots.
+
+    Public wrapper around the same containment check used by ``/artifacts``
+    (absolute path required, realpath must be inside an allowed root).
+    """
+
+    return _select_root(config, raw_path, upload_roots=upload_roots)
+
+
+def read_artifact_bytes(
+    config: Config,
+    raw_path: str,
+    *,
+    upload_roots: tuple[Path, ...] | None = None,
+    suffixes: set[str] | frozenset[str] | tuple[str, ...] | None = None,
+    max_bytes: int | None = None,
+) -> dict[str, Any]:
+    """Read raw bytes for an allowed artifact with file-center access checks.
+
+    Raises :class:`ForbiddenError` for paths outside the allowed roots or
+    symlink escapes, :class:`NotFoundError` for missing files and
+    :class:`ValidationError` for directories, unsupported suffixes or files
+    over the configured size cap.  The original file is never modified.
+    """
+
+    root, path = _select_root(config, raw_path, upload_roots=upload_roots)
+    if not path.exists():
+        raise NotFoundError(f"文件不存在: {path}")
+    if not path.is_file():
+        raise ValidationError(f"不是普通文件: {path}", code="invalid_artifact_path")
+    suffix = path.suffix.lower()
+    allowed = (
+        {item.lower() if item.startswith(".") else f".{item.lower()}" for item in suffixes}
+        if suffixes is not None
+        else DOCUMENT_SUFFIXES
+    )
+    if suffix not in allowed:
+        raise ValidationError(
+            f"不支持打开该文件类型: {suffix or '(无扩展名)'}", code="unsupported_artifact"
+        )
+    limit = config.artifact_upload_max_bytes if max_bytes is None else max_bytes
+    try:
+        stat = path.stat()
+    except OSError as exc:
+        raise ForbiddenError(f"无法读取文件: {exc}", code="artifact_not_allowed") from exc
+    if stat.st_size > limit:
+        raise ValidationError(f"文件超过大小上限（{limit} 字节）", code="upload_too_large")
+    try:
+        with path.open("rb") as handle:
+            data = handle.read(limit + 1)
+    except OSError as exc:
+        raise ForbiddenError(f"无法读取文件: {exc}", code="artifact_not_allowed") from exc
+    if len(data) > limit:
+        raise ValidationError(f"文件超过大小上限（{limit} 字节）", code="upload_too_large")
+    parent = path.parent
+    parent_path = (
+        str(parent) if path != root and _within(parent.resolve(strict=False), root) else str(root)
+    )
+    upload_dirs = _resolved_upload_roots(config, upload_roots)
+    is_upload = _is_upload_path(path, upload_dirs)
+    return {
+        "roots": roots(config, upload_roots=upload_roots),
+        "root": str(root),
+        "root_name": root.name or str(root),
+        "path": str(path),
+        "parent": parent_path,
+        "relative": _relative(root, path),
+        "name": path.name,
+        "kind": "file",
+        "suffix": suffix,
+        "size": len(data),
+        "mtime": iso_from_epoch(stat.st_mtime),
+        "is_upload": is_upload,
+        "source": "upload" if is_upload else "artifact",
+        "version_hash": hashlib.sha256(data).hexdigest(),
+        "data": data,
+    }
 
 
 def _resolved_upload_roots(
@@ -166,6 +279,7 @@ def list_directory(
             {
                 "name": item.name,
                 "path": str(item),
+                "parent": str(path),
                 "kind": kind,
                 "suffix": suffix,
                 "size": stat.st_size,
@@ -227,6 +341,15 @@ def download_artifact(
     }
 
 
+def content_hash(
+    config: Config, raw_path: str, *, upload_roots: tuple[Path, ...] | None = None
+) -> str:
+    """Return the sha256 content hash (document version) for an allowed file."""
+
+    info = read_artifact_bytes(config, raw_path, upload_roots=upload_roots)
+    return str(info["version_hash"])
+
+
 def read_artifact(
     config: Config, raw_path: str, *, upload_roots: tuple[Path, ...] | None = None
 ) -> dict[str, Any]:
@@ -271,6 +394,7 @@ def read_artifact(
         "parent": parent_path,
         "relative": _relative(root, path),
         "name": path.name,
+        "kind": "file",
         "suffix": suffix,
         "size": stat.st_size,
         "mtime": iso_from_epoch(stat.st_mtime),

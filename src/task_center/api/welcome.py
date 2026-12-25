@@ -94,6 +94,12 @@ WELCOME_CATALOG: tuple[dict[str, str], ...] = (
         "title": "链接代理",
         "description": "报告外链的代理跳转与点击统计（/links）。",
     },
+    {
+        "id": "reader",
+        "group": "个人 / 集成",
+        "title": "阅读插件",
+        "description": "文件中心 PDF/Markdown/HTML 阅读页、笔记与问答（不新增主导航）。",
+    },
 )
 
 _GROUP_ORDER = ("核心功能", "个人 / 集成", "示例 / 模板", "其他")

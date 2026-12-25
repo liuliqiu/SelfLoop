@@ -272,10 +272,22 @@ def _csrf_rejected(request: Request, is_api: bool, templates: Jinja2Templates) -
 
 
 async def _upload_scope(state: AppState, actor: Any) -> tuple[list[str], str, tuple[Path, ...]]:
-    owners = await access.readable_owner_ids(state.database, actor)
-    admin = await access.ensure_default_admin(state.database)
-    paths = uploads.scoped_upload_dirs(state.config, owners, legacy_admin_id=admin.id, create=False)
-    return owners, admin.id, tuple(paths)
+    return await artifacts.readable_roots(state.database, state.config, actor)
+
+
+def _attach_openers(
+    request: Request, artifact: dict[str, Any], *, kind: str
+) -> list[dict[str, str]]:
+    """Resolve generic plugin-contributed openers for one artifact entry."""
+
+    runtime = getattr(request.app.state, "plugin_runtime", None)
+    if runtime is None:
+        return []
+    try:
+        return list(runtime.artifact_opener_entries(artifact, kind=kind))
+    except Exception:  # pragma: no cover - defensive against plugin builders
+        logger.warning("解析 artifact opener 失败", exc_info=True)
+        return []
 
 
 def create_app(config: Config) -> FastAPI:
@@ -480,7 +492,7 @@ def create_app(config: Config) -> FastAPI:
             response.headers["Content-Security-Policy"] = (
                 "default-src 'self'; script-src 'self'; style-src 'self'; "
                 "img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; "
-                "base-uri 'none'; form-action 'self'"
+                "base-uri 'none'; form-action 'self'; worker-src 'self'"
             )
         return response
 
@@ -825,6 +837,8 @@ def create_app(config: Config) -> FastAPI:
         data = await asyncio.to_thread(
             artifacts.list_directory, state.config, path, upload_roots=upload_roots
         )
+        for entry in data.get("entries") or []:
+            entry["openers"] = _attach_openers(request, entry, kind=str(entry.get("kind") or ""))
         return templates.TemplateResponse(
             request, "artifacts.html", _context(request, "artifacts", data=data)
         )
@@ -837,8 +851,11 @@ def create_app(config: Config) -> FastAPI:
         artifact = await asyncio.to_thread(
             artifacts.read_artifact, state.config, path, upload_roots=upload_roots
         )
+        openers = _attach_openers(request, artifact, kind="file")
         return templates.TemplateResponse(
-            request, "artifact_view.html", _context(request, "artifacts", artifact=artifact)
+            request,
+            "artifact_view.html",
+            _context(request, "artifacts", artifact=artifact, artifact_openers=openers),
         )
 
     @app.get("/artifacts/download")

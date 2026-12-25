@@ -1,0 +1,47 @@
+id: selfdev-20261226-s25-artifact-opener-reader-plugin
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 GitHub issue #25：通用 artifact opener 插件贡献点 + `reader` 阅读插件 v1（PDF/Markdown/HTML 安全渲染、笔记、问答引用）。最多 100 轮；读必要文件后尽快动手；**必须先 `gh issue view 25 -R liuliqiu/SelfLoop --json body` 读完整原文与验收清单**；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $7.0。**测试只用 mock provider/假响应，不发起真实付费 AI 调用。**
+
+  前置：HEAD b46813e（1158 tests 全绿；plugins 运行时已有 api_route/cli/job/ui slot(nav/settings_section)/ai tool/prompt/migration 登记；文件中心 `/artifacts` 路由在 app.py，artifacts service 有 read_artifact/上传/允许根/owner 检查；base 模板无 Node 构建，静态资源在 web/static；review/automation 等插件可参考）。先读 `src/task_center/plugin_runtime.py`、`src/task_center/plugins.py`、`src/task_center/api/app.py`（artifacts 路由/路由注册/CSP/static）、`services/artifacts.py`、`web/templates/artifacts.html`/`artifact_view.html`、`docs/plugins.md`/`docs/plugin-dev-guide.md`、`plugins/link-proxy` 或 `plugins/review` 作为插件示例、`tests/unit/test_plugins*.py`/`tests/api/test_artifacts*.py`/`test_plugin_*.py`。
+
+  完整 issue #25 要求（以 issue body 验收为准；要点）：
+  1. **内核 artifact opener SPI**：新增插件贡献入口 `ctx.register_artifact_opener(...)`，每条含 `suffixes`（大小写不敏感）、按钮 `title`（如「阅读」）、根据当前 artifact 生成 URL 的 builder；`plugin_id` 运行时注入；运行时保存 opener，插件禁用/卸载时撤销。文件中心列表和详情页只渲染当前已加载插件贡献的 opener，仅普通文件且后缀匹配显示（目录/其他文件不显示）；模板通过通用 opener 列表渲染，**不得出现 `reader` 或 `/reader` 专用判断/硬编码**；原有上传/列表/预览/下载不变。
+  2. **文件访问范围公开入口**：把文件中心鉴权与上传根范围解析提取为插件路由可复用公开入口（如 services/artifacts 或 API helper），reader 的 `/reader?path=...` 必须执行与 `/artifacts` 相同 owner 检查/允许根/扩展名/大小校验；不得把任意文件系统路径传给插件/读取；伪造 path 或他人文件拒绝。
+  3. **`reader` 插件**：新增 `plugins/reader/`，默认禁用（manifest enabled=false），由设置中心启用，**不注册 nav 槽位**（启用前后都没有「阅读」主导航）；注册 `.pdf`、`.md`、`.markdown`、`.html`、`.htm` opener，入口 `/reader?path=<urlencoded path>`（回文件中心保留原目录）；页面文档主区 + 页内右侧「笔记 / 问答」面板，窄屏可折叠/抽屉，不覆盖文件中心布局。
+     - **PDF**：页面内用本地打包的 PDF.js 渲染（将 PDF.js worker/js/viewer 或合适库静态资源放插件静态目录/可访问路径，离线可用，不依赖 CDN；不要用浏览器原生 PDF iframe），支持页码导航、缩放、文字选择（可用 PDF.js text layer；若静态资源另下载放仓库并注明确切版本/许可证/来源）。
+     - **Markdown**：安全解析渲染，至少标题/段落/列表/引用/代码/表格/链接；原始 HTML 不执行（escape/禁用），链接安全处理（仅安全协议/rel noopener 等），不能同源执行 JS。
+     - **HTML**：只支持静态文档；白名单清洗后渲染，脚本、事件属性、表单、iframe/object/embed 等危险元素、危险 URL（javascript:/data: 等）必须去掉；放入禁用脚本的隔离环境（如 sandbox iframe srcdoc 无 allow-scripts，配合 CSP/sanitizer），上传内容不能在 SelfLoop 同源执行 JS；样式不能影响应用壳（隔离/清洗 style/外链）；外部资源默认不自动加载。
+     - 不修改用户原始文件。
+  4. **稳定定位/版本/笔记/问答**：
+     - 文档版本 = 内容哈希；同一版本文本块使用稳定定位/块 ID（PDF 页码+原文引用/上下文；Markdown 标题路径+块 ID+原文；HTML 标题或 DOM 路径+块 ID+原文），同版本重复打开块 ID 稳定不随机；读过的文件重传/改写后旧笔记保留在旧版本并明确提示文档已更新，不自动把旧笔记按页码/块号错挂到新内容。
+     - 笔记由阅读插件保存、按当前用户隔离，可在 PDF 选区或 Markdown/HTML 文本块上记；右侧列笔记，点击滚动定位并高亮原文；不写回原文件。
+     - 问答 v1 仅带**当前选区、当前页（PDF）或当前章节/块（Markdown/HTML）**及必要上下文；经 SelfLoop `AIGateway`（mock 测试），复用现有模型配置；回答必须附出处（PDF 页码、MD/HTML 章节或块），点击引用跳回原文；未配置/关闭 AI 时给出可理解提示不崩溃；回答保存为笔记必须是用户明确操作，不能自动写入；不做全文 RAG/OCR/跨文献。
+     - 插件自管文档版本/块/笔记/会话数据；需要新增表时插件自行幂等初始化（现有 register_migration 只登记版本号不能建表 SQL）；禁用/卸载不删除原文件，重新启用后已有笔记仍可读。
+  5. **测试**（全部 mock AI）：
+     - 内核 SPI：测试插件（非内置 reader 名单）注册 opener 后文件中心列表/详情出现入口，禁用/卸载撤销；非匹配后缀/目录无入口；模板无 reader 硬编码断言；文档更新。
+     - 访问隔离：伪造 path/他人文件/越界绝对路径不能打开/读取；与 /artifacts 同 owner/范围检查。
+     - 三种渲染器：PDF 本地 PDF.js 资源存在/页面使用 PDF.js 非原生 iframe/静态检查与接口数据；Markdown 标题/表格/代码渲染且原始 HTML 不执行；HTML sanitizer 清掉 script/事件属性/表单/iframe/object/危险 URL、sandbox 无 allow-scripts、样式隔离、外部资源不自动加载（大量单测）。
+     - 笔记持久化刷新/重开可读、点击定位数据、用户隔离、版本哈希变化旧笔记保留旧版并提示不错挂、禁用启用后仍可读。
+     - 问答基于选区/页/章节、mock provider 回答带引用可跳原文、AI 未配置/disabled 提示不崩溃、不自动保存笔记、显式保存笔记成功。
+     - 现有 1158 tests 适配后全绿；更新 docs/plugins.md、docs/plugin-dev-guide.md、README/文件中心说明。
+  6. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 7.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace
