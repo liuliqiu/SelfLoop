@@ -1,0 +1,39 @@
+id: selfdev-20261226-s27-automation-tabs
+kind: feature
+difficulty: 4
+input: |
+  在 SelfLoop 实现 GitHub issue #27：把脚本/任务/运行记录合并为一个「自动化」入口 + 页内三 Tab。最多 100 轮；读必要文件后尽快动手；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $4.0。
+
+  前置：HEAD 942c2c6（1119 tests 全绿）。先读 `plugins/automation/plugin.py`、`plugins/automation/pages.py`、`plugins/automation/api.py`、`plugins/automation/plugin.toml`、`src/task_center/web/templates/{scripts,tasks,runs}.html`、`empty_state.html`、`base.html`、相关 services（scripts/tasks/runs 查询）、`tests/api/test_automation*.py`/`test_pages*.py`、`docs/plugins.md`/页面文档。
+
+  完整 issue #27 要求（务必先 `gh issue view 27 -R liuliqiu/SelfLoop --json body` 阅读原文；以下为要点）：
+  1. **侧边栏**：automation 插件只注册一个 nav：「自动化」→ `/automation`；移除脚本/任务/运行记录三条 nav（同步 manifest contributions ui_slots/nav 若需要）。`/` 概览保持原样；插件禁用/卸载时「自动化」入口消失并保持现有行为。
+  2. **/automation 页面**：服务端渲染，顶部 Tab「脚本 / 任务 / 运行」默认脚本；地址 `/automation?tab=scripts|tasks|runs`；缺失/非法 tab 回退 scripts 不 500。三 Tab 复用现有查询与模板片段，不能复制一份易漂移的列表逻辑。
+     - 运行 Tab 支持现有 `status`、`script_id`、`task_id`、`offset`；任务行最近运行可带参跳 `/automation?tab=runs&task_id=<id>`；脚本行运行次数/最近运行可带 `script_id` 跳运行 Tab。
+     - Tab 链接/筛选表单保留当前 Tab 所需筛选参数，切 Tab 不把另一 Tab 的无效筛选硬带过去；分页保留 tab 与筛选。
+  3. **旧地址**：`/scripts`、`/tasks`、`/runs` 及详情/新建/编辑/运行等既有路由继续可用并 200；列表页进入统一页面壳并高亮对应 Tab（跳转后落正确页面即可，不要求旧模板外观）。`/api/v1/scripts|tasks|runs`、CLI、数据模型、`automation.argv` JobHandler 完全不变；保留行内运行/编辑、导入脚本、新建任务、运行分页/筛选、归档态与现有表格列；不引入多选/额外“选中后运行”按钮。
+  4. **顶部动作/搜索/状态**：
+     - 顶部主按钮随 Tab：脚本「导入脚本」→ `/scripts/import`；任务「新建任务」→ `/tasks/new`；运行 Tab 无主按钮。
+     - 统一搜索框参数 `q`，按当前 Tab 服务端过滤、参数化查询、owner 隔离：脚本名/描述；任务名/描述/关联脚本名；运行脚本名/任务名/摘要文本。清空搜索回无搜索列表。与现有筛选（include_archived/status/task_id 等）组合仍有效。
+     - 任务行最近运行旁显示最近一次状态和时刻（失败用失败 badge/颜色，无运行显示「尚未运行」）；任务列表查询需提供该信息。
+     - 空列表沿用 empty_state，区分「没有符合条件的…」与「还没有…」，给出导入脚本/新建任务/查看全部入口。
+  5. **测试**：旧 URL 200/统一壳/高亮、/automation 默认/非法 tab、侧边栏单一自动化入口、插件禁用/卸载入口消失、三 Tab 搜索/筛选/组合/分页参数、owner 隔离（用户 A 的搜索/列表不泄 B 脚本/任务/运行）、任务最近运行状态/时间/尚未运行、空态区分、顶部按钮、API/CLI 回归、现有 1119 tests 适配后全绿；更新 docs/plugins.md/README 相关说明。
+  6. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 4.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

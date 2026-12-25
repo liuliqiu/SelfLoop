@@ -1091,7 +1091,7 @@ async def test_login_required_instead_of_safe_mode_allowlist(config) -> None:
             assert "上传 Markdown" not in page.text
             assert "周期" in page.text
             assert 'data-short="周期"' in page.text
-            assert "任务" in page.text
+            assert 'data-short="自动化"' in page.text
 
 
 async def test_full_mode_exposes_management_pages(client: httpx.AsyncClient) -> None:

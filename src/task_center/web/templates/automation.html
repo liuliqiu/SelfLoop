@@ -1,0 +1,53 @@
+{% extends "base.html" %}
+{% block title %}自动化 · SelfLoop{% endblock %}
+{% block heading %}自动化{% endblock %}
+{% block actions %}
+  {% if active_tab == 'scripts' %}
+  <a class="btn primary" href="/scripts/import">导入脚本</a>
+  {% elif active_tab == 'tasks' %}
+  <a class="btn primary" href="/tasks/new">新建任务</a>
+  {% endif %}
+{% endblock %}
+{% block content %}
+<nav class="tabs automation-tabs" aria-label="自动化">
+  <a class="tab {{ 'active' if active_tab == 'scripts' else '' }}" data-automation-tab="scripts"
+     href="{{ tab_links.scripts }}">脚本</a>
+  <a class="tab {{ 'active' if active_tab == 'tasks' else '' }}" data-automation-tab="tasks"
+     href="{{ tab_links.tasks }}">任务</a>
+  <a class="tab {{ 'active' if active_tab == 'runs' else '' }}" data-automation-tab="runs"
+     href="{{ tab_links.runs }}">运行</a>
+</nav>
+
+<form class="filter-bar automation-filter" method="get" action="{{ filter_action }}">
+  {% if unified %}<input type="hidden" name="tab" value="{{ active_tab }}">{% endif %}
+  <input type="search" name="q" value="{{ query }}" placeholder="搜索{% if active_tab == 'scripts' %}脚本名称或描述{% elif active_tab == 'tasks' %}任务名称、描述或脚本名{% else %}脚本名、任务名或摘要{% endif %}">
+  {% if active_tab in ['scripts', 'tasks'] %}
+  <label class="check"><input type="checkbox" name="include_archived" value="true" {% if include_archived %}checked{% endif %}> 包含已归档</label>
+  {% endif %}
+  {% if active_tab == 'runs' %}
+  <select name="status">
+    <option value="">全部状态</option>
+    {% for value in ['queued','running','success','failed','timed_out','cancelled','interrupted'] %}
+    <option value="{{ value }}" {% if status == value %}selected{% endif %}>{{ value|status_label }}</option>
+    {% endfor %}
+  </select>
+  {% if script_id %}<input type="hidden" name="script_id" value="{{ script_id }}">{% endif %}
+  {% if task_id %}<input type="hidden" name="task_id" value="{{ task_id }}">{% endif %}
+  {% endif %}
+  <button class="btn" type="submit">筛选</button>
+  {% if query %}
+  <a class="btn ghost" href="{{ clear_href }}">清空搜索</a>
+  {% elif filtered %}
+  <a class="btn ghost" href="{{ reset_href }}">重置筛选</a>
+  {% endif %}
+  {% if active_tab == 'runs' %}<span class="muted small">共 {{ total }} 条</span>{% endif %}
+</form>
+
+{% if active_tab == 'scripts' %}
+{% include "automation_scripts.html" %}
+{% elif active_tab == 'tasks' %}
+{% include "automation_tasks.html" %}
+{% else %}
+{% include "automation_runs.html" %}
+{% endif %}
+{% endblock %}

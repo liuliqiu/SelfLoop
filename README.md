@@ -3,7 +3,7 @@
 SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、自托管的「周期复盘 + 自动化执行 + AI 原生工作流」中心。把通用的「周期 → 意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」内核与个人/集成功能（Garmin 健康/跑步、技术雷达、可视化出图等）通过插件 SPI 与贡献点解耦；AI 作为默认引擎接入闭环，但未配置或关闭时不外发、不阻塞人工流程。
 
 - **当前版本**：`v0.5.0`（包发行名 `self-loop`、Python 模块 `task_center`、CLI `self-loop`、URL 路径与配置键保持兼容，**不重命名**）。
-- **测试**：当前 **1119 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
+- **测试**：当前 **1133 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
 - **许可证**：MIT（见 [LICENSE](LICENSE) 与 [docs/open-source-scope.md](docs/open-source-scope.md)）。
 - **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-008`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)，插件所有权/冲突让位见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)），插件见 [docs/plugins.md](docs/plugins.md)，流程见 [docs/flows.md](docs/flows.md)，开发者路径见 [docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
 - **旧名兼容**：旧 Task Center 的包名/CLI `self-loop`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
@@ -12,7 +12,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 
 ### 导航栏管理与命令面板（#15 / #16）
 
-- **设置 → 导航管理**（`/settings/nav`，admin only，`data-settings-tab="导航"`）：列出可显示在侧边栏的导航项——核心项（概览 `/`、智能体 `/agents`、文件中心 `/artifacts`）与已启用插件贡献的 `nav` slot 条目（review 周期、automation 脚本/任务/运行记录、assistant 助手、visuals 可视化、radar 最新结果、link-proxy 链接等；`capture` 收件箱不作为独立导航项，而是智能体页组的第四个 Tab），每项显示标题/href/分组（核心/插件名）/当前显示状态；可勾选/取消「显示」并用顺序数字排序（数字越小越靠前；`设置 /settings` 固定显示不可隐藏）。
+- **设置 → 导航管理**（`/settings/nav`，admin only，`data-settings-tab="导航"`）：列出可显示在侧边栏的导航项——核心项（概览 `/`、智能体 `/agents`、文件中心 `/artifacts`）与已启用插件贡献的 `nav` slot 条目（review 周期、automation 自动化（`/automation`，页内脚本/任务/运行三 Tab）、assistant 助手、visuals 可视化、radar 最新结果、link-proxy 链接等；`capture` 收件箱不作为独立导航项，而是智能体页组的第四个 Tab），每项显示标题/href/分组（核心/插件名）/当前显示状态；可勾选/取消「显示」并用顺序数字排序（数字越小越靠前；`设置 /settings` 固定显示不可隐藏）。
 - **偏好存储**：全局 admin 偏好写入 `<data_dir>/plugins-state.json` 的可选 `nav` 键：`{"nav": {"hidden": ["/periods"], "order": ["/agents", "/"]}}`；保存保留 `plugins` 与 `configs` 不丢失，旧格式无 `nav` 键时默认全部显示/默认顺序。保存 POST `/settings/nav`（admin + CSRF）后刷新即生效（无需重启）；`/settings/nav/reset` 恢复默认。
 - **隐藏 ≠ 禁用**：隐藏仅让该入口不出现在侧边栏（与命令面板）中；页面、插件路由/API/CLI、设置 Tab 仍正常，插件保持 loaded。禁用插件后其 nav 条目不出现（配置里的隐藏偏好保留，重新启用后仍按偏好隐藏），设置页的导航管理不受隐藏影响、可随时恢复。
 - **Ctrl+K / Cmd+K 命令面板**（`src/task_center/web/static/command_palette.js`，原生 JS 无构建）：登录后任意页面按 `Ctrl+K`/`Cmd+K` 打开浮层（再次按下或 Esc 关闭），输入框实时过滤（标题/keywords/分组，大小写不敏感子串），↑↓ 移动高亮，Enter 跳转，点击/遮罩关闭；数据来自 `GET /api/v1/nav`。
@@ -31,7 +31,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 
 - 运行时 `task_center.plugin_runtime`：从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现、校验清单、依赖排序、加载、启停、失败隔离；贡献点含 `JobHandler`、`ReviewSectionProvider`、`AITool`、`PromptProvider`、`APIRoute`、`CLICommand`、`UISlot`、事件订阅、迁移登记（`plugin_migrations`）。清单可选声明 `provides`/`consumes`/`conflicts_with`（artifact id 约定 `kind:id`；重复提供与 `conflicts_with` 声明式让位在 `plugin list`/`plugin info`/`doctor`/设置页可见；owner 表见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)）。CLI：`self-loop plugin list|info|enable|disable`（`plugin info <id> --graph` 输出依赖/被依赖/提供/消费/冲突 ASCII 图）；`doctor` 提示插件状态与关系诊断。
 - **默认禁用策略**：仓库随附的全部内置/示例/模板插件清单 `enabled = false`，首次安装默认全部禁用；由管理员在 `/settings/plugins` 热启用或 `self-loop plugin enable <id>` 显式启用（无批量开启；`<data_dir>/plugins-state.json` 优先级最高，见 [docs/plugins.md](docs/plugins.md)）。下列「一方通用」/「个人/集成」是仓库随附、可由管理员启用的默认推荐集合。
-- **一方通用插件（core 仓库随附、默认禁用、可显式启用）**：`automation`（脚本/任务/运行/调度页面与 API、`automation.argv` JobHandler）、`review`（`/periods*` 周期首页/复盘/收件箱/日历/补课页面、`/planner*` `/summaries*`、`review` / `metrics` / `verify-week` CLI、导航）、`capture`（收件箱 `/capture`，作为智能体页组第四 Tab，与捕获/归档/转证据入口、`capture.poll` JobHandler）、`assistant`（`/assistant` AI 助手对话页、`/ai/audit` 审计与反馈页、info API）。
+- **一方通用插件（core 仓库随附、默认禁用、可显式启用）**：`automation`（统一入口 `/automation` + 页内脚本/任务/运行三 Tab，兼容旧 `/scripts` `/tasks` `/runs` 页面与 API、`automation.argv` JobHandler）、`review`（`/periods*` 周期首页/复盘/收件箱/日历/补课页面、`/planner*` `/summaries*`、`review` / `metrics` / `verify-week` CLI、导航）、`capture`（收件箱 `/capture`，作为智能体页组第四 Tab，与捕获/归档/转证据入口、`capture.poll` JobHandler）、`assistant`（`/assistant` AI 助手对话页、`/ai/audit` 审计与反馈页、info API）。
 - **内置个人/集成插件（随附、默认禁用、完全可选）**：`garmin`（`health` CLI：`append` / `clean-markers` / `runs` / `register-fetch-task`，并贡献周总结健康区块）、`health-review`（独立健康区块插件；当 `garmin` 存在时让位，仅保留旧布局/测试兼容）、`visuals`（通用「JSON → image」渲染：`/visuals` 页面、`POST /visuals/render`、`/visuals/image/{path}`、导航；默认内置零依赖 SVG 引擎，imagekit 可选）、`weekly-visuals`（周数据可视化消费者，`requires = ["visuals"]`，贡献 `/visuals/weekly` 与旧 `/visuals/refresh` 兼容路径）、`radar`（原 `tech-radar`，`/results`、`radar` CLI（兼容别名 `tech-radar`）、导航；分类/规则由仓库根 `radar.toml` 配置）、`link-proxy`（`/links` `/l/{id}` `/api/v1/links` 链接代理与点击统计、导航；已从 `tech-radar` 拆出，二者互不依赖）。
 - **示例与模板（默认禁用）**：`plugins/example/`（JobHandler/ReviewSectionProvider/CLI/API/UI/Event 全量演示）、`plugins/template/`（可复制最小模板）。
 - 启停：`/settings/plugins`（仅 admin，热生效）；或 `self-loop plugin enable|disable <id>`（写入 `<data_dir>/plugins-state.json`，重启/下次创建 app 生效）；或 `[plugins] enabled/disabled` 配置。禁用后相关页面 404、导航/CLI/API 撤销，核心仍可启动。
@@ -55,7 +55,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 
 ### 自动化、结果与旧功能兼容
 
-- **脚本/任务/运行**：从命令导入脚本、参数化管理、Web 选择文件/目录执行、历史参数、任务复用、运行记录（stdout/stderr/退出码/耗时/摘要）、任务级 5 段 cron（仅 `serve` 运行时生效，错过不补跑，同任务运行中跳过）。
+- **脚本/任务/运行**：由 `automation` 插件提供统一入口 `/automation`（侧边栏「自动化」），页内「脚本 / 任务 / 运行」三 Tab（`?tab=scripts|tasks|runs`），沿用旧 `/scripts` `/tasks` `/runs` 页面与 `/api/v1/scripts|tasks|runs` API；从命令导入脚本、参数化管理、Web 选择文件/目录执行、历史参数、任务复用、运行记录（stdout/stderr/退出码/耗时/摘要）、任务级 5 段 cron（仅 `serve` 运行时生效，错过不补跑，同任务运行中跳过）。
 - **文件中心与链接**：`/l/{id}` 链接代理与点击统计（`/links`，由 `link-proxy` 插件提供）、`/results` 最新结果（由 `radar` 插件提供；旧名 `tech-radar` 仍兼容配置/CLI 别名）、`/artifacts` 文件中心（只读浏览结果目录 + 用户上传文档）、`/uploads` 上传文档（按 owner 隔离，默认 admin 兼容旧目录）；文件中心顶部两 Tab：文件 `/artifacts` / 上传 `/uploads`。
 - **周计划/周总结旧版**：`/planner` 七列看板、`/summaries` 周总结/父总结/追加/AI 汇总（由 `review` 插件提供，旧表与旧 URL 保留）。
 - **Garmin / 可视化**：`health` CLI 与周总结健康/跑步区块；`/visuals` 为通用「JSON → image」渲染页（默认内置纯 Python SVG 引擎，零外部依赖；imagekit 可选）；周数据可视化由 `weekly-visuals` 消费者插件提供（`/visuals/weekly`，图片仍由 `/visuals/image/{path}` 提供，imagekit 不配置时页面显示数据表并提示）。
@@ -308,7 +308,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 
 ```bash
 uv sync --all-groups
-uv run pytest -q                 # 当前 1119 tests（含架构守卫与仓库卫生测试）
+uv run pytest -q                 # 当前 1133 tests（含架构守卫与仓库卫生测试）
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src scripts

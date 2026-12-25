@@ -16,7 +16,7 @@ from task_center.services import access
 from task_center.services.auth import AuthUser
 from task_center.services.common import ensure_nonempty, task_dict
 from task_center.storage.db import Database
-from task_center.storage.models import Script, Task, TaskSchedule
+from task_center.storage.models import Run, Script, Task, TaskSchedule
 from task_center.timeutil import now_iso
 
 
@@ -75,6 +75,7 @@ async def list_tasks(
     *,
     include_archived: bool = False,
     script_id: str | None = None,
+    query: str | None = None,
     actor: AuthUser | None = None,
     owner_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
@@ -92,8 +93,34 @@ async def list_tasks(
             statement = statement.where(Task.archived_at.is_(None))
         if script_id:
             statement = statement.where(Task.script_id == script_id)
+        text = (query or "").strip()
+        if text:
+            like = f"%{text}%"
+            statement = statement.where(
+                Task.name.ilike(like) | Task.description.ilike(like) | Script.name.ilike(like)
+            )
         result = await session.execute(statement)
-        return [task_dict(task, script) for task, script in result.all()]
+        rows = list(result.all())
+        latest: dict[str, tuple[str, str]] = {}
+        task_ids = [task.id for task, _script in rows]
+        if task_ids:
+            run_rows = await session.execute(
+                select(Run.task_id, Run.status, Run.finished_at, Run.created_at)
+                .where(Run.task_id.in_(task_ids), Run.owner_id.in_(owner_ids))
+                .order_by(Run.created_at.desc())
+            )
+            for task_id, status, finished_at, created_at in run_rows.all():
+                if task_id is not None and task_id not in latest:
+                    latest[str(task_id)] = (str(status), str(finished_at or created_at or ""))
+        items: list[dict[str, Any]] = []
+        for task, script in rows:
+            data = task_dict(task, script)
+            info = latest.get(task.id)
+            data["last_run_status"] = info[0] if info else None
+            if info and info[1] and not data.get("last_run_at"):
+                data["last_run_at"] = info[1]
+            items.append(data)
+        return items
 
 
 async def get_task(

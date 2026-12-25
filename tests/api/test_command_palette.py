@@ -88,9 +88,7 @@ async def test_nav_api_admin_items_structure_and_groups(
     # Enabled plugin nav entries.
     for href in (
         "/periods",
-        "/scripts",
-        "/tasks",
-        "/runs",
+        "/automation",
         "/assistant",
         "/results",
         "/links",
@@ -100,6 +98,9 @@ async def test_nav_api_admin_items_structure_and_groups(
         assert by_href[href]["kind"] == "plugin_page"
     # issue #28: capture inbox is a tab under 智能体, not a standalone nav item.
     assert "/capture" not in by_href
+    # issue #27: automation is a single nav entry with in-page tabs.
+    for href in ("/scripts", "/tasks", "/runs"):
+        assert href not in by_href, href
     # Plugin list + settings links.
     review_settings = by_href.get("/settings/plugins/review")
     assert review_settings is not None

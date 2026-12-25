@@ -122,7 +122,10 @@ def test_review_capture_assistant_load_and_contribute(tmp_path: Path) -> None:
         # capture no longer registers a standalone sidebar nav slot (issue #28).
         assert "/capture" not in nav
         assert nav["/assistant"] == "assistant"
-        assert nav["/tasks"] == "automation"
+        assert nav["/automation"] == "automation"
+        assert "/tasks" not in nav
+        assert "/scripts" not in nav
+        assert "/runs" not in nav
         settings = {entry["href"]: entry for entry in runtime.ui_slot_entries("settings_section")}
         assert settings["/settings/periods"]["plugin_id"] == "review"
         assert settings["/settings/periods"]["title"] == "周期"
@@ -226,7 +229,7 @@ async def test_disabled_review_core_starts_pages_404_and_nav_hidden(config) -> N
                 }
                 assert "/periods" not in nav
                 assert "/planner" not in nav and "/summaries" not in nav
-                assert "/tasks" in nav
+                assert "/automation" in nav
                 assert application.state.plugin_runtime.ui_slot_entries("settings_section") == []
                 # Settings center remains accessible with empty state; review settings 404.
                 settings = await client.get("/settings")

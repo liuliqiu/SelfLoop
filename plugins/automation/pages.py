@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Request
 from fastapi.responses import RedirectResponse, Response
@@ -25,6 +26,52 @@ def _state(request: Request) -> AppState:
 
 def _context(request: Request, page: str, **extra: Any) -> dict[str, Any]:
     return build_context(request, page, **extra)
+
+
+TABS = ("scripts", "tasks", "runs")
+
+
+def _normalize_tab(tab: str | None) -> str:
+    return tab if tab in TABS else "scripts"
+
+
+def _query_string(**params: Any) -> str:
+    clean = {
+        key: str(value)
+        for key, value in params.items()
+        if value not in (None, "", False) and not (key == "offset" and value == 0)
+    }
+    return ("?" + urlencode(clean)) if clean else ""
+
+
+def _automation_url(
+    *,
+    base_path: str,
+    tab: str,
+    unified: bool,
+    q: str = "",
+    include_archived: bool = False,
+    status: str = "",
+    script_id: str = "",
+    task_id: str = "",
+    offset: int = 0,
+) -> str:
+    params: dict[str, Any] = {}
+    if unified:
+        params["tab"] = tab
+    if q:
+        params["q"] = q
+    if include_archived:
+        params["include_archived"] = "true"
+    if status:
+        params["status"] = status
+    if script_id:
+        params["script_id"] = script_id
+    if task_id:
+        params["task_id"] = task_id
+    if offset > 0:
+        params["offset"] = offset
+    return base_path + _query_string(**params)
 
 
 def _params_from_form(form: Any, script: Any) -> list[dict[str, Any]]:
@@ -115,25 +162,192 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             request, "dashboard.html", _context(request, "dashboard", data=data)
         )
 
+    async def _render_automation(
+        request: Request,
+        *,
+        tab: str | None,
+        legacy_path: str | None = None,
+        q: str | None = None,
+        include_archived: bool = False,
+        status: str | None = None,
+        script_id: str | None = None,
+        task_id: str | None = None,
+        offset: int = 0,
+    ) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        active_tab = _normalize_tab(tab)
+        query = (q or "").strip()
+        unified = legacy_path is None
+        base_path = "/automation" if unified else legacy_path
+        context_extra: dict[str, Any] = {
+            "active_tab": active_tab,
+            "unified": unified,
+            "list_path": base_path,
+            "query": query,
+            "include_archived": include_archived,
+            "status": status or "",
+            "script_id": script_id or "",
+            "task_id": task_id or "",
+            "tab_links": {
+                "scripts": _automation_url(
+                    base_path="/automation",
+                    tab="scripts",
+                    unified=True,
+                    q=query,
+                    include_archived=include_archived and active_tab in ("scripts", "tasks"),
+                ),
+                "tasks": _automation_url(
+                    base_path="/automation",
+                    tab="tasks",
+                    unified=True,
+                    q=query,
+                    include_archived=include_archived and active_tab in ("scripts", "tasks"),
+                ),
+                "runs": _automation_url(
+                    base_path="/automation",
+                    tab="runs",
+                    unified=True,
+                    q=query,
+                    status=status if active_tab == "runs" else None,
+                    script_id=script_id if active_tab == "runs" else None,
+                    task_id=task_id if active_tab == "runs" else None,
+                ),
+            },
+            "filter_action": "/automation" if unified else base_path,
+        }
+        if active_tab == "scripts":
+            items = await scripts.list_scripts(
+                state.database, include_archived=include_archived, query=query or None, actor=actor
+            )
+            context_extra["scripts"] = items
+            context_extra["filtered"] = bool(query)
+            context_extra["clear_href"] = _automation_url(
+                base_path=base_path,
+                tab="scripts",
+                unified=unified,
+                include_archived=include_archived,
+            )
+            context_extra["reset_href"] = _automation_url(
+                base_path=base_path, tab="scripts", unified=unified
+            )
+        elif active_tab == "tasks":
+            items = await tasks.list_tasks(
+                state.database,
+                include_archived=include_archived,
+                query=query or None,
+                actor=actor,
+            )
+            schedule_map = await schedules.list_schedules(
+                state.database, state.config.timezone, actor=actor
+            )
+            context_extra["tasks"] = items
+            context_extra["schedules"] = schedule_map
+            context_extra["filtered"] = bool(query)
+            context_extra["clear_href"] = _automation_url(
+                base_path=base_path,
+                tab="tasks",
+                unified=unified,
+                include_archived=include_archived,
+            )
+            context_extra["reset_href"] = _automation_url(
+                base_path=base_path, tab="tasks", unified=unified
+            )
+        else:
+            page = await runs.list_runs(
+                state.database,
+                actor=actor,
+                script_id=script_id,
+                task_id=task_id,
+                status=status,
+                query=query or None,
+                limit=50,
+                offset=max(0, offset),
+            )
+            context_extra.update(
+                {
+                    "runs": page["items"],
+                    "total": page["total"],
+                    "offset": page["offset"],
+                    "limit": page["limit"],
+                    "filtered": bool(query or status or script_id or task_id),
+                    "clear_href": _automation_url(
+                        base_path=base_path,
+                        tab="runs",
+                        unified=unified,
+                        status=status,
+                        script_id=script_id,
+                        task_id=task_id,
+                    ),
+                    "reset_href": _automation_url(base_path=base_path, tab="runs", unified=unified),
+                    "prev_href": (
+                        _automation_url(
+                            base_path=base_path,
+                            tab="runs",
+                            unified=unified,
+                            q=query,
+                            status=status or "",
+                            script_id=script_id or "",
+                            task_id=task_id or "",
+                            offset=max(page["offset"] - page["limit"], 0),
+                        )
+                        if page["offset"] > 0
+                        else ""
+                    ),
+                    "next_href": (
+                        _automation_url(
+                            base_path=base_path,
+                            tab="runs",
+                            unified=unified,
+                            q=query,
+                            status=status or "",
+                            script_id=script_id or "",
+                            task_id=task_id or "",
+                            offset=page["offset"] + page["limit"],
+                        )
+                        if page["offset"] + page["limit"] < page["total"]
+                        else ""
+                    ),
+                }
+            )
+        return templates.TemplateResponse(
+            request,
+            "automation.html",
+            _context(request, "automation", **context_extra),
+        )
+
+    @router.get("/automation")
+    async def automation_page(
+        request: Request,
+        tab: str | None = None,
+        q: str | None = None,
+        include_archived: bool = False,
+        status: str | None = None,
+        script_id: str | None = None,
+        task_id: str | None = None,
+        offset: int = 0,
+    ) -> Response:
+        return await _render_automation(
+            request,
+            tab=tab,
+            q=q,
+            include_archived=include_archived,
+            status=status,
+            script_id=script_id,
+            task_id=task_id,
+            offset=offset,
+        )
+
     @router.get("/scripts")
     async def scripts_page(
         request: Request, q: str | None = None, include_archived: bool = False
     ) -> Response:
-        state = _state(request)
-        actor = get_current_user(request)
-        items = await scripts.list_scripts(
-            state.database, include_archived=include_archived, query=q, actor=actor
-        )
-        return templates.TemplateResponse(
+        return await _render_automation(
             request,
-            "scripts.html",
-            _context(
-                request,
-                "scripts",
-                scripts=items,
-                query=q or "",
-                include_archived=include_archived,
-            ),
+            tab="scripts",
+            legacy_path="/scripts",
+            q=q,
+            include_archived=include_archived,
         )
 
     @router.get("/scripts/import")
@@ -235,25 +449,15 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         )
 
     @router.get("/tasks")
-    async def tasks_page(request: Request, include_archived: bool = False) -> Response:
-        state = _state(request)
-        actor = get_current_user(request)
-        items = await tasks.list_tasks(
-            state.database, include_archived=include_archived, actor=actor
-        )
-        schedule_map = await schedules.list_schedules(
-            state.database, state.config.timezone, actor=actor
-        )
-        return templates.TemplateResponse(
+    async def tasks_page(
+        request: Request, q: str | None = None, include_archived: bool = False
+    ) -> Response:
+        return await _render_automation(
             request,
-            "tasks.html",
-            _context(
-                request,
-                "tasks",
-                tasks=items,
-                schedules=schedule_map,
-                include_archived=include_archived,
-            ),
+            tab="tasks",
+            legacy_path="/tasks",
+            q=q,
+            include_archived=include_archived,
         )
 
     @router.get("/tasks/new")
@@ -378,32 +582,18 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         script_id: str | None = None,
         task_id: str | None = None,
         status: str | None = None,
+        q: str | None = None,
         offset: int = 0,
     ) -> Response:
-        state = _state(request)
-        page = await runs.list_runs(
-            state.database,
-            actor=get_current_user(request),
+        return await _render_automation(
+            request,
+            tab="runs",
+            legacy_path="/runs",
+            q=q,
+            status=status,
             script_id=script_id,
             task_id=task_id,
-            status=status,
-            limit=50,
-            offset=max(0, offset),
-        )
-        return templates.TemplateResponse(
-            request,
-            "runs.html",
-            _context(
-                request,
-                "runs",
-                runs=page["items"],
-                total=page["total"],
-                offset=page["offset"],
-                limit=page["limit"],
-                script_id=script_id or "",
-                task_id=task_id or "",
-                status=status or "",
-            ),
+            offset=offset,
         )
 
     @router.get("/runs/{run_id}")
