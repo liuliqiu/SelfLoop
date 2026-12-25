@@ -2,7 +2,7 @@
 
 > 本页面向**插件开发者**：把「模板 → 配置 → 钩子 → 测试 → 启停/卸载」串成一条可执行路径。
 > 事实来源：插件运行时/清单/生命周期/贡献点细节见 [docs/plugins.md](plugins.md)；流程与代码符号对照见 [docs/flows.md](flows.md)；架构决策见 [ADR-002](adr/ADR-002-plugin-spi-and-contributions.md)。
-> 当前尚未实现、不要当成已有能力：`CaptureSource` 进入运行时注册、Web 端插件安装/上传、插件沙箱/权限隔离、自动 AI 工具循环、`interval`/`condition` 调度。清单 `provides`/`consumes`/`conflicts_with` 已实现（见 [ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md) 与 [docs/plugins.md](plugins.md) §2）。
+> 当前尚未实现、不要当成已有能力：`CaptureSource` 进入运行时注册、Web 端插件安装/上传、插件沙箱/权限隔离、`interval`/`condition` 调度。已实现：插件的 `permission=read` AI 工具会进入助手（`/assistant`）只读工具循环（issue #26，写工具仍不会直接执行，只能经助手建议 + 用户确认）。清单 `provides`/`consumes`/`conflicts_with` 已实现（见 [ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md) 与 [docs/plugins.md](plugins.md) §2）。
 
 ## 0. 推荐阅读路径
 
@@ -255,7 +255,7 @@ ctx.register_api_router(my_settings_router)
 | `register_api_route(path, endpoint, methods=("GET",), name=None)` | 单个 JSON/页面路由 | `app.add_api_route`；`endpoint` 可为 async；卸载移除；无 app 时为空操作；重复路径可被既有路由遮蔽/冲突需自测 | `tests/unit/test_plugin_runtime.py`、`tests/api/test_ai_api.py`、`tests/api/test_settings_config.py`、`tests/unit/test_personal_plugins.py` |
 | `register_cli_command(name, callback, help="")` | CLI 入口（`self-loop <name>`，别名 `task-center`） | 接受普通可调用对象或 `typer.Typer` 子命令组；`name` 只能字母数字/`-`/`_`；重名冲突跳过；禁用/卸载后命令消失；CLI 运行时惰性加载启用插件 | `tests/unit/test_plugin_runtime.py`、`tests/unit/test_review_plugins.py`、`tests/unit/test_personal_plugins.py`、`tests/unit/test_ai_api.py`（`ai` CLI 与贡献） |
 | `register_ui_slot(slot, entry)` | 导航 / 设置 Tab / 其他查询型 slot | `"nav"` 条目渲染到 `base.html` 侧边栏（admin 才能看到「设置」入口；非 admin 不可见）；`"settings_section"` 条目作为设置 Tab（`widget: "tab"`）；同 slot 同 `title+href` 冲突跳过；禁用/卸载撤销；其他 slot 可通过 `runtime.ui_slot_entries(slot)` 查询 | `tests/unit/test_plugin_runtime.py`、`tests/api/test_navigation.py`、`tests/api/test_settings_pages.py`、`tests/api/test_settings_plugins.py` |
-| `register_ai_tool(tool)` | AI Gateway 工具调用（§5） | 接受 `ToolDefinition`、映射或带属性的对象；写入 `ToolRegistry`（带 `permission`/`requires_confirmation`/来源 `plugin:<id>`）；写工具默认需确认；重名冲突记录并跳过；禁用/卸载撤销 | `tests/api/test_ai_api.py`（`test_plugin_can_contribute_ai_tool_and_prompt`、`test_plugin_ai_tool_conflict_is_isolated`）、`tests/unit/test_tool_registry.py`、`tests/unit/test_ai_gateway.py` |
+| `register_ai_tool(tool)` | AI Gateway 工具调用（§5）与助手只读白名单 | 接受 `ToolDefinition`、映射或带属性的对象；写入 `ToolRegistry`（带 `permission`/`requires_confirmation`/来源 `plugin:<id>`）；写工具默认需确认；重名冲突记录并跳过；禁用/卸载撤销。**助手的 `_allowed_read_tools` 包含内核只读工具 + 当前已加载插件贡献且 `permission=read` 的工具**（写工具即使来自插件也不会进入直接执行白名单）；插件只读工具调用使用当前 actor/owner context、回合超时预算与逐工具 `ai_tool_invocations` 审计（`source` 记录为模型触发来源）；工具 handler 可声明 `_context` 参数接收 `db`/`actor`/`owner_id`/`config` | `tests/api/test_ai_api.py`（`test_plugin_can_contribute_ai_tool_and_prompt`、`test_plugin_ai_tool_conflict_is_isolated`）、`tests/unit/test_assistant_reads.py`（`test_plugin_read_tool_allowed_and_write_tool_rejected`）、`tests/unit/test_tool_registry.py`、`tests/unit/test_ai_gateway.py` |
 | `register_prompt(prompt)` | AI Gateway 提示词（§5） | 接受 `PromptTemplate` 或映射（`id`/`version`/`system`/`user`/`description`/`response_schema`）；同 `id@version` 冲突跳过；禁用/卸载撤销；版本化查询用 `PromptRegistry` | `tests/api/test_ai_api.py`、`tests/unit/test_prompt_registry.py`、`tests/unit/test_ai_gateway.py` |
 | `subscribe_event(event, callback)` / `emit_event(event, payload)` | 请求/投递/插件生命周期联动 | 订阅自动归属插件，卸载自动取消；同步回调直接执行，async 回调有事件循环时 `create_task`、否则 `asyncio.run`；回调异常被捕获并记录在 `EventBus.errors()`，不影响其他订阅者。内核实际发出：`plugin.loaded`、`plugin.unloaded`、`request.created`、`request.status_changed`、`request.delivered`、`delivery.created` | `tests/unit/test_plugin_runtime.py`（事件隔离/取消/requests 事件）、`tests/unit/test_delivery.py`、`plugins/example/plugin.py` |
 | `register_migration(version, note="")`（或 `ctx.migrations.register(...)`） | 启动时 `plugin_migrations` 登记 | 加载启用插件时自动登记清单版本（`note="manifest version"`）；`PluginRuntime.apply_migrations(database)` 在 lifespan 中幂等写入 `plugin_migrations(plugin_id, version, applied_at, note)`；登记失败会记录并禁用该插件 | `tests/unit/test_plugin_runtime.py::test_plugin_migrations_idempotent_and_recorded`、`tests/unit/test_plugins.py` |
@@ -273,7 +273,7 @@ ctx.register_api_router(my_settings_router)
 | `UISlot("settings_section")` | 设置页无对应 Tab；`/settings` 仍可访问（核心五个 Tab + 空态/其他插件 Tab）；插件贡献的设置路由 404 |
 | `JobHandler` | 注册表无该 handler；若已有 schedule 指向该 handler，调度器 tick 会记录「未知的 JobHandler」并 `disable_with_error` 停用该调度，不影响其它调度；`plugins-state` / `automation` 声明的 handler 被禁用时内核 fallback 也会移除（`_suppress_disabled_defaults`） |
 | `ReviewSectionProvider` | `collect_review_sections` 不再包含该区块（如禁用 `garmin` 后旧 `/summaries` 周总结仍生成，但「本周数据」无健康/跑步行；`health-review` 在发现 `garmin` 时本就主动让位）；provider 抛异常时记录日志并跳过该 provider |
-| `AITool` / `Prompt` | `PromptRegistry`/`ToolRegistry` 不再含该条目（`self-loop ai prompts|tools` 可见变化）；AI Gateway 其余 prompt/tool 正常 |
+| `AITool` / `Prompt` | `PromptRegistry`/`ToolRegistry` 不再含该条目（`self-loop ai prompts|tools` 可见变化）；AI Gateway 其余 prompt/tool 正常；插件只读 AI 工具也不再出现在助手后续回合的工具白名单/`allowed_read_tools` 中 |
 | 事件订阅 | 卸载自动取消订阅，后续事件不再回调；插件间传递的自定义事件同理 |
 | `plugin_migrations` | 记录保留（只读孤儿），不阻止启动；重新启用时 `apply_migrations` 幂等跳过已登记版本 |
 

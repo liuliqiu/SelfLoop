@@ -162,7 +162,7 @@ async def test_new_read_tools_happy_paths(database, actors, config) -> None:
     assert deliveries.result["copies"] == []
 
     runs = await registry.execute("get_recent_runs", {"limit": 5}, context=ctx)
-    assert runs.ok and runs.result == {"runs": [], "total": 0}
+    assert runs.ok and runs.result["runs"] == [] and runs.result["total"] == 0
 
     missing_run = await registry.execute("get_run_summary", {"run_id": "r_missing"}, context=ctx)
     assert not missing_run.ok and missing_run.status == "error"

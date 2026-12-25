@@ -428,15 +428,25 @@ class ToolRegistry:
             )
             raise
         except Exception as exc:
+            from task_center.errors import ValidationError
+
             duration = int((time.monotonic() - started) * 1000)
             message = f"{type(exc).__name__}: {exc}"
+            if isinstance(exc, ValidationError):
+                # Domain-level argument/range validation -> structured invalid_args.
+                status = "invalid_args"
+                error_kind = str(exc.code or "invalid_args")
+            else:
+                status = "error"
+                error_kind = ""
             self._record(
                 tool,
                 args_dict,
-                status="error",
+                status=status,
                 ok=False,
                 confirmed=confirmed,
                 error=message,
+                error_kind=error_kind,
                 actor_id=actor_id,
                 owner_id=owner_id,
                 duration_ms=duration,
@@ -445,7 +455,7 @@ class ToolRegistry:
             return ToolCallResult(
                 ok=False,
                 tool=name,
-                status="error",
+                status=status,
                 error=message,
                 permission=tool.permission,
                 confirmed=confirmed,
@@ -485,6 +495,13 @@ BUILTIN_READ_TOOLS = (
     "get_run_summary",
     "get_ai_status",
     "list_plugins",
+    "get_activity_overview",
+    "list_cards",
+    "get_card",
+    "list_summaries",
+    "get_summary",
+    "list_files",
+    "read_file",
 )
 BUILTIN_WRITE_TOOLS = (
     "create_capture",
@@ -539,22 +556,21 @@ def _register_builtin_tools(registry: ToolRegistry) -> None:
     async def _get_captures(
         status: str | None = None,
         limit: int = 20,
+        offset: int = 0,
+        start_date: str | None = None,
+        end_date: str | None = None,
         _context: dict[str, Any] | None = None,
     ) -> Any:
-        from task_center.services import captures as captures_service
+        from task_center.services import assistant_reads
 
-        context = _context or {}
-        db = context.get("db")
-        if db is None:
-            return {"error": "数据库上下文不可用"}
-        rows = await captures_service.list_captures(
-            db,
-            actor=context.get("actor"),
-            owner_id=context.get("owner_id"),
+        return await assistant_reads.list_captures_read(
+            _context,
             status=status,
+            start_date=start_date,
+            end_date=end_date,
             limit=limit,
+            offset=offset,
         )
-        return {"captures": rows}
 
     async def _context_parts(
         _context: dict[str, Any] | None,
@@ -571,51 +587,164 @@ def _register_builtin_tools(registry: ToolRegistry) -> None:
 
     async def _list_requests(
         limit: int = 20,
+        offset: int = 0,
         box: str = "all",
         status: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
         _context: dict[str, Any] | None = None,
     ) -> Any:
-        from task_center.services import access
-        from task_center.services import requests as requests_service
+        from task_center.services import assistant_reads
 
-        _ctx, db, acting, target = await _context_parts(_context)
-        await access.assert_can_view(db, acting, target)
-        rows = await requests_service.list_requests(db, actor=acting, box=box, status=status)
-        scoped = [
-            row
-            for row in rows
-            if row.get("from_user_id") == target or row.get("to_user_id") == target
-        ]
-        return {"requests": scoped[:limit], "total": len(scoped)}
+        return await assistant_reads.list_requests_read(
+            _context,
+            box=box,
+            status=status,
+            start_date=start_date,
+            end_date=end_date,
+            limit=limit,
+            offset=offset,
+        )
 
     async def _list_deliveries(
         limit: int = 20,
+        offset: int = 0,
         box: str = "all",
         kind: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
         _context: dict[str, Any] | None = None,
     ) -> Any:
-        from task_center.services import access
-        from task_center.services import delivery as delivery_service
+        from task_center.services import assistant_reads
 
-        _ctx, db, acting, target = await _context_parts(_context)
-        await access.assert_can_view(db, acting, target)
-        deliveries = await delivery_service.list_deliveries(
-            db, acting, box=box, owner_id=target, kind=kind
+        return await assistant_reads.list_deliveries_read(
+            _context,
+            box=box,
+            kind=kind,
+            start_date=start_date,
+            end_date=end_date,
+            limit=limit,
+            offset=offset,
         )
-        copies = await delivery_service.list_copies(db, acting, owner_id=target, kind=kind)
-        return {"deliveries": deliveries[:limit], "copies": copies[:limit]}
 
     async def _get_recent_runs(
         limit: int = 10,
+        offset: int = 0,
+        start_date: str | None = None,
+        end_date: str | None = None,
         _context: dict[str, Any] | None = None,
     ) -> Any:
-        from task_center.services import access
-        from task_center.services import runs as runs_service
+        from task_center.services import assistant_reads
 
-        _ctx, db, acting, target = await _context_parts(_context)
-        await access.assert_can_view(db, acting, target)
-        data = await runs_service.list_runs(db, limit=limit, actor=acting, owner_ids=[target])
-        return {"runs": data["items"], "total": data["total"]}
+        return await assistant_reads.list_runs_read(
+            _context,
+            start_date=start_date,
+            end_date=end_date,
+            limit=limit,
+            offset=offset,
+        )
+
+    async def _get_activity_overview(
+        start_date: str | None = None,
+        end_date: str | None = None,
+        _context: dict[str, Any] | None = None,
+    ) -> Any:
+        from task_center.services import assistant_reads
+
+        return await assistant_reads.activity_overview_read(
+            _context, start_date=start_date, end_date=end_date
+        )
+
+    async def _list_cards(
+        start_date: str | None = None,
+        end_date: str | None = None,
+        tag: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+        _context: dict[str, Any] | None = None,
+    ) -> Any:
+        from task_center.services import assistant_reads
+
+        return await assistant_reads.list_cards_read(
+            _context,
+            start_date=start_date,
+            end_date=end_date,
+            tag=tag,
+            limit=limit,
+            offset=offset,
+        )
+
+    async def _get_card(
+        card_id: str,
+        offset: int = 0,
+        limit: int = 6000,
+        _context: dict[str, Any] | None = None,
+    ) -> Any:
+        from task_center.services import assistant_reads
+
+        return await assistant_reads.get_card_read(
+            _context, card_id=card_id, offset=offset, limit=limit
+        )
+
+    async def _list_summaries(
+        start_date: str | None = None,
+        end_date: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+        _context: dict[str, Any] | None = None,
+    ) -> Any:
+        from task_center.services import assistant_reads
+
+        return await assistant_reads.list_summaries_read(
+            _context,
+            start_date=start_date,
+            end_date=end_date,
+            limit=limit,
+            offset=offset,
+        )
+
+    async def _get_summary(
+        summary_id: str,
+        offset: int = 0,
+        limit: int = 6000,
+        _context: dict[str, Any] | None = None,
+    ) -> Any:
+        from task_center.services import assistant_reads
+
+        return await assistant_reads.get_summary_read(
+            _context, summary_id=summary_id, offset=offset, limit=limit
+        )
+
+    async def _list_files(
+        search: str | None = None,
+        start_date: str | None = None,
+        end_date: str | None = None,
+        suffix: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+        _context: dict[str, Any] | None = None,
+    ) -> Any:
+        from task_center.services import assistant_reads
+
+        return await assistant_reads.list_files_read(
+            _context,
+            search=search,
+            start_date=start_date,
+            end_date=end_date,
+            suffix=suffix,
+            limit=limit,
+            offset=offset,
+        )
+
+    async def _read_file(
+        path: str,
+        offset: int = 0,
+        limit: int = 4000,
+        _context: dict[str, Any] | None = None,
+    ) -> Any:
+        from task_center.services import assistant_reads
+
+        return await assistant_reads.read_file_read(_context, path=path, offset=offset, limit=limit)
 
     async def _get_run_summary(
         run_id: str,
@@ -846,12 +975,28 @@ def _register_builtin_tools(registry: ToolRegistry) -> None:
     if registry.get("get_captures") is None:
         registry.register_tool(
             name="get_captures",
-            description="列出近期捕获（可按 status 过滤）；只读",
+            description=(
+                "列出捕获（可按 status 过滤，可选 start_date/end_date 闭区间本地日期，"
+                "按 occurred_at 筛选）；返回 items/total/returned/has_more；只读"
+            ),
             schema={
                 "type": "object",
                 "properties": {
                     "status": {"type": "string", "enum": ["inbox", "linked", "archived"]},
+                    "start_date": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 10,
+                        "description": "起始本地日期 YYYY-MM-DD（含）",
+                    },
+                    "end_date": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 10,
+                        "description": "结束本地日期 YYYY-MM-DD（含）",
+                    },
                     "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                    "offset": {"type": "integer", "minimum": 0},
                 },
                 "additionalProperties": False,
             },
@@ -861,15 +1006,31 @@ def _register_builtin_tools(registry: ToolRegistry) -> None:
     if registry.get("list_requests") is None:
         registry.register_tool(
             name="list_requests",
-            description="列出当前 owner 的智能体请求（可按 box/status 过滤）；只读",
+            description=(
+                "列出当前 owner 的智能体请求（可按 box/status 与 start_date/end_date 过滤，"
+                "按 created_at）；返回 items/total/returned/has_more；只读"
+            ),
             schema={
                 "type": "object",
                 "properties": {
                     "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                    "offset": {"type": "integer", "minimum": 0},
                     "box": {"type": "string", "enum": ["all", "sent", "received"]},
                     "status": {
                         "type": "string",
                         "enum": ["pending", "running", "done", "failed"],
+                    },
+                    "start_date": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 10,
+                        "description": "起始本地日期 YYYY-MM-DD（含）",
+                    },
+                    "end_date": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 10,
+                        "description": "结束本地日期 YYYY-MM-DD（含）",
                     },
                 },
                 "additionalProperties": False,
@@ -880,13 +1041,29 @@ def _register_builtin_tools(registry: ToolRegistry) -> None:
     if registry.get("list_deliveries") is None:
         registry.register_tool(
             name="list_deliveries",
-            description="列出当前 owner 的投递记录与收到的副本概览；只读",
+            description=(
+                "列出当前 owner 的投递记录与副本概览（可选 start_date/end_date 闭区间本地日期，"
+                "按 created_at）；返回 items/total/returned/has_more；只读"
+            ),
             schema={
                 "type": "object",
                 "properties": {
                     "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                    "offset": {"type": "integer", "minimum": 0},
                     "box": {"type": "string", "enum": ["all", "sent", "received"]},
                     "kind": {"type": "string"},
+                    "start_date": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 10,
+                        "description": "起始本地日期 YYYY-MM-DD（含）",
+                    },
+                    "end_date": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 10,
+                        "description": "结束本地日期 YYYY-MM-DD（含）",
+                    },
                 },
                 "additionalProperties": False,
             },
@@ -896,10 +1073,28 @@ def _register_builtin_tools(registry: ToolRegistry) -> None:
     if registry.get("get_recent_runs") is None:
         registry.register_tool(
             name="get_recent_runs",
-            description="列出当前 owner 最近的运行记录；只读",
+            description=(
+                "列出当前 owner 的运行记录（可选 start_date/end_date 闭区间本地日期，"
+                "按 created_at）；返回 items/total/returned/has_more；只读"
+            ),
             schema={
                 "type": "object",
-                "properties": {"limit": {"type": "integer", "minimum": 1, "maximum": 50}},
+                "properties": {
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+                    "offset": {"type": "integer", "minimum": 0},
+                    "start_date": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 10,
+                        "description": "起始本地日期 YYYY-MM-DD（含）",
+                    },
+                    "end_date": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 10,
+                        "description": "结束本地日期 YYYY-MM-DD（含）",
+                    },
+                },
                 "additionalProperties": False,
             },
             handler=_handler_kwargs(_get_recent_runs),
@@ -940,6 +1135,191 @@ def _register_builtin_tools(registry: ToolRegistry) -> None:
                 "additionalProperties": False,
             },
             handler=_handler_kwargs(_list_plugins),
+            permission=PERMISSION_READ,
+        )
+    if registry.get("get_activity_overview") is None:
+        registry.register_tool(
+            name="get_activity_overview",
+            description=(
+                "一次聚合当前 owner 在日期范围内的周计划卡片、周总结/父子总结、捕获、运行、"
+                "请求、交付、文件中心文件：返回时区/日期范围、各类别总数、最多 5 个代表项"
+                "（ID/日期/短摘要/来源路由）、has_more/remaining；不返回正文/参数/文件内容；只读"
+            ),
+            schema={
+                "type": "object",
+                "properties": {
+                    "start_date": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 10,
+                        "description": "起始本地日期 YYYY-MM-DD（含）",
+                    },
+                    "end_date": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 10,
+                        "description": "结束本地日期 YYYY-MM-DD（含）",
+                    },
+                },
+                "additionalProperties": False,
+            },
+            handler=_handler_kwargs(_get_activity_overview),
+            permission=PERMISSION_READ,
+        )
+    if registry.get("list_cards") is None:
+        registry.register_tool(
+            name="list_cards",
+            description=(
+                "列出当前 owner 的周计划卡片（按 entry_date，闭区间 start_date/end_date，"
+                "可按 tag 过滤）；分页 limit/offset，返回 items/total/returned/has_more；"
+                "仅摘要，完整正文用 get_card；只读"
+            ),
+            schema={
+                "type": "object",
+                "properties": {
+                    "start_date": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 10,
+                        "description": "起始本地日期 YYYY-MM-DD（含）",
+                    },
+                    "end_date": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 10,
+                        "description": "结束本地日期 YYYY-MM-DD（含）",
+                    },
+                    "tag": {"type": "string", "maxLength": 80},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+                "additionalProperties": False,
+            },
+            handler=_handler_kwargs(_list_cards),
+            permission=PERMISSION_READ,
+        )
+    if registry.get("get_card") is None:
+        registry.register_tool(
+            name="get_card",
+            description=(
+                "按 card_id 读取当前 owner 的周计划卡片元数据与正文（Markdown 字符区间 "
+                "offset/limit，可续读）；owner 隔离；只读"
+            ),
+            schema={
+                "type": "object",
+                "properties": {
+                    "card_id": {"type": "string", "minLength": 1},
+                    "offset": {"type": "integer", "minimum": 0},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20000},
+                },
+                "required": ["card_id"],
+                "additionalProperties": False,
+            },
+            handler=_handler_kwargs(_get_card),
+            permission=PERMISSION_READ,
+        )
+    if registry.get("list_summaries") is None:
+        registry.register_tool(
+            name="list_summaries",
+            description=(
+                "列出当前 owner 的周总结/父子总结（与 start_date/end_date 有交集即纳入）；"
+                "分页 limit/offset，返回 items/total/returned/has_more；仅摘要；只读"
+            ),
+            schema={
+                "type": "object",
+                "properties": {
+                    "start_date": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 10,
+                        "description": "起始本地日期 YYYY-MM-DD（含）",
+                    },
+                    "end_date": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 10,
+                        "description": "结束本地日期 YYYY-MM-DD（含）",
+                    },
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+                "additionalProperties": False,
+            },
+            handler=_handler_kwargs(_list_summaries),
+            permission=PERMISSION_READ,
+        )
+    if registry.get("get_summary") is None:
+        registry.register_tool(
+            name="get_summary",
+            description=(
+                "按 summary_id 读取当前 owner 的总结正文与元数据（可读取子总结或父总结；"
+                "字符区间 offset/limit 可续读）；owner 隔离；只读"
+            ),
+            schema={
+                "type": "object",
+                "properties": {
+                    "summary_id": {"type": "string", "minLength": 1},
+                    "offset": {"type": "integer", "minimum": 0},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20000},
+                },
+                "required": ["summary_id"],
+                "additionalProperties": False,
+            },
+            handler=_handler_kwargs(_get_summary),
+            permission=PERMISSION_READ,
+        )
+    if registry.get("list_files") is None:
+        registry.register_tool(
+            name="list_files",
+            description=(
+                "列出当前用户可见的文件中心文件元数据（允许根内，按 mtime 可用 "
+                "start_date/end_date 过滤，可按名称 search 与 suffix 过滤）；分页 limit/offset，"
+                "返回 items/total/returned/has_more；只读"
+            ),
+            schema={
+                "type": "object",
+                "properties": {
+                    "search": {"type": "string", "maxLength": 200},
+                    "start_date": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 10,
+                        "description": "起始本地日期 YYYY-MM-DD（含）",
+                    },
+                    "end_date": {
+                        "type": "string",
+                        "minLength": 10,
+                        "maxLength": 10,
+                        "description": "结束本地日期 YYYY-MM-DD（含）",
+                    },
+                    "suffix": {"type": "string", "maxLength": 20},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                    "offset": {"type": "integer", "minimum": 0},
+                },
+                "additionalProperties": False,
+            },
+            handler=_handler_kwargs(_list_files),
+            permission=PERMISSION_READ,
+        )
+    if registry.get("read_file") is None:
+        registry.register_tool(
+            name="read_file",
+            description=(
+                "在文件中心允许根/扩展名/大小与 owner 范围内读取文本文件摘录"
+                "（md/txt/json/csv/html/xml 等；支持 offset/limit 字符区间续读；"
+                "PDF/二进制文档正文依赖 #25 阅读器能力，当前不支持）；只读"
+            ),
+            schema={
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "minLength": 1},
+                    "offset": {"type": "integer", "minimum": 0},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 20000},
+                },
+                "required": ["path"],
+                "additionalProperties": False,
+            },
+            handler=_handler_kwargs(_read_file),
             permission=PERMISSION_READ,
         )
     if registry.get("create_capture") is None:
