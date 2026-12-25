@@ -34,6 +34,7 @@ from task_center.ai_schema import validate_json_schema
 from task_center.config import Config
 from task_center.errors import ConflictError, NotFoundError, ValidationError
 from task_center.services import access, ai_tool_audit
+from task_center.services.date_range import build_date_context, format_date_context
 from task_center.storage.db import Database
 from task_center.timeutil import now_iso
 from task_center.tool_registry import (
@@ -47,7 +48,11 @@ ASSISTANT_PROMPT_ID = "assistant.chat"
 MAX_MESSAGE_CHARS = 8000
 MAX_HISTORY_MESSAGES = 20
 MAX_HISTORY_CHARS = 12000
-MAX_TOOL_RESULT_CHARS = 2000
+# Model-facing tool result budget (issue #26): results larger than this are
+# replaced by a structured continuation envelope rather than a mid-JSON cut.
+MAX_TOOL_RESULT_CHARS = 12000
+# UI display summary kept in stored conversation messages (never used as model input).
+UI_TOOL_RESULT_CHARS = 2000
 MAX_TOOL_CALLS_PER_STEP = 5
 MAX_PROPOSED_ACTIONS = 5
 DEFAULT_MAX_STEPS = 3
@@ -259,11 +264,17 @@ def _history_context(conversation: dict[str, Any], exclude_last: int = 0) -> str
 
 
 def _allowed_read_tools(registry: ToolRegistry) -> list[str]:
-    return [
-        tool.name
-        for tool in registry.list()
-        if tool.permission != PERMISSION_WRITE and tool.source == "kernel"
-    ]
+    """Kernel read tools + currently loaded plugin-contributed read tools.
+
+    Write tools (kernel or plugin) are never included.
+    """
+    allowed: list[str] = []
+    for tool in registry.list():
+        if tool.permission == PERMISSION_WRITE:
+            continue
+        if tool.source == "kernel" or str(tool.source).startswith("plugin:"):
+            allowed.append(tool.name)
+    return allowed
 
 
 def _write_tools(registry: ToolRegistry) -> dict[str, Any]:
@@ -287,6 +298,37 @@ def _snippet(value: Any, limit: int = MAX_TOOL_RESULT_CHARS) -> Any:
     return {"truncated": True, "preview": serialized[:limit]}
 
 
+def _model_tool_result(value: Any) -> Any:
+    """Return a complete structured tool result for the next model step.
+
+    Small results are returned unchanged.  Oversized results are replaced by a
+    complete structured envelope with explicit continuation guidance; JSON is
+    never cut in the middle and the legacy ``truncated/preview`` shape is gone.
+    """
+    if value is None:
+        return None
+    try:
+        serialized = json.dumps(value, ensure_ascii=False, default=str)
+    except (TypeError, ValueError):
+        serialized = str(value)
+    if len(serialized) <= MAX_TOOL_RESULT_CHARS:
+        return value
+    keys: list[str] = sorted(value) if isinstance(value, dict) else []
+    hint = (
+        "结果超过单次上下文预算，未内联完整内容；"
+        "请缩小日期范围、减小 limit 或用 offset 分页/详情工具继续读取"
+    )
+    return {
+        "oversized_result": True,
+        "message": hint,
+        "continue_hint": hint,
+        "json_chars": len(serialized),
+        "max_chars": MAX_TOOL_RESULT_CHARS,
+        "result_keys": keys,
+        "result_type": type(value).__name__,
+    }
+
+
 def _tool_record(
     result: Any,
     *,
@@ -300,7 +342,8 @@ def _tool_record(
         "ok": bool(result.ok),
         "args_keys": sorted(args),
         "duration_ms": duration_ms,
-        "result": _snippet(result.result, 600),
+        # UI/stored display summary only; model input uses _model_tool_result.
+        "result": _snippet(result.result, UI_TOOL_RESULT_CHARS),
         "error": str(result.error or "")[:500],
     }
 
@@ -468,6 +511,7 @@ async def run_turn(
     max_steps: int = DEFAULT_MAX_STEPS,
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     profile: str | None = None,
+    now: Any = None,
 ) -> dict[str, Any]:
     """Run one assistant turn with a bounded, read-only tool loop."""
     # Absolute turn deadline (monotonic clock), fixed when the turn starts:
@@ -492,6 +536,9 @@ async def run_turn(
         {"role": "user", "content": text, "created_at": now_iso()},
     )
 
+    # Fixed per-turn date context (computed once at turn start, issue #26).
+    date_context = build_date_context(config.timezone, now=now)
+    date_context_text = format_date_context(date_context)
     steps_limit = max(1, int(max_steps))
 
     def remaining() -> float:
@@ -552,6 +599,7 @@ async def run_turn(
         "owner_id": owner_id,
         "config": config,
         "ai_config": config.ai,
+        "date_context": date_context,
     }
     tools_used: list[dict[str, Any]] = []
     pending_actions: list[dict[str, Any]] = []
@@ -576,7 +624,8 @@ async def run_turn(
             if tool_results
             else "(无)",
             "context": (
-                f"step={step + 1}/{steps_limit}; "
+                f"## 日期上下文（服务端计算，本回合固定）\n{date_context_text}\n\n"
+                f"## 工具与步数\nstep={step + 1}/{steps_limit}; "
                 f"allowed_read_tools={', '.join(allowed_read) or '(无)'}; "
                 f"proposed_write_tools={', '.join(sorted(writable)) or '(无)'}"
             ),
@@ -759,7 +808,7 @@ async def run_turn(
                         "tool": name,
                         "status": tool_result.status,
                         "ok": bool(tool_result.ok),
-                        "result": record["result"],
+                        "result": _model_tool_result(tool_result.result),
                         "error": record["error"],
                     }
                 )

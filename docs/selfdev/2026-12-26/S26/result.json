@@ -1,0 +1,21 @@
+{
+  "task": "S26",
+  "traceId": "run-20261225171433-8db689",
+  "outcome": "success",
+  "turns": 56,
+  "tokens": {
+    "input": 9347305,
+    "output": 161711
+  },
+  "costUsd": 2.828182,
+  "latencyMs": 1792966,
+  "preEstimate": {
+    "source": "rules",
+    "difficulty": 4,
+    "expectedTurns": 63,
+    "expectedCostUsd": 2.1924935000000003,
+    "expectedLatencyMs": 1243176
+  },
+  "verification": "uv sync --all-groups && uv run pytest -q (1146 passed); ruff check/format; mypy src scripts",
+  "accepted": true
+}

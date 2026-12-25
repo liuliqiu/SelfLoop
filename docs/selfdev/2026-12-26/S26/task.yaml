@@ -1,0 +1,36 @@
+id: selfdev-20261226-s26-assistant-date-read-tools
+kind: feature
+difficulty: 4
+input: |
+  在 SelfLoop 实现 GitHub issue #26：给 AI 助手日期上下文、卡片/总结/文件只读工具、周活动总览、去除工具结果 600 字符截断、插件只读工具进入助手循环。最多 100 轮；读必要文件后尽快动手；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $5.0。**测试只用 mock provider/假响应，不发起真实付费 AI 调用。**
+
+  前置：HEAD ba977dc（1133 tests 全绿；#23 工具审计、#24 回合超时、#20 助手已有；#25 reader 尚未实现，因此文档正文读取可按 issue 说明先提供文件元数据/基础文本读取并在总结中说明依赖 #25 的能力）。先读 `src/task_center/services/assistant.py`、`tool_registry.py`、`prompt_registry.py`、`ai_gateway.py`、`services/ai_tool_audit.py`、`services/artifacts.py`、`services/planner.py`/`planner_entries`、`services/planner_summaries/`、`services/captures.py`、`services/runs.py`、`services/requests.py`/`delivery.py`、`storage/models.py`、`config.py` timezone、`tests/unit/test_assistant_service.py`/`test_assistant_tools.py`/`test_assistant_timeout.py`/`test_ai_tool_audit.py`、`tests/api/test_assistant_pages.py`、`docs/assistant.md`、`docs/plugin-dev-guide.md`。
+
+  完整 issue #26 要求（先 `gh issue view 26 -R liuliqiu/SelfLoop --json body` 读原文；要点）：
+  1. **日期上下文**：`run_turn` 每回合开始按 `config.timezone` 计算并在 prompt 提供：当前本地日期时间（含时区）、星期、ISO 周（周一-周日）、本周边界、过去 7 个自然日（含今天）边界；同一回合固定不变。`assistant.chat` 写入相对时间解释规则：本周/上周=本地 ISO 周；最近一周/过去一周=最近 7 自然日（含今天），回答开头写实际起止日期；用户明确日期/周次优先。UTC 日期与本地日期不同时也正确；测试。
+  2. **日期过滤参数**：`get_captures`（occurred_at）、`get_recent_runs`（created_at）及新列表工具统一可选 `start_date`/`end_date`（YYYY-MM-DD，闭区间，按 config.timezone 换算 UTC 查询）；`start_date > end_date` 或非法日期返回结构化参数错误；不再因合法 range 被 schema 拒绝。卡片 entry_date，总结与日期区间有交集纳入，文件 mtime。
+  3. **get_activity_overview(start_date,end_date)**：聚合当前 owner 周计划卡片、周总结/父子总结、捕获、运行、请求、交付、文件；返回实际时区/日期范围、各类别总数、最多 5 个代表项（ID、日期、短摘要、稳定路径/可点击来源路由）、has_more；不返回大段正文/参数/文件内容；只读不调模型；内容有上限，截取时模型明确知道剩余条数。
+  4. **列表+详情工具**：`list_cards(start_date,end_date,tag?,limit,offset)`/`get_card(card_id)`；`list_summaries(start_date,end_date,limit,offset)`/`get_summary(summary_id)`（可读子/父总结）；`list_files(search?,start_date?,end_date?,suffix?,limit,offset)`/`read_file(path,offset?,limit?)`（文件中心同权限范围/允许根/扩展名/大小/owner 检查，不接受范围外 path；正文读取按现有能力实现，支持文本类 md/txt 等及与 #25 共用解析能力时对齐，PDF/HTML 若 #25 未落地可在工具描述/文档注明能力限制但 list_files 必须可用）。所有列表统一 `limit`/`offset`，返回 `items`、`total`、`returned`、`has_more`；详情 owner 隔离；伪造 card_id/summary_id/path 不能跨 owner 读取。
+  5. **去除 600 字符截断**：下一轮模型不再收到由 `_snippet(result.result,600)` 产生的 `{"truncated":true,"preview":...}`；每个列表工具自己限制字段/条目数并返回 total/has_more；详情有 offset/limit 或字符区间继续读取；单次结果控制上下文预算，但预算不足时返回完整结构化 envelope/明确继续参数，不把 JSON 从中间截断；UI 工具展示摘要仍可保留但不能作为模型输入。确保 #23 工具审计仍记录正确（不复制完整结果/参数）。
+  6. **插件只读工具**：`_allowed_read_tools` 包含内核只读 + 当前已加载插件贡献且 `permission=read` 的工具（plugin source 可进入循环）；写工具仍不得直接执行；插件只读工具调用用当前 actor/owner、超时、逐工具审计；测试验证插件只读工具被助手选择执行、写工具不进入白名单。
+  7. 测试：日期上下文（含 UTC/本地跨日边界）、日期过滤边界/时区/非法/倒置、overview 计数/代表项/上限/has_more、三组列表/详情分页/完整内容/owner 隔离、无 600 preview envelope、插件只读工具+写工具拒绝、既有助手页面/审计/超时/工具权限不回归；现有 1133 tests 适配后全绿。新增测试全部 mock provider/假响应。
+  8. 文档：`docs/assistant.md`、插件贡献点文档（docs/plugins.md/plugin-dev-guide.md）更新日期上下文、时间过滤、新工具、分页 envelope、插件只读工具白名单。
+  9. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 5.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

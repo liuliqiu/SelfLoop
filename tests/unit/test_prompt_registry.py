@@ -37,7 +37,7 @@ def test_builtin_prompts_registered() -> None:
 def test_assistant_chat_prompt_renders_and_declares_schema() -> None:
     registry = PromptRegistry()
     prompt = registry.require("assistant.chat")
-    assert prompt.version == 1
+    assert prompt.version == 2
     assert {"message", "history", "tool_results", "context"} <= set(prompt.variables())
     system, user = prompt.render(
         {
@@ -51,6 +51,8 @@ def test_assistant_chat_prompt_renders_and_declares_schema() -> None:
     assert "shell" in system
     assert "不可信" in system
     assert "proposed_actions" in system
+    assert "最近一周" in system and "ISO 周" in system
+    assert "start_date" in system and "get_activity_overview" in system
     assert "我最近有哪些捕获？" in user
     assert "user: 你好" in user
     assert "step=1/3" in user

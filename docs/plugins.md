@@ -117,6 +117,12 @@ def register(self, ctx):
     ctx.register_migration(manifest.version, "initial")
 ```
 
+AI 工具（`register_ai_tool`）与助手（issue #26）：
+
+- 插件贡献的工具带 `permission`（`read` | `write`）、`source=plugin:<id>`；`read` 工具会进入 `/assistant` 的只读工具循环（与内核只读工具一起出现在 `allowed_read_tools`），调用使用当前 actor/owner context、回合超时与逐工具审计（`ai_tool_invocations`）；`write` 工具不会进入直接执行白名单，只能通过写工具建议 + 用户确认路径。
+- 工具 handler 可声明 `_context` 参数接收 `db`/`actor`/`owner_id`/`config` 等；返回结果应自控大小（列表使用 `items/total/returned/has_more` 分页 envelope），助手对超预算结果返回完整结构化 envelope 而不会从 JSON 中间截断。
+- 助手的内置只读工具（内核）：`list_periods`/`get_review`/`get_captures`/`list_requests`/`list_deliveries`/`get_recent_runs`/`get_run_summary`/`get_ai_status`/`list_plugins` + issue #26 新增 `get_activity_overview`/`list_cards`/`get_card`/`list_summaries`/`get_summary`/`list_files`/`read_file`；所有列表工具支持 `start_date`/`end_date`（闭区间本地日期，按 `config.timezone`）与 `limit`/`offset` 分页；详见 [docs/assistant.md](assistant.md)。
+
 约定：
 
 - 重复注册：JobHandler、CLI 命令、ReviewSectionProvider、同 slot 同标题/链接的 UI 条目冲突时记录错误并跳过（不抛异常拖垮插件）；`automation.argv` 由内置 `automation` 插件注册（未发现该插件时内核保留兼容默认 handler，禁用/卸载 automation 时撤销），健康 `ReviewSectionProvider` 由 `garmin` 插件注册；`health-review` 声明 `conflicts_with = ["garmin"]`，当 `garmin` 被发现且启用时由注册表声明式让位（`disabled`，`conflict_reason = "conflict_with:garmin"`，不加载/不注册），仅在 `garmin` 禁用或不存在时加载注册。
@@ -341,7 +347,7 @@ class Plugin:
 
 ## 10. 边界（当前不做）
 
-- 当前三方分类：内核（SPI/运行时/调度/DB/AI Gateway/审计等）；core 仓库随附的一方通用插件（`automation` / `review` / `capture` / `assistant`，默认禁用、由管理员显式启用）；个人/集成插件（`garmin` / `health-review` / `visuals` / `weekly-visuals` / `radar` / `link-proxy`，可启用/禁用/卸载，不影响核心启动）。不存在尚未迁出的个人运行时模块（`scripts/` 下的外部抓取工具仍可独立运行，不由服务核心导入）；
+- 当前三方分类：内核（SPI/运行时/调度/DB/AI Gateway/审计等）；core 仓库随附的一方通用插件（`automation` / `review` / `capture` / `assistant`，默认禁用、由管理员显式启用；`assistant` 的只读工具循环会消费插件贡献的 `permission=read` AI 工具）；个人/集成插件（`garmin` / `health-review` / `visuals` / `weekly-visuals` / `radar` / `link-proxy`，可启用/禁用/卸载，不影响核心启动）。不存在尚未迁出的个人运行时模块（`scripts/` 下的外部抓取工具仍可独立运行，不由服务核心导入）；
 - 不提供 Web 插件安装/上传，不宣称沙箱或权限隔离；插件间协作通过清单 `provides`/`consumes`/`conflicts_with` 声明、事件与公开服务（`consumes` 仅展示/诊断，缺失不阻止加载；硬依赖用 `requires`；owner 表与让位规则见 [ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md)）；
 - 文件中心（内核，非插件）：侧边栏单一「文件中心」入口（`/artifacts` 文件 Tab + `/uploads` 上传 Tab），上传支持文档格式 `.md/.markdown/.txt/.docx/.xlsx/.pptx/.pdf/.csv/.json/.html/.htm/.xml`（Markdown 渲染，其他文本只读预览，二进制仅保存/下载）；
 - `async register` 仅 best-effort 调度，推荐同步注册；复杂初始化应在首次使用或事件回调中完成；
