@@ -12,7 +12,7 @@ SelfLoop 是一个本地优先的任务中心：v0.1.0 已实现「一条 shell 
 
 | 顺序 | 文档 | 内容 | 主要读者 |
 | --- | --- | --- | --- |
-| 0 | [flows.md](flows.md) | 主线一句话 + Mermaid 全景图；六条流程（启动与插件加载 / 周期与上卷 / 捕获→证据→周复盘 / 请求与投递 / AI Gateway 与工作流 / 定时 Job）的触发者、入口、service、表、插件、失败降级；3 张时序图；场景 → 贡献点决策表；流程术语 ↔ 代码符号对照表 | 用户、插件开发者、架构 |
+| 0 | [flows.md](flows.md) | 主线一句话 + Mermaid 全景图；六条流程（启动与插件加载 / 周期与上卷 / 捕获→证据→周复盘 / 请求与投递 / AI Gateway 与工作流 / 定时 Job）的触发者、入口、service、表、插件、失败降级；三页签周期中心 / 多轮复盘对话 / 材料层级与逐次链接点击 / Markdown 定稿与下一步候选幂等 / 复盘理念设置 / 3 张时序图；场景 → 贡献点决策表；流程术语 ↔ 代码符号对照表 | 用户、插件开发者、架构 |
 | 0 | [plugin-dev-guide.md](plugin-dev-guide.md) | 插件开发者路径（flows → plugins → ADR-002 → template）；从模板到上线、清单字段现状、`config_schema`/`ctx.config`/`settings_section`、钩子对照表、降级与协作约定、测试示例 | 插件开发者 |
 | 0 | [plugins.md](plugins.md) | 插件运行时事实来源：发现/清单/生命周期/贡献点/事件总线/`plugin_migrations`/配置与启停/失败隔离/内置插件与模板 | 插件开发者、架构 |
 | 0 | [ai-gateway.md](ai-gateway.md) | AI Gateway 配置、profile、prompt/tool、审计/预算/限流与 AI 工作流（预备/陪练/上卷/分类/计划/维护/反馈） | 用户、运维、插件开发者 |
@@ -106,6 +106,7 @@ SelfLoop 是一个本地优先的任务中心：v0.1.0 已实现「一条 shell 
 | 技术雷达周报 v2 | ✅ | 文件输入、进展过滤、周期标注、分节、点击反馈、分类分册、内容型抓取 Markdown 链接；见 [16](16-report-generation-v2.md) |
 | Garmin 健康取数脚本 | ✅ | 睡眠/身体电量（7 天窗口切片）/训练状态/HRV 按天 JSON、ISO 周聚合、missing/空数据标记、周总结健康行、历史追加、每周日定时；见 [20](20-garmin-health.md) |
 | Garmin 跑步 FIT 动态 | ✅ | 跑步活动列表、FIT 下载解析、概要/跑步动态/按公里分段、weekly `runs` 聚合、`life/运动` 卡片机器块回写、周总结「本周数据」跑步动态两行；见 [21](21-garmin-runs.md)（当前 613 tests） |
+| 周期复盘对话化（#29） | ✅ | 周期中心收为周计划/复盘/总结三页签（旧 `/periods/calendar`、`/periods/catchup` 仍可达）；周材料覆盖卡片/捕获/文件/运行/逐次 LinkClick 链接（空类别不显示），长周期只读直接子周期已确认总结与缺口去补；多轮对话同一份草稿（卡片/Markdown 双视图同源、切换不调 AI）；结束仅 Markdown 定稿+候选勾选、PlannerEntry 来源幂等建卡；设置→周期「复盘理念」可增删改名排序恢复默认（仅下次新复盘生效、不打断当前）；schema v12 增量迁移（`link_clicks`、`reviews.markdown`、`planner_entries.source`），旧复盘/周总结仍可读 |
 | P2 插件运行时 + 设置中心（#1–#6 已落地） | ✅ | 插件发现/清单/依赖/生命周期/贡献点/事件/`plugin_migrations`/默认禁用+设置页热启停与配置/账号/模型；周期 Period/Review/Capture/Evidence/PlanItem/BoundaryDecision/rollup；U4 请求与投递副本；AI Gateway + AI 工作流；个人插件 garmin/health-review/visuals/radar/automation/review/capture/assistant。流程见 [flows.md](flows.md)，开发者路径见 [plugin-dev-guide.md](plugin-dev-guide.md)，运行时见 [plugins.md](plugins.md)，AI 见 [ai-gateway.md](ai-gateway.md)，ADR 见 [adr/](adr/)（当前 904 tests） |
 
 实现进度以 [09-roadmap.md](09-roadmap.md) 与文档 10 的工作计划为准。README 只做入口介绍，不重复设计细节。

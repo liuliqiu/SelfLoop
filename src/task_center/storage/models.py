@@ -176,6 +176,27 @@ class Link(Base):
     last_clicked_at: Mapped[str | None] = mapped_column(String(40), nullable=True, index=True)
 
 
+class LinkClick(Base):
+    """One per-visit link-proxy click event (issue #29: weekly read links)."""
+
+    __tablename__ = "link_clicks"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40),
+        ForeignKey("users.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+    )
+    link_id: Mapped[str] = mapped_column(
+        String(40),
+        ForeignKey("links.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    clicked_at: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+
+
 class Run(Base):
     __tablename__ = "runs"
 
@@ -238,6 +259,8 @@ class PlannerEntry(Base):
     start_time: Mapped[str | None] = mapped_column(String(5), nullable=True)
     end_time: Mapped[str | None] = mapped_column(String(5), nullable=True)
     content: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Optional provenance (e.g. {"type": "review", "review_id": ..., "candidate_key": ...}).
+    source: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
 
@@ -422,6 +445,8 @@ class Review(Base):
     change_did: Mapped[str] = mapped_column(Text, nullable=False, default="")
     change_self: Mapped[str] = mapped_column(Text, nullable=False, default="")
     next_steps: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    # Authoritative Markdown result of the multi-turn review conversation (issue #29).
+    markdown: Mapped[str] = mapped_column(Text, nullable=False, default="")
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft", index=True)
     ai_meta: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     generated_at: Mapped[str | None] = mapped_column(String(40), nullable=True)

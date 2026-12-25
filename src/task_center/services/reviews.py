@@ -50,6 +50,7 @@ def review_dict(review: Review, *, period: Period | None = None) -> dict[str, An
         "change_did": review.change_did,
         "change_self": review.change_self,
         "next_steps": review.next_steps,
+        "markdown": review.markdown,
         "status": review.status,
         "ai_meta": dict(review.ai_meta or {}),
         "ai_draft": (

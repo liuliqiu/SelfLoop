@@ -182,6 +182,7 @@ def entry_dict(entry: PlannerEntry) -> dict[str, Any]:
         "time_label": time_label(entry),
         "content": entry.content,
         "content_html": render_markdown(entry.content),
+        "source": dict(entry.source or {}),
         "created_at": entry.created_at,
         "updated_at": entry.updated_at,
     }
@@ -231,6 +232,7 @@ async def create_entry(
     start_time: str | None,
     end_time: str | None,
     content: str,
+    source: dict[str, Any] | None = None,
     actor: AuthUser | None = None,
 ) -> dict[str, Any]:
     acting = await access.resolve_actor(db, actor)
@@ -250,6 +252,7 @@ async def create_entry(
         start_time=start,
         end_time=end,
         content=clean_content,
+        source=dict(source or {}),
         created_at=now,
         updated_at=now,
     )
@@ -347,6 +350,25 @@ async def list_week_entries(
             .order_by(PlannerEntry.entry_date, PlannerEntry.created_at)
         )
         return list(result.scalars())
+
+
+async def list_entries_between(
+    db: Database,
+    *,
+    owner_id: str,
+    start_date: date,
+    end_date: date,
+) -> list[dict[str, Any]]:
+    """List one owner's planner cards inside an inclusive date range."""
+    async with db.session() as session:
+        result = await session.execute(
+            select(PlannerEntry)
+            .where(PlannerEntry.owner_id == owner_id)
+            .where(PlannerEntry.entry_date >= start_date.isoformat())
+            .where(PlannerEntry.entry_date <= end_date.isoformat())
+            .order_by(PlannerEntry.entry_date, PlannerEntry.created_at)
+        )
+        return [entry_dict(entry) for entry in result.scalars()]
 
 
 async def tag_options(
