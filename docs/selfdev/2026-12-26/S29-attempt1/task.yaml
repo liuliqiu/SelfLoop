@@ -1,0 +1,39 @@
+id: selfdev-20261226-s29-period-review-redesign
+kind: feature
+difficulty: 5
+input: |
+  在 SelfLoop 实现 GitHub issue #29：重做周期复盘（三页导航、材料、多轮 AI 对话+同一草稿、双视图、Markdown 定稿、复盘理念设置、下一步卡片幂等）。最多 100 轮；读必要文件后尽快动手；**必须先 `gh issue view 29 -R liuliqiu/SelfLoop --json body` 读完整原文与验收清单**；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $7.0。**测试只用 mock provider/假响应，不发起真实付费 AI 调用。**
+
+  前置：HEAD 0c39643（1146 tests 全绿；#26 已给助手日期上下文/只读工具；#13 已拆分 services/periods、reviews、ai_workflows/planner_summaries；现有周期页 /periods、/periods/review?、/periods/calendar、/periods/catchup、/periods/summaries、period_tabs.html、period_review.html；Review 旧六字段与 ai_meta 草稿；planner 卡片 PlannerEntry；links 仅聚合点击计数；设置 review 插件有 /settings/periods 周期 Tab；AIGateway/prompt_registry/mock provider；owner 读写/只读空间与 CSRF 已有）。先读相关源码/模板/测试（限定 path）。
+
+  需求要点（以 issue #29 原文验收为准）：
+  1. **三页导航**：周期中心顶部只留「周计划 / 复盘 / 总结」三个页签（收掉时间线/补课独立入口；补课作为复盘列表的待复盘筛选/入口）；本周期/时间线/补课功能保留；旧 `/periods/calendar`、`/periods/catchup` 仍可达不死链；复盘支持切换周/月/季/年/多年，本周期直接当前周复盘；总结显示所选周期已确认复盘 Markdown，可切周期；周计划卡片交互不重做。
+  2. **材料**：
+     - 周复盘材料汇总当前周实际存在的类别：周计划卡片 PlannerEntry、捕获、文件、运行、**读过的链接**（需新增逐次点击事件表/记录 link/owner/clicked_at，通过 link-proxy 访问跳转时写入；按当前周筛选事件，不能拿 last_clicked_at 猜；无本周点击事件不显示该类别）。只显示有内容类别（无 0 条）；每条至少时间/来源/标题或摘要+可回原对象链接。
+     - 月/季/年/多年复盘：只读直接子周期已确认的总结；未确认不进入；缺期列出缺哪一期并给「去补这一期复盘」入口；绝不回头拉子周期原始卡片/捕获/文件/运行。
+  3. **多轮对话 + 同一草稿**：进入复盘不再先看六个空字段；左材料、右围绕当前周期讨论+「当前复盘草稿」。首次进入 AI 依据材料给当前草稿；用户发言（补事实/纠正/追问依据/补材料）后 AI 带当前材料+已有草稿+本次对话上下文回复并更新同一份草稿（不是孤立聊天）；对话中补的材料立即进入材料列表与 AI 上下文，不需先维护证据表；用户明确说法保留不静默改写；默认理念六方面：意图/输入/输出/做成了什么/自身改变/下一步（以 issue 原文为准）；每个事实判断有来源，缺料给具体问题与「现在补充 / 下周期加强」；仅当前周期一份进行中复盘对话/草稿，不新增跨天暂停/多版本/未决池；所有 AI 调用经 AIGateway，mock 测试；
+  4. **双视图与定稿**：卡片/Markdown 视图任意切换，默认卡片；两种视图正文/来源一致，切换不调 AI 不改草稿，每次对话更新后两边更新；点「结束复盘」后只保留 Markdown 定稿（无视图切换），内容与草稿 Markdown 视图一致；可继续讨论或确认；确认后保存唯一权威 Markdown；总结页显示该 Markdown、源文可查；不复用旧生成/采纳双轨；旧已确认复盘/总结数据不丢至少仍可读原内容。
+  5. **复盘理念设置**：设置→周期增加复盘理念（默认六方面，可增删/改名/排序/恢复默认）；保存后下一次新开始复盘生效，当前进行中继续用开始时理念不中断对话；设置保存不往对话插消息不触发重写当前草稿；对话区不放「调整理念」按钮；理念是提示/组织方式不是 Review 固定 DB 列；自定义项标题也能进新草稿与 Markdown 定稿。
+  6. **下一步/结束确认**：结束时从当前草稿「下一步」生成可勾选候选卡片；确认后只把勾选项写入下一周期周计划（复用 PlannerEntry/周计划卡片，不新增任务对象）；候选/创建后卡片带来源（这份复盘及其下一步）；卡片进入周计划后可改日期/标签/内容；重复确认/提交不重复建卡（幂等）；「下周期加强」项也保留并进入候选/提醒，不是瞬时 toast；卡片与 Markdown 都从同一状态渲染不各存一份。
+  7. **权限/兼容**：所有新查询/写入保持 owner_id 读写/只读空间与 CSRF；管理员设置不越权写空间；旧已确认 Review/总结数据可读；旧 URL 不死链；新表/迁移按现有 schema 迁移机制递增并测试。
+  8. **测试**（新增/适配，全部 mock AI）：三页签与旧 URL、材料选择（周类别/链接逐次事件/长周期只读直接子周期已确认/缺口/绝不原始材料）、多轮上下文+补材料+草稿更新、双视图一致性（切换不调 AI）、Markdown-only 结束/确认、设置理念保存生效边界与当前不打断、下一步候选勾选/幂等创建/来源/可编辑/下周期加强保留、owner 隔离/只读/CSRF、旧数据兼容；现有 1146 tests 适配后全绿。
+  9. 文档：docs 相关周期/review/architecture/README 更新（新流程、事件日志、设置、迁移）。
+  10. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 7.0
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

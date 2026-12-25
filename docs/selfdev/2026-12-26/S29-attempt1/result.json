@@ -1,0 +1,1 @@
+{"task":"S29","traceId":"run-20261225174947-ae5c99","outcome":"failed","turns":100,"costUsd":6.883189,"latencyMs":2467786,"accepted":false,"note":"turns-exhausted; 3 new tests failing + docs/UI gaps; completed in S29b run-20261225183605-4a22d9"}
