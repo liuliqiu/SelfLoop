@@ -1,6 +1,6 @@
 # 一方内置插件：自动化领域（scripts / tasks / runs / schedules）。
-# 默认禁用；禁用/卸载后核心仍可启动，脚本/任务/运行页面与 API 返回 404，
-# 导航不显示脚本/任务/运行入口，调度器对 automation 定时安全报错不崩溃。
+# 默认禁用；禁用/卸载后核心仍可启动，自动化页面（/automation 与旧 /scripts /tasks /runs）与 API 返回 404，
+# 导航不显示自动化入口，调度器对 automation 定时安全报错不崩溃。
 # 进程内插件是受信任代码；capabilities 仅用于展示/审计，不是沙箱。
 [plugin]
 id = "automation"
@@ -11,7 +11,7 @@ description = "脚本、任务、运行记录与调度的服务入口/API/页面
 entrypoint = "plugin.py:Plugin"
 enabled = false
 requires = []
-provides = ["job_handler:automation.argv", "api:scripts", "api:tasks", "api:runs", "nav:tasks"]
+provides = ["job_handler:automation.argv", "api:scripts", "api:tasks", "api:runs", "nav:automation"]
 consumes = []
 conflicts_with = []
 

@@ -156,7 +156,7 @@ async def test_disabled_personal_plugins_core_pages_404_nav_hidden(config) -> No
                 assert "/links" not in nav
                 assert "最新结果" not in (await client.get("/")).text
                 assert "可视化" not in (await client.get("/tasks")).text
-                assert "/tasks" in nav
+                assert "/automation" in nav
                 assert "/periods" in nav
     finally:
         cli._invalidate_plugin_cli_cache()

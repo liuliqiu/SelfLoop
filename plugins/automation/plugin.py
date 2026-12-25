@@ -3,9 +3,10 @@
 Contributes through the P2A plugin runtime:
 
 * JSON API router: ``/api/v1/scripts/*``, ``/api/v1/tasks/*``, ``/api/v1/runs/*``;
-* server-rendered pages: ``/scripts*``, ``/tasks*``, ``/runs*`` and the dashboard;
+* server-rendered pages: ``/automation`` (scripts/tasks/runs tabs), legacy
+  ``/scripts*``, ``/tasks*``, ``/runs*`` and the dashboard;
 * the ``automation.argv`` JobHandler used by Task cron schedules;
-* navigation UI slot entries (脚本 / 任务 / 运行记录).
+* a single navigation UI slot entry (自动化 → ``/automation``).
 
 Services remain in ``task_center.services.{scripts,tasks,runs,schedules}`` and
 are imported by the plugin; the kernel app/routes never register these paths
@@ -56,9 +57,7 @@ class Plugin:
         self.pages = pages_module.create_router(templates)
         ctx.register_api_router(self.pages)
 
-        ctx.register_ui_slot("nav", {"title": "脚本", "href": "/scripts"})
-        ctx.register_ui_slot("nav", {"title": "任务", "href": "/tasks"})
-        ctx.register_ui_slot("nav", {"title": "运行记录", "href": "/runs"})
+        ctx.register_ui_slot("nav", {"title": "自动化", "href": "/automation"})
 
     def unload(self) -> None:
         self.router = None

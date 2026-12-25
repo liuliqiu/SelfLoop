@@ -230,6 +230,7 @@ async def list_runs(
     script_id: str | None = None,
     task_id: str | None = None,
     status: str | None = None,
+    query: str | None = None,
     limit: int = 50,
     offset: int = 0,
     actor: AuthUser | None = None,
@@ -247,6 +248,12 @@ async def list_runs(
         filters.append(Run.task_id == task_id)
     if status:
         filters.append(Run.status == status)
+    text = (query or "").strip()
+    if text:
+        like = f"%{text}%"
+        filters.append(
+            Run.script_name.ilike(like) | Run.task_name.ilike(like) | Run.summary_text.ilike(like)
+        )
     async with db.session() as session:
         total_result = await session.execute(select(func.count()).select_from(Run).where(*filters))
         total = int(total_result.scalar_one())

@@ -35,7 +35,7 @@ flowchart LR
         LP["link-proxy：/links /l/{id} /api/v1/links"]
         VS["visuals：/visuals /visuals/render /visuals/image/{path}"]
         WV["weekly-visuals：/visuals/weekly /visuals/refresh（requires visuals）"]
-        AT["automation：/ /scripts /tasks /runs + automation.argv"]
+        AT["automation：/ /automation(脚本/任务/运行) + automation.argv"]
     end
 
     PR --> PL2
@@ -338,9 +338,9 @@ sequenceDiagram
 
 ## 6. 定时 / Job（Scheduler + JobHandler）
 
-**触发者**：`self-loop serve` 运行中的进程内调度器（`scheduler.enabled=true`，默认 tick 5 秒、`batch_size=50`、`missed_grace_seconds=60`）；`automation` 插件负责脚本/任务/运行入口，Task 定时写入 `task_schedules`。
+**触发者**：`self-loop serve` 运行中的进程内调度器（`scheduler.enabled=true`，默认 tick 5 秒、`batch_size=50`、`missed_grace_seconds=60`）；`automation` 插件负责脚本/任务/运行入口（统一页面 `/automation`），Task 定时写入 `task_schedules`。
 **入口**：
-- 页面/API（`automation` 插件）：`/`（仪表盘）、`/scripts*`、`/tasks*`、`/runs*`；`/api/v1/scripts*`、`/api/v1/tasks*`、`/api/v1/runs*`、`POST /api/v1/commands/parse`；
+- 页面/API（`automation` 插件）：`/`（仪表盘）、`/automation`（页内脚本/任务/运行三 Tab）及兼容旧路由 `/scripts*`、`/tasks*`、`/runs*`；`/api/v1/scripts*`、`/api/v1/tasks*`、`/api/v1/runs*`、`POST /api/v1/commands/parse`；
 - 调度器内部：`SchedulerManager`（`src/task_center/scheduler/manager.py`）定时 tick；`task_center.jobs.JobHandlerRegistry`；`schedules.claim_due/advance_missed/record_success/record_error/disable_with_error/record_scheduled_success`；
 - 插件贡献：`ctx.register_job_handler(handler_id, handler)`（内置 `automation.argv` 由 `automation` 插件注册；`capture.poll` 由 `capture` 插件注册，当前为占位返回 `skipped`）。
 
@@ -357,7 +357,7 @@ sequenceDiagram
 
 **涉及插件**：`automation`（注册 `automation.argv`、页面/API/导航；禁用/卸载时其声明的 job handler 被内核移除，调度器遇到引用它的 schedule 会因未知 handler 停用并记录，不崩溃）；`capture`（注册 `capture.poll` 占位 handler；禁用/卸载后撤销；当前内核不会自动为 `capture.poll` 创建定时任务，尚无内置来源轮询实现）；插件自定义 handler 只需 `ctx.register_job_handler` 并在 `task_schedules` 中有对应触发（当前无 `handler_id` 列，schedule 对象可暴露 `handler_id` 属性；数据库 schema 未改）。
 
-**失败降级**：调度器 tick 内逐条隔离；单条异常/禁用不改写其它调度；`scheduler.enabled=false` 时调度器不启动（手动运行/页面仍可用，`automation` 插件提供）；`automation` 插件禁用时核心启动、登录、其它插件正常，`/scripts*` `/tasks*` `/runs*` 404、导航消失。
+**失败降级**：调度器 tick 内逐条隔离；单条异常/禁用不改写其它调度；`scheduler.enabled=false` 时调度器不启动（手动运行/页面仍可用，`automation` 插件提供）；`automation` 插件禁用时核心启动、登录、其它插件正常，`/automation`、`/scripts*` `/tasks*` `/runs*` 404、导航消失。
 
 ---
 
@@ -400,4 +400,4 @@ sequenceDiagram
 | 插件迁移 PluginMigration | `PluginMigration`（表 `plugin_migrations`：主键 `plugin_id+version`、`applied_at/note`） | `PluginRuntime.declare_migration/apply_migrations`、`PluginContext.register_migration` | 启动 lifespan 自动执行；`self-loop plugin info <id>` 查看 |
 | 插件状态 PluginsState | 文件 `<data_dir>/plugins-state.json`（`plugins` 布尔、`configs` 配置） | `plugins.set_plugin_enabled/set_plugins_enabled/set_plugin_config`、`config.read_plugin_state/read_plugin_configs`、`plugin_runtime.PluginRuntime.enable_plugin/disable_plugin/apply_plugin_config` | 页面：`/settings/plugins*`、`/settings/config*`；CLI：`self-loop plugin list|info|enable|disable` |
 | AI 调用与建议 | 表 `ai_invocations`、`ai_suggestions`、`ai_feedback`；配置 `<data_dir>/ai-config.json` | `AIGateway.invoke/status`、`ai_gateway.list_ai_invocations/delete_ai_invocations/ai_status`、`ai_workflows.*`（见 §5） | 页面：`/ai/audit`、`/assistant`、`/settings/models*`；API：`/api/v1/ai/*`、`/api/v1/periods|reviews|captures/*/ai/*`；CLI：`self-loop ai status|prompts|tools|invocations|purge` |
-| 定时 Job | `TaskSchedule`（表 `task_schedules`）、`JobHandler` 注册表、`JobResult` | `SchedulerManager.tick/handle_run_finished`、`schedules.list_due/claim_due/advance_missed/record_success/record_error/disable_with_error/record_scheduled_success`、`jobs.register_job_handler/get_job_handler/handler_id_for_schedule`、`automation_jobs.AutomationArgvJobHandler` | 页面：`/`、`/scripts*`、`/tasks*`、`/runs*`；API：`/api/v1/scripts|tasks|runs*`；调度仅在 `self-loop serve` 运行时生效 |
+| 定时 Job | `TaskSchedule`（表 `task_schedules`）、`JobHandler` 注册表、`JobResult` | `SchedulerManager.tick/handle_run_finished`、`schedules.list_due/claim_due/advance_missed/record_success/record_error/disable_with_error/record_scheduled_success`、`jobs.register_job_handler/get_job_handler/handler_id_for_schedule`、`automation_jobs.AutomationArgvJobHandler` | 页面：`/`、`/automation`（含旧 `/scripts*` `/tasks*` `/runs*`）；API：`/api/v1/scripts|tasks|runs*`；调度仅在 `self-loop serve` 运行时生效 |

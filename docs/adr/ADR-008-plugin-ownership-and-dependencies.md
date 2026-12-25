@@ -42,7 +42,7 @@ conflicts_with = ["other-plugin-id"]   # kebab-case 插件 id 列表，非空、
 | --- | --- | --- |
 | `garmin` | `review_section:garmin.health`、`cli:health` | 健康区块与 `health` CLI 的唯一 owner |
 | `health-review` | `review_section:garmin.health`（`conflicts_with = ["garmin"]`） | 旧布局/独立安装的 fallback；`garmin` 启用时声明式让位 |
-| `automation` | `job_handler:automation.argv`、`api:scripts`、`api:tasks`、`api:runs`、`nav:tasks` | 脚本/任务/运行领域入口与 `automation.argv` |
+| `automation` | `job_handler:automation.argv`、`api:scripts`、`api:tasks`、`api:runs`、`nav:automation` | 脚本/任务/运行领域入口与 `automation.argv`（issue #27 合并为单一 nav） |
 | `review` | `settings_tab:periods`、`nav:periods`、`api:planner`、`api:summaries`、`cli:periods` | 周期中心页面/设置 Tab/CLI |
 | `capture` | `job_handler:capture.poll`、`api:capture` | 收件箱页面（作为智能体页组第四 Tab「收件箱」，不注册独立 `nav` slot）与占位 JobHandler |
 | `assistant` | `api:assistant`、`nav:assistant` | 助手页面/nav |
