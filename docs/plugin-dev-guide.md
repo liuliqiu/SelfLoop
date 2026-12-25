@@ -31,9 +31,9 @@
 | 4. 请求与投递 | 主要订阅事件：`request.created`、`request.status_changed`、`request.delivered`、`delivery.created`；页面/API 由内核提供 | `/agents`、`/requests`、`/deliveries`；`services.requests`、`services.delivery` | `plugins/example/plugin.py`（订阅 `request.created` 示例） | `tests/unit/test_delivery.py`、`tests/unit/test_plugin_runtime.py`（requests 事件）、`tests/api/test_collab_api.py` |
 | 5. AI Gateway 与 AI 工作流 | `register_ai_tool`（`ToolRegistry`）、`register_prompt`（`PromptRegistry`）；页面/审计由 `assistant` 插件与内核提供 | AI Gateway `invoke` 使用插件工具/提示词；`/ai/audit` 展示审计与反馈 | `plugins/assistant/plugin.py`（`/assistant`、`/ai/audit`、`/api/v1/plugins/assistant/info`）；工具/prompt 贡献示例见 `tests/api/test_ai_api.py` | `tests/api/test_ai_api.py`、`tests/unit/test_ai_gateway.py`、`tests/unit/test_prompt_registry.py`、`tests/unit/test_tool_registry.py` |
 | 6. 定时 / Job | `register_job_handler`；导航/页面/API 由 `automation` 提供 | `SchedulerManager.tick` 按 `handler_id_for_schedule` 调用 handler；结果按 `JobResult.status` 记录/跳过/停用 | `plugins/automation/plugin.py`（`automation.argv`）、`plugins/capture/plugin.py`（`capture.poll` 占位返回 `skipped`） | `tests/unit/test_job_handlers.py`、`tests/unit/test_scheduler.py`、`tests/unit/test_plugin_runtime.py` |
-| 个人/集成页面（Garmin/可视化/周可视化/技术雷达/链接代理） | `APIRouter`/`APIRoute`、`CLICommand`（Typer 子命令组）、`UISlot("nav")`、`ReviewSectionProvider` | `/visuals`（通用 JSON 渲染）、`/visuals/weekly` + `/visuals/refresh`（`weekly-visuals`，`requires=["visuals"]`）、`/results`、`/links` `/l/{id}` `/api/v1/links`、`health` / `radar`（兼容 `tech-radar`）CLI | `plugins/garmin/`、`plugins/visuals/`、`plugins/weekly-visuals/`、`plugins/radar/`、`plugins/link-proxy/` | `tests/unit/test_personal_plugins.py`、`tests/unit/test_link_proxy_plugin.py`、`tests/api/test_visuals_pages.py`、`tests/api/test_visuals_generic_pages.py`、`tests/unit/test_visual_render.py`、`tests/unit/test_garmin_health.py`、`tests/unit/test_garmin_runs.py` |
+| 个人/集成页面（Garmin/可视化/周可视化/技术雷达/链接代理/文档阅读） | `APIRouter`/`APIRoute`、`CLICommand`（Typer 子命令组）、`UISlot("nav")`、`ReviewSectionProvider`、`artifact opener` | `/visuals`（通用 JSON 渲染）、`/visuals/weekly` + `/visuals/refresh`（`weekly-visuals`，`requires=["visuals"]`）、`/results`、`/links` `/l/{id}` `/api/v1/links`、`health` / `radar`（兼容 `tech-radar`）CLI、`/reader*`（`reader`，无 `nav`） | `plugins/garmin/`、`plugins/visuals/`、`plugins/weekly-visuals/`、`plugins/radar/`、`plugins/link-proxy/`、`plugins/reader/` | `tests/unit/test_personal_plugins.py`、`tests/unit/test_link_proxy_plugin.py`、`tests/api/test_visuals_pages.py`、`tests/api/test_visuals_generic_pages.py`、`tests/unit/test_visual_render.py`、`tests/unit/test_garmin_health.py`、`tests/unit/test_garmin_runs.py`、`tests/api/test_reader_plugin.py`、`tests/unit/test_artifact_openers.py`、`tests/unit/test_reader_renderers.py` |
 
-> 说明：内置 `review`/`capture`/`assistant`/`automation` 是「一方通用插件」，个人/集成插件是 `garmin`/`health-review`/`visuals`/`weekly-visuals`/`radar`/`link-proxy`（`weekly-visuals` 是 `visuals` 的消费者插件，`requires=["visuals"]`，演示插件依赖与复用通用内核服务 `services.visual_render`/`weekly_visuals`）；领域服务（`services/periods.py` 等）仍在内核中，插件主要贡献入口（页面/API/CLI/导航/设置 Tab/区块/JobHandler）。新插件应优先只调用这些公开 service，不直接写 SQL。
+> 说明：内置 `review`/`capture`/`assistant`/`automation` 是「一方通用插件」，个人/集成插件是 `garmin`/`health-review`/`visuals`/`weekly-visuals`/`radar`/`link-proxy`/`reader`（`weekly-visuals` 是 `visuals` 的消费者插件，`requires=["visuals"]`，演示插件依赖与复用通用内核服务 `services.visual_render`/`weekly_visuals`；`reader` 演示通用 `artifact_opener` 贡献点与插件自管表幂等初始化）；领域服务（`services/periods.py` 等）仍在内核中，插件主要贡献入口（页面/API/CLI/导航/设置 Tab/区块/JobHandler/文件 opener）。新插件应优先只调用这些公开 service，不直接写 SQL。
 
 ## 2. 从模板到上线
 
@@ -181,7 +181,7 @@ uv run self-loop my-cli                     # 若沿用示例命令名，验证�
 - 编写/运行测试时可参考：
   - 运行时/贡献/事件/迁移：`tests/unit/test_plugin_runtime.py`；
   - 清单发现/依赖/启停优先级：`tests/unit/test_plugins.py`；
-  - 内置插件：`tests/unit/test_review_plugins.py`（review/capture/assistant）、`tests/unit/test_personal_plugins.py`（garmin/health-review/visuals/weekly-visuals/radar/link-proxy）、`tests/unit/test_link_proxy_plugin.py`（link-proxy 独立性与热启停）；
+  - 内置插件：`tests/unit/test_review_plugins.py`（review/capture/assistant）、`tests/unit/test_personal_plugins.py`（garmin/health-review/visuals/weekly-visuals/radar/link-proxy）、`tests/unit/test_link_proxy_plugin.py`（link-proxy 独立性与热启停）、`tests/api/test_reader_plugin.py` + `tests/unit/test_artifact_openers.py` + `tests/unit/test_reader_renderers.py`（reader 与通用 artifact opener）；
   - 设置页热启停/配置/导航：`tests/api/test_settings_plugins.py`、`tests/api/test_settings_config.py`、`tests/api/test_settings_pages.py`、`tests/api/test_navigation.py`；
   - AI 工具/prompt 贡献：`tests/api/test_ai_api.py`。
 - 仓库级检查：`uv run pytest -q`、`uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy src scripts`。`tests/unit/test_repo_hygiene.py` 会检查模板可复制、README/文档链接存在等。
@@ -225,7 +225,39 @@ default = "fast"
 - **`restart_required`**：只作提示徽标；保存总会尝试热重载，但若插件在 `register` 时建立了进程级资源（如数据库连接/外部工具句柄），请提示管理员重启。
 - 全局配置：`ctx.app_config` 是完整 `Config`（只读使用，不要修改），`ctx.db`/`ctx.database` 在 lifespan 打开数据库后可用（`create_app` 返回时可能为 `None`；CLI `plugin list/info` 上下文同理）。
 
-### 2.7 设置 Tab（`settings_section`）
+### 2.7 文件中心 opener（`artifact_opener`）与插件自管表
+
+如果插件想为文件中心的单个文件提供操作入口（如「阅读」「编辑」「预览」），使用通用 `artifact_opener` 贡献点（不要把入口写进内核模板，内核也不认识任何具体插件 id）：
+
+```python
+from urllib.parse import quote
+
+
+class Plugin:
+    def register(self, ctx):
+        def _url_builder(artifact: dict) -> str:
+            # artifact 含 path/name/suffix/relative 等；必须返回站内绝对路径
+            return "/my-open?path=" + quote(str(artifact.get("path") or ""), safe="")
+
+        ctx.register_artifact_opener(
+            {
+                "title": "打开",  # 按钮文字（非空）
+                "suffixes": [".md", ".txt"],  # 大小写不敏感，自动补前导点并去重
+                "url_builder": _url_builder,  # 必填，可调用；返回 / 开头、非 //、不含 \ 或控制字符
+            }
+        )
+```
+
+契约与边界（详见 [docs/plugins.md §4](plugins.md#4-plugincontext-与贡献点)）：
+
+- `plugin_id` 由运行时注入并记录所有权，插件不能伪造；禁用/卸载时 opener 随其它贡献点自动撤销（`runtime.artifact_openers()` / `artifact_opener_entries(artifact, kind=...)` 只返回已加载插件）。
+- 文件中心 `/artifacts` 只对普通文件（目录不显示）且后缀匹配时渲染按钮；`/artifacts/view` 详情页同样渲染；原有上传/列表/预览/下载不变。
+- opener 只负责生成入口 URL；插件路由必须复用内核文件中心访问范围（`task_center.services.artifacts.readable_roots` + `read_artifact_bytes`，与 `/artifacts` 相同的 owner/realpath/后缀/大小检查），不能直接接受任意文件系统路径。
+- 参考实现：`plugins/reader/plugin.py`（`/reader?path=...`，无 `nav` slot）与测试 `tests/unit/test_artifact_openers.py`、`tests/api/test_reader_plugin.py`。
+
+**插件自管表幂等初始化提示**：`ctx.register_migration(version, note)` / `ctx.migrations.register(...)` 只登记版本号到 `plugin_migrations`，**不执行建表 SQL**。如果插件需要自己的表（如 `reader` 的 `reader_documents`/`reader_blocks`/`reader_notes`/`reader_messages`），请在首次使用（或路由处理）时自行执行幂等 DDL（`CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`），并可使用一个进程内/模块级标记避免重复执行；不要修改内核 `SCHEMA_VERSION`，也不要假设 `plugin_migrations` 会帮你建表。禁用/卸载时保留插件表与数据（原文件不删除、笔记可重新启用后读取）。
+
+### 2.8 设置 Tab（`settings_section`）
 
 插件贡献管理员设置页 Tab 的方式：
 
@@ -255,6 +287,7 @@ ctx.register_api_router(my_settings_router)
 | `register_api_route(path, endpoint, methods=("GET",), name=None)` | 单个 JSON/页面路由 | `app.add_api_route`；`endpoint` 可为 async；卸载移除；无 app 时为空操作；重复路径可被既有路由遮蔽/冲突需自测 | `tests/unit/test_plugin_runtime.py`、`tests/api/test_ai_api.py`、`tests/api/test_settings_config.py`、`tests/unit/test_personal_plugins.py` |
 | `register_cli_command(name, callback, help="")` | CLI 入口（`self-loop <name>`，别名 `task-center`） | 接受普通可调用对象或 `typer.Typer` 子命令组；`name` 只能字母数字/`-`/`_`；重名冲突跳过；禁用/卸载后命令消失；CLI 运行时惰性加载启用插件 | `tests/unit/test_plugin_runtime.py`、`tests/unit/test_review_plugins.py`、`tests/unit/test_personal_plugins.py`、`tests/unit/test_ai_api.py`（`ai` CLI 与贡献） |
 | `register_ui_slot(slot, entry)` | 导航 / 设置 Tab / 其他查询型 slot | `"nav"` 条目渲染到 `base.html` 侧边栏（admin 才能看到「设置」入口；非 admin 不可见）；`"settings_section"` 条目作为设置 Tab（`widget: "tab"`）；同 slot 同 `title+href` 冲突跳过；禁用/卸载撤销；其他 slot 可通过 `runtime.ui_slot_entries(slot)` 查询 | `tests/unit/test_plugin_runtime.py`、`tests/api/test_navigation.py`、`tests/api/test_settings_pages.py`、`tests/api/test_settings_plugins.py` |
+| `register_artifact_opener(opener)` | 文件中心列表/详情页的单文件操作入口 | `opener` 含 `title`/`suffixes`/`url_builder`，`plugin_id` 由运行时注入；仅普通文件且后缀匹配时渲染；URL 必须站内 `/` 开头（`//`、`\`、控制字符拒绝）；禁用/卸载撤销；插件路由复用 `services.artifacts` 访问检查；示例见 §2.7 与 `plugins/reader/plugin.py` | `tests/unit/test_artifact_openers.py`、`tests/api/test_reader_plugin.py` |
 | `register_ai_tool(tool)` | AI Gateway 工具调用（§5）与助手只读白名单 | 接受 `ToolDefinition`、映射或带属性的对象；写入 `ToolRegistry`（带 `permission`/`requires_confirmation`/来源 `plugin:<id>`）；写工具默认需确认；重名冲突记录并跳过；禁用/卸载撤销。**助手的 `_allowed_read_tools` 包含内核只读工具 + 当前已加载插件贡献且 `permission=read` 的工具**（写工具即使来自插件也不会进入直接执行白名单）；插件只读工具调用使用当前 actor/owner context、回合超时预算与逐工具 `ai_tool_invocations` 审计（`source` 记录为模型触发来源）；工具 handler 可声明 `_context` 参数接收 `db`/`actor`/`owner_id`/`config` | `tests/api/test_ai_api.py`（`test_plugin_can_contribute_ai_tool_and_prompt`、`test_plugin_ai_tool_conflict_is_isolated`）、`tests/unit/test_assistant_reads.py`（`test_plugin_read_tool_allowed_and_write_tool_rejected`）、`tests/unit/test_tool_registry.py`、`tests/unit/test_ai_gateway.py` |
 | `register_prompt(prompt)` | AI Gateway 提示词（§5） | 接受 `PromptTemplate` 或映射（`id`/`version`/`system`/`user`/`description`/`response_schema`）；同 `id@version` 冲突跳过；禁用/卸载撤销；版本化查询用 `PromptRegistry` | `tests/api/test_ai_api.py`、`tests/unit/test_prompt_registry.py`、`tests/unit/test_ai_gateway.py` |
 | `subscribe_event(event, callback)` / `emit_event(event, payload)` | 请求/投递/插件生命周期联动 | 订阅自动归属插件，卸载自动取消；同步回调直接执行，async 回调有事件循环时 `create_task`、否则 `asyncio.run`；回调异常被捕获并记录在 `EventBus.errors()`，不影响其他订阅者。内核实际发出：`plugin.loaded`、`plugin.unloaded`、`request.created`、`request.status_changed`、`request.delivered`、`delivery.created` | `tests/unit/test_plugin_runtime.py`（事件隔离/取消/requests 事件）、`tests/unit/test_delivery.py`、`plugins/example/plugin.py` |
@@ -271,6 +304,7 @@ ctx.register_api_router(my_settings_router)
 | `CLICommand` | `self-loop <cmd>`（及旧别名 `task-center <cmd>`）不再存在；CLI 重新创建时按当前状态加载（`review` 禁用后 `review`/`metrics`/`verify-week` 消失；`garmin` 禁用后 `health` 消失；`radar` 禁用后 `radar` 与兼容别名 `tech-radar` 消失） |
 | `UISlot("nav")` | 侧边导航不显示该入口（`review` 禁用后不显示「周期」等；设置入口是内核 admin 专属，不受影响） |
 | `UISlot("settings_section")` | 设置页无对应 Tab；`/settings` 仍可访问（核心五个 Tab + 空态/其他插件 Tab）；插件贡献的设置路由 404 |
+| `artifact opener` | 文件中心列表与详情页不再渲染该插件的按钮（示例：`reader` 禁用后「阅读」消失、`/reader*` 404），目录/非匹配后缀本就不显示；文件中心原有上传/列表/预览/下载与其它插件 opener 正常；插件路由若仍被访问返回 404，已有上传文件与插件自管数据保留 |
 | `JobHandler` | 注册表无该 handler；若已有 schedule 指向该 handler，调度器 tick 会记录「未知的 JobHandler」并 `disable_with_error` 停用该调度，不影响其它调度；`plugins-state` / `automation` 声明的 handler 被禁用时内核 fallback 也会移除（`_suppress_disabled_defaults`） |
 | `ReviewSectionProvider` | `collect_review_sections` 不再包含该区块（如禁用 `garmin` 后旧 `/summaries` 周总结仍生成，但「本周数据」无健康/跑步行；`health-review` 在发现 `garmin` 时本就主动让位）；provider 抛异常时记录日志并跳过该 provider |
 | `AITool` / `Prompt` | `PromptRegistry`/`ToolRegistry` 不再含该条目（`self-loop ai prompts|tools` 可见变化）；AI Gateway 其余 prompt/tool 正常；插件只读 AI 工具也不再出现在助手后续回合的工具白名单/`allowed_read_tools` 中 |
@@ -329,6 +363,7 @@ class Plugin:
 - [ ] 页面/路由遵守登录、owner 隔离、CSRF；设置相关页面/路由自行 admin 校验（非 admin 403）。
 - [ ] 插件自己声明的配置没有自动注入 schema `default` 到 `ctx.config`——读取时自行兜底；`config_schema` 类型/`options`/`default` 与读取逻辑一致。
 - [ ] `settings_section` 条目同时注册对应路由；禁用后路由 404 且 Tab 消失（用热启停验证）。
+- [ ] 贡献文件中心入口优先用 `ctx.register_artifact_opener`（不要改内核模板/写死插件 id）；opener 路由复用 `services.artifacts` 访问范围检查，不信任任意 `path`；需要自管表时在首次使用处幂等 `CREATE TABLE IF NOT EXISTS`（`register_migration` 只登记版本不建表）；禁用/卸载不删除用户文件与数据。
 - [ ] 订阅事件回调吞掉/记录自身异常（运行时也会隔离），卸载时 `unload()` 清理自有资源（贡献点自动撤销）。
 - [ ] 测试覆盖：启用、禁用/卸载后降级、失败隔离、配置/迁移/事件（对照 §1/§3 的测试文件）。
 - [ ] 跑全量校验：`uv run pytest -q`、`uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy src scripts`；不在仓库留下临时文件/真实个人数据/密钥。

@@ -40,7 +40,7 @@ SelfLoop 是一个本地优先的任务中心：v0.1.0 已实现「一条 shell 
 | 12 | [12-ai-parser-and-shell-wrapper.md](12-ai-parser-and-shell-wrapper.md) | Bash wrapper 与 AI 解析器插件设计 | 所有人 |
 | 13 | [13-tech-radar.md](13-tech-radar.md) | 独立技术雷达：抓取类型、SSH SOCKS5 代理、文件归档、周报、内容型 AI 摘要、过程文档；`radar.toml` 分类/规则配置 | 所有人 |
 | 14 | [14-v0.2.0-scheduling.md](14-v0.2.0-scheduling.md) | v0.2.0 最小定时：任务级 cron、进程内调度器、schema v2 | 所有人 |
-| 15 | [15-v0.2.1-link-proxy-and-artifacts.md](15-v0.2.1-link-proxy-and-artifacts.md) | v0.2.1 链接代理、点击统计、文件中心查看 | 所有人 |
+| 15 | [15-v0.2.1-link-proxy-and-artifacts.md](15-v0.2.1-link-proxy-and-artifacts.md) | v0.2.1 链接代理、点击统计、文件中心查看；§6.2 文件中心阅读入口与通用 artifact opener SPI（issue #25，reader 插件、PDF.js 4.10.38 Apache-2.0） | 所有人 |
 | 16 | [16-report-generation-v2.md](16-report-generation-v2.md) | 技术雷达周报 v2：文件输入、进展过滤、周期、分节、点击反馈、分类分册、内容型 AI 摘要 | 所有人 |
 | 17 | [17-v0.2.2-reader-mode.md](17-v0.2.2-reader-mode.md) | v0.2.2 安全阅读模式、最新结果页、文档上传 | 所有人 |
 | 18 | [18-v0.4.0-weekly-planner.md](18-v0.4.0-weekly-planner.md) | v0.4.0 周计划、周总结、父总结、追加、AI 汇总、schema v5 | 所有人 |
