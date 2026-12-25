@@ -6,4 +6,8 @@
      href="/requests">请求</a>
   <a class="tab {{ 'active' if agent_active_tab == 'deliveries' else '' }}" data-agent-tab="deliveries"
      href="/deliveries">投递</a>
+  {% if loaded_plugins is defined and 'capture' in loaded_plugins %}
+  <a class="tab {{ 'active' if agent_active_tab == 'capture' else '' }}" data-agent-tab="capture"
+     href="/capture">收件箱</a>
+  {% endif %}
 </nav>

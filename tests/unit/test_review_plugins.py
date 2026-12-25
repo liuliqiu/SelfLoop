@@ -119,7 +119,8 @@ def test_review_capture_assistant_load_and_contribute(tmp_path: Path) -> None:
         assert [entry["href"] for entry in review_nav] == ["/periods"]
         assert review_nav[0]["title"] == "周期"
         assert nav["/periods"] == "review"
-        assert nav["/capture"] == "capture"
+        # capture no longer registers a standalone sidebar nav slot (issue #28).
+        assert "/capture" not in nav
         assert nav["/assistant"] == "assistant"
         assert nav["/tasks"] == "automation"
         settings = {entry["href"]: entry for entry in runtime.ui_slot_entries("settings_section")}
@@ -161,6 +162,13 @@ async def test_capture_and_assistant_routes(tmp_path: Path) -> None:
             assert "新建捕获" in capture.text
             assert "捕获列表" in capture.text
             assert "capture 模型将在 P3 提供" not in capture.text
+            # issue #28: inbox is the 4th tab of the 智能体 group, active here.
+            assert "agent-tabs" in capture.text
+            assert 'data-agent-tab="capture"' in capture.text
+            assert 'class="tab active" data-agent-tab="capture"' in capture.text
+            sidebar = capture.text.split('id="app-sidebar"')[1].split("</aside>")[0]
+            assert 'href="/capture"' not in sidebar
+            assert 'href="/agents"' in sidebar
             info = await client.get("/api/v1/plugins/capture/info")
             assert info.status_code == 200
             assert info.json()["plugin"] == "capture"
@@ -268,6 +276,15 @@ async def test_disabled_capture_and_assistant_core_still_starts(config) -> None:
                 assert (await client.get("/assistant")).status_code == 404
                 for path in ("/", "/tasks", "/planner", "/summaries", "/health"):
                     assert (await client.get(path)).status_code == 200, path
+                # Agent tabs stay visible without the 收件箱 tab.
+                agents = await client.get("/agents")
+                assert agents.status_code == 200
+                assert "agent-tabs" in agents.text
+                assert 'data-agent-tab="capture"' not in agents.text
+                assert (
+                    "收件箱"
+                    not in agents.text.split('class="tabs agent-tabs"')[1].split("</nav>")[0]
+                )
     finally:
         cli._invalidate_plugin_cli_cache()
 

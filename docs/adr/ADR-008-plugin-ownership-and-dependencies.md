@@ -44,7 +44,7 @@ conflicts_with = ["other-plugin-id"]   # kebab-case 插件 id 列表，非空、
 | `health-review` | `review_section:garmin.health`（`conflicts_with = ["garmin"]`） | 旧布局/独立安装的 fallback；`garmin` 启用时声明式让位 |
 | `automation` | `job_handler:automation.argv`、`api:scripts`、`api:tasks`、`api:runs`、`nav:tasks` | 脚本/任务/运行领域入口与 `automation.argv` |
 | `review` | `settings_tab:periods`、`nav:periods`、`api:planner`、`api:summaries`、`cli:periods` | 周期中心页面/设置 Tab/CLI |
-| `capture` | `job_handler:capture.poll`、`api:capture`、`nav:capture` | 收件箱页面与占位 JobHandler |
+| `capture` | `job_handler:capture.poll`、`api:capture` | 收件箱页面（作为智能体页组第四 Tab「收件箱」，不注册独立 `nav` slot）与占位 JobHandler |
 | `assistant` | `api:assistant`、`nav:assistant` | 助手页面/nav |
 | `link-proxy` | `page:links`、`api:links`、`nav:links` | 链接代理页面/跳转/API |
 | `radar` | `page:results`、`cli:radar`、`nav:results` | 结果页与 CLI（兼容别名 `tech-radar`） |

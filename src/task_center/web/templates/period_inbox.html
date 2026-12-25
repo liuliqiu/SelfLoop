@@ -7,6 +7,7 @@
   <a class="btn ghost" href="{{ calendar_href }}">日历</a>
 {% endblock %}
 {% block content %}
+{% include "agent_tabs.html" %}
 {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
 {% if error_query %}<div class="alert error" data-ai-error>{{ error_query }}</div>{% endif %}
 {% if notice %}<div class="alert warn" data-ai-notice>{{ notice }}</div>{% endif %}
@@ -105,7 +106,7 @@
           {% endif %}
         </td>
         <td>
-          {% set linked_period = period_map.get(str((cap.meta or {}).get('period_id') or '')) %}
+          {% set linked_period = period_map.get((cap.meta or {}).get('period_id') or '') %}
           {% if linked_period %}<span class="small">{{ linked_period.kind }} {{ linked_period.key }}</span>{% else %}<span class="muted small">—</span>{% endif %}
           {% if can_write %}
           <form method="post" action="/capture/{{ cap.id }}/link{{ owner_query }}" class="stack" style="margin-top:6px">

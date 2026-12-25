@@ -30,7 +30,7 @@ CORE_NAV_ITEMS: tuple[dict[str, Any], ...] = (
         "href": "/agents",
         "title": "智能体",
         "short": "智能体",
-        "pages": ("agents", "requests", "deliveries"),
+        "pages": ("agents", "requests", "deliveries", "capture"),
         "group": "核心",
     },
     {

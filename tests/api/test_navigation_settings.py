@@ -42,9 +42,11 @@ async def test_settings_nav_admin_lists_core_and_plugin_entries(
     for href in ("/", "/agents", "/artifacts"):
         assert f'data-nav-key="{href}"' in html
         assert f'name="visible:{href}"' in html
-    # Plugin nav entries from enabled plugins (review 周期, capture 收件箱, ...).
-    for href in ("/periods", "/capture", "/scripts", "/tasks", "/runs", "/assistant"):
+    # Plugin nav entries from enabled plugins (review 周期, assistant 助手, ...).
+    for href in ("/periods", "/scripts", "/tasks", "/runs", "/assistant"):
         assert f'data-nav-key="{href}"' in html, href
+    # issue #28: capture no longer has a standalone sidebar nav entry.
+    assert 'data-nav-key="/capture"' not in html
     assert 'data-nav-key="/settings"' in html
     assert "固定显示" in html
     # Plugin group names come from plugin manifests.
@@ -89,7 +91,6 @@ def _all_visible_form(extra: dict[str, str] | None = None) -> dict[str, str]:
         "/agents",
         "/artifacts",
         "/periods",
-        "/capture",
         "/scripts",
         "/tasks",
         "/runs",
