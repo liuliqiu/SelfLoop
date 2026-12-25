@@ -22,7 +22,7 @@ from task_center.config import Config
 from task_center.storage.models import Base, SchemaMeta
 from task_center.timeutil import now_iso
 
-SCHEMA_VERSION = "11"
+SCHEMA_VERSION = "12"
 
 _OWNED_TABLES = ("scripts", "tasks", "task_schedules", "runs")
 _REVIEW_OWNED_TABLES = ("planner_entries", "planner_summaries", "planner_meta", "links")
@@ -99,6 +99,19 @@ CREATE TABLE {name} (
 )
 """
 
+
+def _ensure_v12_columns(conn: Any) -> None:
+    """Add v12 additive columns (review Markdown result, planner card provenance)."""
+    reviews_columns = _table_columns(conn, "reviews")
+    if reviews_columns and "markdown" not in reviews_columns:
+        conn.exec_driver_sql("ALTER TABLE reviews ADD COLUMN markdown TEXT NOT NULL DEFAULT ''")
+    entry_columns = _table_columns(conn, "planner_entries")
+    if entry_columns and "source" not in entry_columns:
+        conn.exec_driver_sql(
+            "ALTER TABLE planner_entries ADD COLUMN source JSON NOT NULL DEFAULT '{}'"
+        )
+
+
 _REVIEW_DDL = {
     "planner_entries": _PLANNER_ENTRIES_DDL,
     "planner_summaries": _PLANNER_SUMMARIES_DDL,
@@ -114,11 +127,15 @@ _REVIEW_INDEX_SQL = (
     "CREATE INDEX IF NOT EXISTS ix_planner_summaries_parent_id ON planner_summaries (parent_id)",
     "CREATE INDEX IF NOT EXISTS ix_links_owner_id ON links (owner_id)",
     "CREATE INDEX IF NOT EXISTS ix_links_last_clicked_at ON links (last_clicked_at)",
+    "CREATE INDEX IF NOT EXISTS ix_link_clicks_owner_id ON link_clicks (owner_id)",
+    "CREATE INDEX IF NOT EXISTS ix_link_clicks_link_id ON link_clicks (link_id)",
+    "CREATE INDEX IF NOT EXISTS ix_link_clicks_clicked_at ON link_clicks (clicked_at)",
 )
 
 _REVIEW_FALLBACK_COLUMNS: dict[str, dict[str, str]] = {
     "planner_entries": {
         "content": "''",
+        "source": "'{}'",
         "created_at": "''",
         "updated_at": "''",
     },
@@ -605,6 +622,7 @@ class Database:
                 await conn.run_sync(_ensure_schedule_success_columns)
                 await conn.run_sync(_migrate_v7_ownership)
                 await conn.run_sync(_migrate_v8_review_ownership)
+                await conn.run_sync(_ensure_v12_columns)
                 await conn.execute(
                     update(SchemaMeta)
                     .where(SchemaMeta.key == "schema_version")
@@ -615,15 +633,19 @@ class Database:
                     .where(SchemaMeta.key == "app_version")
                     .values(value=__version__)
                 )
-            elif version in {"4", "5", "6", "7", "8", "9", "10"}:
+            elif version in {"4", "5", "6", "7", "8", "9", "10", "11"}:
                 # v5 planner tables, v6 auth tables, v7 automation ownership,
                 # v8 review/link/uploads ownership, v9 collaboration tables,
                 # v10 period domain tables (periods/reviews/captures/evidence/
                 # plan_items/boundary_decisions), v11 AI tool invocation audit
-                # table (ai_tool_invocations).  All are additive and created
-                # by metadata.create_all above; old tables remain untouched.
+                # table (ai_tool_invocations), v12 link click events
+                # (link_clicks) + additive columns (reviews.markdown,
+                # planner_entries.source).  Tables are created by
+                # metadata.create_all above; additive columns are applied by
+                # _ensure_v12_columns; old tables remain untouched.
                 await conn.run_sync(_migrate_v7_ownership)
                 await conn.run_sync(_migrate_v8_review_ownership)
+                await conn.run_sync(_ensure_v12_columns)
                 await conn.execute(
                     update(SchemaMeta)
                     .where(SchemaMeta.key == "schema_version")

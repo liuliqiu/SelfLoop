@@ -20,7 +20,16 @@ from pydantic import BaseModel, Field
 
 from task_center.api.deps import get_current_user
 from task_center.api.state import AppState
-from task_center.services import captures, period_migration, periods, reviews, rollup
+from task_center.services import (
+    captures,
+    period_migration,
+    periods,
+    review_chat,
+    review_materials,
+    review_philosophy,
+    reviews,
+    rollup,
+)
 from task_center.services.auth import AuthUser
 
 router = APIRouter(prefix="/api/v1")
@@ -108,6 +117,46 @@ class BoundaryDecisionCreate(BaseModel):
 
 class AdaptRequest(BaseModel):
     apply: bool = False
+
+
+class ReviewMessage(BaseModel):
+    message: str
+
+
+class ReviewSupplement(BaseModel):
+    title: str = ""
+    text: str = ""
+
+
+class ReviewDraftAppend(BaseModel):
+    content: str
+    section_title: str = ""
+
+
+class ReviewGapAction(BaseModel):
+    action: str
+
+
+class ReviewConfirmRequest(BaseModel):
+    selected_keys: list[str] = Field(default_factory=list)
+
+
+class PhilosophyItem(BaseModel):
+    title: str
+
+
+class PhilosophySave(BaseModel):
+    items: list[PhilosophyItem] = Field(default_factory=list)
+
+
+def _gateway_for(request: Request) -> Any:
+    app = state(request)
+    injected = getattr(app, "ai_gateway", None)
+    if injected is not None:
+        return injected
+    from task_center.ai_gateway import AIGateway
+
+    return AIGateway(app.config.ai, db=app.database)
 
 
 def _optional_owner(request: Request) -> str | None:
@@ -540,3 +589,184 @@ async def adapt_legacy(request: Request, payload: AdaptRequest) -> dict[str, obj
         owner_id=_optional_owner(request),
         apply=payload.apply,
     )
+
+
+# ---------------------------------------------------------------------------
+# Issue #29: multi-turn review conversation, materials, philosophy, candidates
+
+
+@router.get("/periods/{period_id}/materials")
+async def get_period_materials(request: Request, period_id: str) -> dict[str, object]:
+    app = state(request)
+    actor = actor_of(request)
+    owner_id = _optional_owner(request) or actor.id
+    period_row = await periods.get_period(app.database, period_id, actor=actor, owner_id=owner_id)
+    period = periods.period_dict(period_row)
+    review = await reviews.get_review_for_period(
+        app.database, period_id, actor=actor, owner_id=owner_id
+    )
+    state_data = review_chat.chat_state(review)
+    extras = list((state_data or {}).get("supplements") or [])
+    materials = await review_materials.collect_materials(
+        app.database,
+        owner_id=owner_id,
+        period=period,
+        config=app.config,
+        extras=extras,
+    )
+    return {"period": period, "materials": materials}
+
+
+@router.post("/periods/{period_id}/review/start")
+async def start_period_review(request: Request, period_id: str) -> dict[str, object]:
+    app = state(request)
+    result = await review_chat.start_or_resume(
+        app.database,
+        period_id,
+        gateway=_gateway_for(request),
+        config=app.config,
+        actor=actor_of(request),
+        owner_id=_optional_owner(request),
+    )
+    return {"review": result["review"], "state": result["state"], "started": result["started"]}
+
+
+@router.post("/periods/{period_id}/review/messages")
+async def post_period_review_message(
+    request: Request, period_id: str, payload: ReviewMessage
+) -> dict[str, object]:
+    app = state(request)
+    return await review_chat.send_message(
+        app.database,
+        period_id,
+        payload.message,
+        gateway=_gateway_for(request),
+        config=app.config,
+        actor=actor_of(request),
+        owner_id=_optional_owner(request),
+    )
+
+
+@router.post("/periods/{period_id}/review/supplements", status_code=201)
+async def post_period_review_supplement(
+    request: Request, period_id: str, payload: ReviewSupplement
+) -> dict[str, object]:
+    app = state(request)
+    return await review_chat.add_supplement(
+        app.database,
+        period_id,
+        title=payload.title,
+        text=payload.text,
+        config=app.config,
+        gateway=_gateway_for(request),
+        actor=actor_of(request),
+        owner_id=_optional_owner(request),
+    )
+
+
+@router.post("/periods/{period_id}/review/draft/append")
+async def post_period_review_draft_append(
+    request: Request, period_id: str, payload: ReviewDraftAppend
+) -> dict[str, object]:
+    app = state(request)
+    return await review_chat.append_to_draft(
+        app.database,
+        period_id,
+        content=payload.content,
+        section_title=payload.section_title,
+        config=app.config,
+        gateway=_gateway_for(request),
+        actor=actor_of(request),
+        owner_id=_optional_owner(request),
+    )
+
+
+@router.post("/periods/{period_id}/review/gaps/{index}")
+async def post_period_review_gap(
+    request: Request, period_id: str, index: int, payload: ReviewGapAction
+) -> dict[str, object]:
+    app = state(request)
+    return await review_chat.resolve_gap(
+        app.database,
+        period_id,
+        index=index,
+        action=payload.action,
+        actor=actor_of(request),
+        owner_id=_optional_owner(request),
+    )
+
+
+@router.post("/periods/{period_id}/review/end")
+async def end_period_review(request: Request, period_id: str) -> dict[str, object]:
+    app = state(request)
+    return await review_chat.end_review(
+        app.database,
+        period_id,
+        config=app.config,
+        gateway=_gateway_for(request),
+        actor=actor_of(request),
+        owner_id=_optional_owner(request),
+    )
+
+
+@router.post("/periods/{period_id}/review/continue")
+async def continue_period_review(request: Request, period_id: str) -> dict[str, object]:
+    app = state(request)
+    return await review_chat.continue_review(
+        app.database, period_id, actor=actor_of(request), owner_id=_optional_owner(request)
+    )
+
+
+@router.post("/periods/{period_id}/review/confirm")
+async def confirm_period_review_with_candidates(
+    request: Request, period_id: str, payload: ReviewConfirmRequest | None = None
+) -> dict[str, object]:
+    app = state(request)
+    keys = list(payload.selected_keys) if payload is not None else []
+    return await review_chat.confirm_review_with_candidates(
+        app.database,
+        period_id,
+        selected_keys=keys,
+        actor=actor_of(request),
+        owner_id=_optional_owner(request),
+    )
+
+
+@router.get("/settings/review-philosophy")
+async def get_review_philosophy(request: Request) -> dict[str, object]:
+    app = state(request)
+    actor = actor_of(request)
+    if not actor.is_admin:
+        from task_center.errors import ForbiddenError
+
+        raise ForbiddenError("仅管理员可访问设置", code="admin_required")
+    return {"items": review_philosophy.read_philosophy(app.config)}
+
+
+@router.put("/settings/review-philosophy")
+@router.post("/settings/review-philosophy")
+async def save_review_philosophy(request: Request, payload: PhilosophySave) -> dict[str, object]:
+    app = state(request)
+    actor = actor_of(request)
+    if not actor.is_admin:
+        from task_center.errors import ForbiddenError
+
+        raise ForbiddenError("仅管理员可访问设置", code="admin_required")
+    from task_center.services import access
+
+    await access.assert_can_write(app.database, actor, actor.id)
+    items = review_philosophy.save_philosophy(
+        app.config, [{"title": item.title} for item in payload.items]
+    )
+    return {"items": items}
+
+
+@router.post("/settings/review-philosophy/reset")
+async def reset_review_philosophy(request: Request) -> dict[str, object]:
+    app = state(request)
+    actor = actor_of(request)
+    if not actor.is_admin:
+        from task_center.errors import ForbiddenError
+
+        raise ForbiddenError("仅管理员可访问设置", code="admin_required")
+    return {"items": review_philosophy.reset_philosophy(app.config)}

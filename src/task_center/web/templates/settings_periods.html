@@ -108,6 +108,38 @@
   {% endif %}
 </section>
 
+<section class="panel" id="philosophy">
+  <div class="panel-head">
+    <h2>复盘理念</h2>
+    <span class="muted small">默认六方面：意图 / 输入 / 输出 / 做成了什么 / 自身改变 / 下一步；保存后下一次新开始复盘生效，当前进行中的复盘继续用开始时那套理念</span>
+  </div>
+  <form method="post" action="/settings/periods/philosophy" class="stack" data-philosophy-form>
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <ol class="plain-list" data-philosophy-list>
+      {% for item in philosophy_items %}
+      <li data-philosophy-item>
+        <input name="titles" value="{{ item.title }}" maxlength="40" aria-label="复盘理念标题">
+        <span class="row" data-philosophy-actions>
+          <button class="btn small ghost" type="button" data-philosophy-move="up" aria-label="上移" title="上移">↑</button>
+          <button class="btn small ghost" type="button" data-philosophy-move="down" aria-label="下移" title="下移">↓</button>
+          <button class="btn small danger ghost" type="button" data-philosophy-remove aria-label="删除这一项">删除</button>
+        </span>
+      </li>
+      {% endfor %}
+    </ol>
+    <div class="row">
+      <button class="btn primary" type="submit">保存复盘理念</button>
+      <button class="btn ghost" type="button" data-philosophy-add>添加一项</button>
+      <span class="muted small">可改名、调整顺序、删减（至少保留一项）；顺序即草稿与 Markdown 的章节顺序</span>
+    </div>
+  </form>
+  <form method="post" action="/settings/periods/philosophy/reset" class="row" style="margin-top:8px">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <button class="btn small ghost" type="submit">恢复默认六方面</button>
+  </form>
+  <p class="muted small">当前默认：{{ default_philosophy|join(' / ') }}。复盘对话页只读展示本次使用的理念，不在对话里调整。</p>
+</section>
+
 <section class="panel" id="rhythm">
   <div class="panel-head">
     <h2>复盘节奏</h2>
@@ -125,4 +157,5 @@
     · 阶段 {{ rhythm_example.stage }}</p>
   <p class="muted small">说明：当前节奏常量固定，不提供配置存储（后续 issue 另做）。</p>
 </section>
+<script src="/static/review_workbench.js" defer></script>
 {% endblock %}

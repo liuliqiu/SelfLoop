@@ -84,7 +84,7 @@
     <thead><tr><th>来源</th><th>状态</th><th>内容</th><th>归属周期</th><th>操作</th></tr></thead>
     <tbody>
     {% for cap in captures %}
-      <tr>
+      <tr id="capture-{{ cap.id }}" data-capture-id="{{ cap.id }}">
         <td><span class="pill" data-capture-source="{{ cap.source }}">{{ source_labels.get(cap.source, cap.source) }}</span></td>
         <td><span class="badge">{{ capture_status_labels.get(cap.status, cap.status) }}</span></td>
         <td>

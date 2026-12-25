@@ -29,6 +29,8 @@ from task_center.services import (
     period_home,
     periods,
     review_cadence,
+    review_chat,
+    review_materials,
     reviews,
     rollup,
 )
@@ -114,12 +116,11 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             "timeline": "/periods/calendar",
             "catchup": "/periods/catchup",
             "planner": "/planner",
-            "summaries": "/summaries",
+            "summaries": "/periods/summaries",
         }
         if tab in tab_targets:
             target = tab_targets[tab]
-            owner_query = _owner_query(owner_id) if tab in ("timeline", "catchup") else ""
-            return RedirectResponse(target + owner_query, status_code=303)
+            return RedirectResponse(target + _owner_query(owner_id), status_code=303)
         state = _state(request)
         actor = get_current_user(request)
         today = local_today(state.config)
@@ -456,10 +457,16 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             "can_write": can_write,
             "home_href": "/periods" + _owner_query(owner_id),
             "calendar_href": "/periods/calendar" + _owner_query(owner_id),
+            "review_href": "/periods/review" + _owner_query(owner_id),
+            "summaries_href": "/periods/summaries" + _owner_query(owner_id),
+            "catchup_filter": request.query_params.get("filter", ""),
             "notice": request.query_params.get("notice", ""),
             "rhythm_error": request.query_params.get("rhythm_error", ""),
             "error": "",
         }
+        # Optional pending-review filter: ?filter=pending keeps only weeks needing action.
+        if context["catchup_filter"] == "pending":
+            context["entries"] = [entry for entry in entries if entry["needs_action"]]
         return templates.TemplateResponse(
             request, "period_catchup.html", _context(request, "periods", **context)
         )
@@ -630,6 +637,211 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         suffix = "?" + urlencode(query_parts) if query_parts else ""
         return f"/periods/{kind}/{quote(key)}{suffix}"
 
+    async def _workbench_context(
+        state: AppState,
+        *,
+        actor: Any,
+        kind: str,
+        key: str,
+        owner_id: str | None,
+        view: str = "card",
+        notice: str = "",
+        error: str = "",
+        ai_error: str = "",
+    ) -> dict[str, Any]:
+        period, target, can_write = await period_home.resolve_period_view(
+            state.database, actor=actor, kind=kind, key=key, owner_id=owner_id, ensure=True
+        )
+        gateway = _gateway(state) if can_write else None
+        data = await review_chat.build_review_view(
+            state.database,
+            period=period,
+            owner_id=target,
+            config=state.config,
+            can_write=can_write,
+            gateway=gateway,
+            actor=actor,
+        )
+        breadcrumb = await period_home.breadcrumb_for(
+            state.database,
+            kind=kind,
+            key=str(period["key"]),
+            owner_id=target,
+            href_owner=owner_id,
+            actor=actor,
+        )
+        rhythm = (
+            review_cadence.week_rhythm(str(period["key"]), local_today(state.config))
+            if kind == "week"
+            else None
+        )
+        review = data["review"]
+        status = str(review["status"]) if review else "missing"
+        markdown_html = ""
+        if data["draft_markdown"]:
+            from task_center.markdown import render_markdown
+
+            markdown_html = render_markdown(data["draft_markdown"])
+        active_view = "markdown" if view == "markdown" else "card"
+        workbench = {
+            "period": period,
+            "kind_label": period_home.kind_label(kind),
+            "review": review,
+            "status": status,
+            "review_status_label": review_cadence.review_status_label(status),
+            "status_class": period_home.REVIEW_STATUS_CLASSES.get(status, ""),
+            "period_status_label": period_home.PERIOD_STATUS_LABELS.get(
+                str(period.get("status")), str(period.get("status"))
+            ),
+            "rhythm": rhythm,
+            "breadcrumb": breadcrumb,
+            "can_write": can_write,
+            "owner_id": owner_id,
+            "owner_query": _owner_query(owner_id),
+            "home_href": "/periods" + _owner_query(owner_id),
+            "calendar_href": "/periods/calendar" + _owner_query(owner_id),
+            "catchup_href": "/periods/catchup" + _owner_query(owner_id),
+            "review_href": "/periods/review" + _owner_query(owner_id),
+            "summaries_href": "/periods/summaries" + _owner_query(owner_id),
+            "summary_href": "/periods/summaries?kind="
+            + quote(kind)
+            + "&key="
+            + quote(key)
+            + ("&owner_id=" + quote(owner_id) if owner_id else ""),
+            "planner_href": "/planner",
+            "materials": data["materials"],
+            "philosophy": data["philosophy"],
+            "draft": data["draft"],
+            "draft_markdown": data["draft_markdown"],
+            "draft_markdown_html": markdown_html,
+            "messages": data["messages"],
+            "source_map": data["source_map"],
+            "supplements": data["supplements"],
+            "ended": data["ended"],
+            "candidates": data["candidates"],
+            "created_candidates": data["created_candidates"],
+            "draft_view": active_view,
+            "notice": notice,
+            "error": error,
+            "ai_error": ai_error,
+            "current_kind": kind,
+            "current_key": key,
+            "kinds": KINDS,
+            "kind_labels": period_home.KIND_LABELS,
+            "category_labels": review_materials.CATEGORY_LABELS,
+        }
+        return workbench
+
+    def _workbench_url(kind: str, key: str, owner_id: str | None, **params: Any) -> str:
+        query: dict[str, Any] = {}
+        if owner_id:
+            query["owner_id"] = owner_id
+        query.update({name: value for name, value in params.items() if value not in (None, "")})
+        suffix = "?" + urlencode(query) if query else ""
+        return f"/periods/{quote(kind)}/{quote(key)}{suffix}"
+
+    def _redirect_to_review(
+        kind: str, key: str, owner_id: str | None, **params: Any
+    ) -> RedirectResponse:
+        return RedirectResponse(_workbench_url(kind, key, owner_id, **params), status_code=303)
+
+    @router.get("/periods/review")
+    async def period_review_current(request: Request, owner_id: str | None = None) -> Response:
+        state = _state(request)
+        today = local_today(state.config)
+        week = week_label(week_start(today))
+        return RedirectResponse(_workbench_url("week", week, owner_id), status_code=303)
+
+    @router.get("/periods/summaries")
+    async def period_summaries_page(
+        request: Request,
+        kind: str | None = None,
+        key: str | None = None,
+        owner_id: str | None = None,
+    ) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        today = local_today(state.config)
+        selected_kind = kind if kind in KINDS else "week"
+        selected_key = (key or "").strip() or (
+            week_label(week_start(today)) if selected_kind == "week" else ""
+        )
+        acting, target, can_write = await period_actions.resolve_target(
+            state.database, actor=actor, owner_id=owner_id
+        )
+        period: dict[str, Any] | None = None
+        review: dict[str, Any] | None = None
+        markdown = ""
+        error = ""
+        if selected_key:
+            try:
+                period, _target, _cw = await period_home.resolve_period_view(
+                    state.database,
+                    actor=acting,
+                    kind=selected_kind,
+                    key=selected_key,
+                    owner_id=owner_id,
+                    ensure=False,
+                )
+            except AppError as exc:
+                error = exc.message
+            if period is not None:
+                review = await reviews.get_review_for_period(
+                    state.database, str(period["id"]), actor=acting, owner_id=target
+                )
+                if review is not None and review.get("status") == "confirmed":
+                    markdown = review_chat.effective_review_markdown(review)
+        markdown_html = ""
+        if markdown:
+            from task_center.markdown import render_markdown
+
+            markdown_html = render_markdown(markdown)
+        crumbs = (
+            await period_home.breadcrumb_for(
+                state.database,
+                kind=selected_kind,
+                key=str(period["key"]),
+                owner_id=target,
+                href_owner=owner_id,
+                actor=acting,
+            )
+            if period is not None
+            else []
+        )
+        context = {
+            "period": period,
+            "review": review,
+            "markdown": markdown,
+            "markdown_html": markdown_html,
+            "breadcrumb": crumbs,
+            "selected_kind": selected_kind,
+            "selected_key": selected_key,
+            "kinds": KINDS,
+            "kind_labels": period_home.KIND_LABELS,
+            "kind_label": period_home.kind_label(selected_kind),
+            "can_write": can_write,
+            "owner_id": owner_id,
+            "owner_query": _owner_query(owner_id),
+            "home_href": "/periods" + _owner_query(owner_id),
+            "calenda_href": "/periods/calendar" + _owner_query(owner_id),
+            "calendar_href": "/periods/calendar" + _owner_query(owner_id),
+            "catchup_href": "/periods/catchup" + _owner_query(owner_id),
+            "review_page_href": (
+                f"/periods/{quote(selected_kind)}/{quote(str(period['key']))}"
+                + _owner_query(owner_id)
+                if period is not None
+                else "/periods/review" + _owner_query(owner_id)
+            ),
+            "legacy_summaries_href": "/summaries",
+            "error": error,
+            "notice": request.query_params.get("notice", ""),
+        }
+        return templates.TemplateResponse(
+            request,
+            "period_summaries.html",
+            _context(request, "periods", **context),
+        )
+
     @router.get("/periods/{kind}/{key}")
     async def period_review_page(
         request: Request,
@@ -643,7 +855,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             return _error_page(
                 templates,
                 request,
-                template="period_review.html",
+                template="review_workbench.html",
                 page="periods",
                 status_code=404,
                 message="周期不存在",
@@ -654,41 +866,77 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                     "end_date": "",
                     "status": "open",
                 },
-                review=None,
-                form={},
-                evidence=[],
-                captures=[],
-                plan_items=[],
-                open_items=[],
-                rollup=None,
-                breadcrumb=[],
-                rhythm=None,
-                can_write=False,
-                owner_id=owner_id,
-                ai_fields={},
                 kind_label=period_home.kind_label(kind),
-                review_status_label="未准备",
+                review=None,
                 status="missing",
+                review_status_label="未准备",
                 status_class="",
                 period_status_label="",
-                role_labels=period_home.ROLE_LABELS,
-                source_labels=period_home.EVIDENCE_SOURCE_LABELS,
-                plan_labels=period_home.PLAN_STATUS_LABELS,
-                parent=None,
+                rhythm=None,
+                breadcrumb=[],
+                can_write=False,
+                owner_id=owner_id,
                 owner_query=_owner_query(owner_id),
                 home_href="/periods" + _owner_query(owner_id),
                 calendar_href="/periods/calendar" + _owner_query(owner_id),
+                catchup_href="/periods/catchup" + _owner_query(owner_id),
+                review_href="/periods/review" + _owner_query(owner_id),
+                summaries_href="/periods/summaries" + _owner_query(owner_id),
+                summary_href="/periods/summaries" + _owner_query(owner_id),
+                planner_href="/planner",
+                materials={"categories": [], "gaps": [], "children": [], "notes": [], "total": 0},
+                philosophy=[],
+                draft=None,
+                draft_markdown="",
+                draft_markdown_html="",
+                messages=[],
+                source_map={},
+                supplements=[],
+                ended=False,
+                candidates=[],
+                created_candidates={},
+                draft_view="card",
+                current_kind=kind,
+                current_key=key,
+                kinds=KINDS,
+                kind_labels=period_home.KIND_LABELS,
+                category_labels={},
                 notice="",
+                error="",
+                ai_error="",
             )
+        view = "markdown" if request.query_params.get("view") == "markdown" else "card"
+        done_map = {
+            "started": "已开始复盘：AI 已根据当前材料给出草稿",
+            "ended": "已结束复盘：当前为 Markdown 定稿，可继续讨论或确认",
+            "confirmed": "复盘已确认：总结页已展示这份 Markdown",
+            "continued": "已回到草稿继续讨论",
+            "sent": "已发送并更新当前草稿",
+            "supplement": "已补充材料并加入当前周期材料列表",
+            "draft_added": "已写入当前草稿",
+            "gap_now": "已标记为现在补充：请在对话中补充具体内容",
+            "gap_next": "已标记为下周期加强，结束复盘时会进入候选",
+        }
+        request_notice = request.query_params.get("notice", "") or done_map.get(
+            request.query_params.get("done", ""), ""
+        )
         try:
-            context = await _build_review_context(
-                state, actor=actor, kind=kind, key=key, owner_id=owner_id
+            context = await _workbench_context(
+                state,
+                actor=actor,
+                kind=kind,
+                key=key,
+                owner_id=owner_id,
+                view=view,
+                notice=request_notice,
+                error=request.query_params.get("error", ""),
+                ai_error=request.query_params.get("ai_error", ""),
             )
         except AppError as exc:
             return _error_page(
                 templates,
                 request,
-                template="period_review.html",
+                template="review_workbench.html",
                 page="periods",
                 status_code=exc.status_code,
                 message=exc.message,
@@ -699,45 +947,221 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                     "end_date": "",
                     "status": "open",
                 },
-                review=None,
-                form={},
-                evidence=[],
-                captures=[],
-                plan_items=[],
-                open_items=[],
-                rollup=None,
-                breadcrumb=[],
-                rhythm=None,
-                can_write=False,
-                owner_id=owner_id,
-                ai_fields={},
                 kind_label=period_home.kind_label(kind),
-                review_status_label="未准备",
+                review=None,
                 status="missing",
+                review_status_label="未准备",
                 status_class="",
                 period_status_label="",
-                role_labels=period_home.ROLE_LABELS,
-                source_labels=period_home.EVIDENCE_SOURCE_LABELS,
-                plan_labels=period_home.PLAN_STATUS_LABELS,
-                parent=None,
+                rhythm=None,
+                breadcrumb=[],
+                can_write=False,
+                owner_id=owner_id,
                 owner_query=_owner_query(owner_id),
                 home_href="/periods" + _owner_query(owner_id),
                 calendar_href="/periods/calendar" + _owner_query(owner_id),
+                catchup_href="/periods/catchup" + _owner_query(owner_id),
+                review_href="/periods/review" + _owner_query(owner_id),
+                summaries_href="/periods/summaries" + _owner_query(owner_id),
+                summary_href="/periods/summaries" + _owner_query(owner_id),
+                planner_href="/planner",
+                materials={"categories": [], "gaps": [], "children": [], "notes": [], "total": 0},
+                philosophy=[],
+                draft=None,
+                draft_markdown="",
+                draft_markdown_html="",
+                messages=[],
+                source_map={},
+                supplements=[],
+                ended=False,
+                candidates=[],
+                created_candidates={},
+                draft_view="card",
+                current_kind=kind,
+                current_key=key,
+                kinds=KINDS,
+                kind_labels=period_home.KIND_LABELS,
+                category_labels={},
                 notice="",
+                error="",
+                ai_error="",
             )
-        if request.query_params.get("saved"):
-            context["notice"] = "已保存复盘草稿"
-        elif request.query_params.get("confirmed"):
-            context["notice"] = "复盘已确认，证据快照已冻结"
+        if request.query_params.get("confirmed"):
+            context["notice"] = "复盘已确认：总结页已展示这份 Markdown"
         elif request.query_params.get("skipped"):
             context["notice"] = "已跳过本周期复盘（无惩罚，下周期继续）"
         elif request.query_params.get("prepared"):
             context["notice"] = "已预备复盘草稿"
-        elif request.query_params.get("rollup"):
-            context["notice"] = request.query_params.get("rollup", "")
         return templates.TemplateResponse(
-            request, "period_review.html", _context(request, "periods", **context)
+            request, "review_workbench.html", _context(request, "periods", **context)
         )
+
+    @router.post("/periods/{kind}/{key}/review/messages")
+    async def period_review_message(request: Request, kind: str, key: str) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        form = await request.form()
+        message = _form_text(form, "message")
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            period, target, _cw = await period_home.resolve_period_view(
+                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
+            )
+            await review_chat.send_message(
+                state.database,
+                str(period["id"]),
+                message,
+                gateway=_gateway(state),
+                config=state.config,
+                actor=actor,
+                owner_id=target,
+            )
+        except AppError as exc:
+            return _redirect_to_review(kind, key, owner_id, error=exc.message)
+        return _redirect_to_review(kind, key, owner_id, done="sent", view="card")
+
+    @router.post("/periods/{kind}/{key}/review/supplements")
+    async def period_review_supplement(request: Request, kind: str, key: str) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        form = await request.form()
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            period, target, _cw = await period_home.resolve_period_view(
+                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
+            )
+            await review_chat.add_supplement(
+                state.database,
+                str(period["id"]),
+                title=_form_text(form, "title"),
+                text=_form_text(form, "text"),
+                config=state.config,
+                gateway=_gateway(state),
+                actor=actor,
+                owner_id=target,
+            )
+        except AppError as exc:
+            return _redirect_to_review(kind, key, owner_id, error=exc.message)
+        return _redirect_to_review(kind, key, owner_id, done="supplement", view="card")
+
+    @router.post("/periods/{kind}/{key}/review/draft")
+    async def period_review_draft_append(request: Request, kind: str, key: str) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        form = await request.form()
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            period, target, _cw = await period_home.resolve_period_view(
+                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
+            )
+            await review_chat.append_to_draft(
+                state.database,
+                str(period["id"]),
+                content=_form_text(form, "content"),
+                section_title=_form_text(form, "section_title"),
+                config=state.config,
+                gateway=_gateway(state),
+                actor=actor,
+                owner_id=target,
+            )
+        except AppError as exc:
+            return _redirect_to_review(kind, key, owner_id, error=exc.message)
+        return _redirect_to_review(kind, key, owner_id, done="draft_added", view="card")
+
+    @router.post("/periods/{kind}/{key}/review/gaps/{index}")
+    async def period_review_gap(request: Request, kind: str, key: str, index: int) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        form = await request.form()
+        action = _form_text(form, "action").strip() or "now"
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            period, target, _cw = await period_home.resolve_period_view(
+                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
+            )
+            await review_chat.resolve_gap(
+                state.database,
+                str(period["id"]),
+                index=index,
+                action=action,
+                actor=actor,
+                owner_id=target,
+            )
+        except AppError as exc:
+            return _redirect_to_review(kind, key, owner_id, error=exc.message)
+        done = "gap_next" if action == "next_cycle" else "gap_now"
+        return _redirect_to_review(kind, key, owner_id, done=done, view="card")
+
+    @router.post("/periods/{kind}/{key}/review/end")
+    async def period_review_end(request: Request, kind: str, key: str) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            period, target, _cw = await period_home.resolve_period_view(
+                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
+            )
+            await review_chat.end_review(
+                state.database,
+                str(period["id"]),
+                config=state.config,
+                gateway=_gateway(state),
+                actor=actor,
+                owner_id=target,
+            )
+        except AppError as exc:
+            return _redirect_to_review(kind, key, owner_id, error=exc.message)
+        return _redirect_to_review(kind, key, owner_id, done="ended")
+
+    @router.post("/periods/{kind}/{key}/review/continue")
+    async def period_review_continue(request: Request, kind: str, key: str) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            period, target, _cw = await period_home.resolve_period_view(
+                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
+            )
+            await review_chat.continue_review(
+                state.database, str(period["id"]), actor=actor, owner_id=target
+            )
+        except AppError as exc:
+            return _redirect_to_review(kind, key, owner_id, error=exc.message)
+        return _redirect_to_review(kind, key, owner_id, done="continued", view="card")
+
+    @router.post("/periods/{kind}/{key}/review/confirm")
+    async def period_review_confirm_new(request: Request, kind: str, key: str) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        form = await request.form()
+        raw_keys = [str(value) for value in form.getlist("keys") if str(value)]
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            period, target, _cw = await period_home.resolve_period_view(
+                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
+            )
+            existing = await reviews.get_review_for_period(
+                state.database, str(period["id"]), actor=actor, owner_id=target
+            )
+            if existing is not None and existing["status"] == "confirmed":
+                return _redirect_to_review(kind, key, owner_id, confirmed=1)
+            await review_chat.confirm_review_with_candidates(
+                state.database,
+                str(period["id"]),
+                selected_keys=raw_keys,
+                actor=actor,
+                owner_id=target,
+            )
+        except AppError as exc:
+            return _redirect_to_review(kind, key, owner_id, error=exc.message)
+        return _redirect_to_review(kind, key, owner_id, confirmed=1)
 
     @router.post("/periods/{kind}/{key}/prepare")
     async def period_prepare(request: Request, kind: str, key: str) -> Response:

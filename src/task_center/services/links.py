@@ -9,17 +9,18 @@ the current account's readable spaces (own + created agent spaces).
 from __future__ import annotations
 
 import secrets
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from task_center.errors import ConflictError, NotFoundError, ValidationError
 from task_center.services import access
 from task_center.services.auth import AuthUser
 from task_center.storage.db import Database
-from task_center.storage.models import Link
+from task_center.storage.models import Link, LinkClick
 from task_center.timeutil import now_iso
 
 MAX_URL_LENGTH = 4096
@@ -149,21 +150,115 @@ async def get_link(
 
 
 async def record_click(db: Database, link_id: str) -> Link | None:
+    """Record one link-proxy click: aggregate counters + a per-click event row."""
     now = now_iso()
     async with db.write_lock, db.session() as session:
-        result = await session.execute(
-            update(Link)
-            .where(Link.id == link_id)
-            .values(
-                click_count=Link.click_count + 1,
-                first_clicked_at=func.coalesce(Link.first_clicked_at, now),
-                last_clicked_at=now,
+        link = await session.get(Link, link_id)
+        if link is None:
+            return None
+        link.click_count = int(link.click_count or 0) + 1
+        if not link.first_clicked_at:
+            link.first_clicked_at = now
+        link.last_clicked_at = now
+        session.add(
+            LinkClick(
+                id=f"lc_{secrets.token_hex(8)}",
+                owner_id=link.owner_id,
+                link_id=link.id,
+                clicked_at=now,
             )
         )
         await session.commit()
-        if not getattr(result, "rowcount", 0):
-            return None
-        return await session.get(Link, link_id)
+        return link
+
+
+def _event_epoch(value: str) -> float | None:
+    try:
+        return datetime.fromisoformat(value).timestamp()
+    except (TypeError, ValueError):
+        return None
+
+
+async def list_link_clicks_between(
+    db: Database,
+    *,
+    owner_id: str,
+    start_utc: datetime,
+    end_utc: datetime,
+) -> list[dict[str, Any]]:
+    """Return per-click link events for ``owner_id`` in ``[start_utc, end_utc)``."""
+    start_ts = start_utc.timestamp()
+    end_ts = end_utc.timestamp()
+    # Query a padded window first (ISO strings may carry timezone offsets).
+    pad = 2 * 86400
+    from task_center.timeutil import iso
+
+    low = iso(datetime.fromtimestamp(start_ts - pad, start_utc.tzinfo))
+    high = iso(datetime.fromtimestamp(end_ts + pad, start_utc.tzinfo))
+    async with db.session() as session:
+        rows = (
+            await session.execute(
+                select(LinkClick, Link)
+                .join(Link, Link.id == LinkClick.link_id)
+                .where(
+                    LinkClick.owner_id == owner_id,
+                    LinkClick.clicked_at >= (low or ""),
+                    LinkClick.clicked_at < (high or ""),
+                )
+                .order_by(LinkClick.clicked_at.asc())
+            )
+        ).all()
+    events: list[dict[str, Any]] = []
+    for click, link in rows:
+        stamp = _event_epoch(str(click.clicked_at))
+        if stamp is None or stamp < start_ts or stamp >= end_ts:
+            continue
+        events.append(
+            {
+                "id": click.id,
+                "owner_id": click.owner_id,
+                "link_id": link.id,
+                "url": link.url,
+                "title": link.title,
+                "source": link.source,
+                "clicked_at": click.clicked_at,
+                "proxy_path": proxy_path(link.id),
+            }
+        )
+    return events
+
+
+async def list_link_events(
+    db: Database,
+    link_id: str,
+    *,
+    actor: AuthUser | None = None,
+    limit: int = 100,
+) -> list[dict[str, Any]]:
+    """List recent click events for one link (owner-scoped read)."""
+    link = await get_link(db, link_id, actor=actor)
+    async with db.session() as session:
+        rows = (
+            (
+                await session.execute(
+                    select(LinkClick)
+                    .where(LinkClick.owner_id == link.owner_id, LinkClick.link_id == link.id)
+                    .order_by(LinkClick.clicked_at.desc())
+                    .limit(max(1, min(limit, 500)))
+                )
+            )
+            .scalars()
+            .all()
+        )
+    return [
+        {
+            "id": row.id,
+            "owner_id": row.owner_id,
+            "link_id": row.link_id,
+            "clicked_at": row.clicked_at,
+        }
+        for row in rows
+    ]
 
 
 async def list_links(

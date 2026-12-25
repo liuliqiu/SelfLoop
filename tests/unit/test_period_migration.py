@@ -146,7 +146,7 @@ async def test_v9_database_migrates_to_current_and_creates_period_tables(config)
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "11"
+            assert version.value == SCHEMA_VERSION == "12"
             for table in (
                 "periods",
                 "reviews",
@@ -182,7 +182,7 @@ async def test_v9_database_migrates_to_current_and_creates_period_tables(config)
         await migrated.close()
 
 
-async def test_v10_database_migrates_to_v11_and_creates_tool_audit_table(config) -> None:
+async def test_v10_database_migrates_to_current_and_creates_tool_audit_table(config) -> None:
     database = await Database.open(config)
     try:
         await database.execute(text("DROP TABLE ai_tool_invocations"))
@@ -195,7 +195,7 @@ async def test_v10_database_migrates_to_v11_and_creates_tool_audit_table(config)
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "11"
+            assert version.value == SCHEMA_VERSION == "12"
             name = await session.scalar(
                 text(
                     "SELECT name FROM sqlite_master WHERE type='table' "
@@ -230,5 +230,5 @@ async def test_v10_database_migrates_to_v11_and_creates_tool_audit_table(config)
         await migrated.close()
 
 
-def test_schema_version_bumped_for_period_domain() -> None:
-    assert SCHEMA_VERSION == "11"
+def test_schema_version_bumped_for_review_chat_domain() -> None:
+    assert SCHEMA_VERSION == "12"

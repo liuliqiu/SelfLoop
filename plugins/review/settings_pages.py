@@ -18,7 +18,13 @@ from fastapi.templating import Jinja2Templates
 from task_center.api.deps import get_current_user
 from task_center.api.pages import form_text as _form_text
 from task_center.errors import AppError, ForbiddenError, ValidationError
-from task_center.services import period_actions, period_home, periods, review_cadence
+from task_center.services import (
+    period_actions,
+    period_home,
+    periods,
+    review_cadence,
+    review_philosophy,
+)
 from task_center.services.planner import local_today
 from task_center.weekutil import week_label, week_start
 
@@ -74,7 +80,10 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         today = local_today(state.config)
         current_week = week_label(week_start(today))
         rhythm_example = review_cadence.week_rhythm(current_week, today)
+        philosophy_items = review_philosophy.read_philosophy(state.config)
         context = {
+            "philosophy_items": philosophy_items,
+            "default_philosophy": list(review_philosophy.DEFAULT_PHILOSOPHY),
             "multi_year_rows": block_rows,
             "multi_year_lengths": periods.MULTI_YEAR_LENGTHS,
             "default_start_year": today.year,
@@ -208,6 +217,31 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             boundary_kind=child_kind,
             boundary_key=child_key,
         )
+
+    @router.post("/settings/periods/philosophy")
+    async def settings_philosophy_save(request: Request) -> Response:
+        state = request.app.state.tc
+        actor = await _require_admin(request)
+        await period_actions.assert_write_space(state.database, actor=actor)
+        form = await request.form()
+        raw_titles = [str(value) for value in form.getlist("titles")]
+        titles = [text.strip() for text in raw_titles if text.strip()]
+        if not titles:
+            # Support an explicit empty submission error rather than silently resetting.
+            return _redirect(error="至少需要一项复盘理念")
+        try:
+            review_philosophy.save_philosophy(state.config, [{"title": title} for title in titles])
+        except AppError as exc:
+            return _redirect(error=exc.message)
+        return _redirect(notice="已保存复盘理念（下一次新开始复盘生效，当前进行中的复盘不中断）")
+
+    @router.post("/settings/periods/philosophy/reset")
+    async def settings_philosophy_reset(request: Request) -> Response:
+        state = request.app.state.tc
+        actor = await _require_admin(request)
+        await period_actions.assert_write_space(state.database, actor=actor)
+        review_philosophy.reset_philosophy(state.config)
+        return _redirect(notice="已恢复默认六方面复盘理念")
 
     return router
 

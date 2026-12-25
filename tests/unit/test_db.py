@@ -385,7 +385,7 @@ async def _assert_current_legacy(config, owner_id: str) -> None:
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "11"
+            assert version.value == SCHEMA_VERSION == "12"
             for table in ("scripts", "tasks", "task_schedules", "runs"):
                 columns = {
                     row[1]
@@ -456,7 +456,7 @@ async def test_migrates_v5_database_to_current_schema_without_users(config) -> N
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "11"
+            assert version.value == SCHEMA_VERSION == "12"
             owner_row = (
                 await session.execute(
                     text("SELECT id, type, role FROM users WHERE name='admin' LIMIT 1")
@@ -555,7 +555,7 @@ async def test_migrates_v8_database_and_creates_collab_tables(config) -> None:
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "11"
+            assert version.value == SCHEMA_VERSION == "12"
             for table in ("requests", "deliverables", "deliveries", "delivery_copies"):
                 name = await session.scalar(
                     text("SELECT name FROM sqlite_master WHERE type='table' AND name=:name"),

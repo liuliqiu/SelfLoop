@@ -1,21 +1,19 @@
 {% set period_tabs_owner = owner_id if owner_id is defined and owner_id else '' %}
 {% set period_tabs_query = '?owner_id=' ~ period_tabs_owner if period_tabs_owner else '' %}
 {% if period_active_tab is not defined %}
-  {% if page == 'periods_calendar' %}{% set period_active_tab = 'timeline' %}
-  {% elif page == 'periods_catchup' %}{% set period_active_tab = 'catchup' %}
-  {% elif page == 'planner' %}{% set period_active_tab = 'planner' %}
-  {% elif page == 'summaries' %}{% set period_active_tab = 'summaries' %}
-  {% else %}{% set period_active_tab = 'home' %}{% endif %}
+  {% if page in ['planner', 'planner_entry_form'] %}{% set period_active_tab = 'planner' %}
+  {% elif page in ['summaries', 'period_summaries', 'summary_detail', 'summary_edit', 'summary_new', 'summary_append', 'summary_create_parent'] %}{% set period_active_tab = 'summaries' %}
+  {% elif page == 'periods' and request and request.url and request.url.path is defined and request.url.path.startswith('/periods/summaries') %}{% set period_active_tab = 'summaries' %}
+  {% elif page == 'periods' and request and request.url and request.url.path is defined and (request.url.path.startswith('/periods/calendar') or request.url.path.startswith('/periods/catchup')) %}{% set period_active_tab = 'review' %}
+  {% else %}{% set period_active_tab = 'review' %}{% endif %}
+{% elif period_active_tab in ['home', 'timeline', 'catchup'] %}
+  {% set period_active_tab = 'review' %}
 {% endif %}
 <nav class="tabs period-tabs" aria-label="周期中心">
-  <a class="tab {{ 'active' if period_active_tab == 'home' else '' }}" data-period-tab="home"
-     href="/periods{{ period_tabs_query }}">本周期</a>
-  <a class="tab {{ 'active' if period_active_tab == 'timeline' else '' }}" data-period-tab="timeline"
-     href="/periods/calendar{{ period_tabs_query }}">时间线</a>
-  <a class="tab {{ 'active' if period_active_tab == 'catchup' else '' }}" data-period-tab="catchup"
-     href="/periods/catchup{{ period_tabs_query }}">补课</a>
   <a class="tab {{ 'active' if period_active_tab == 'planner' else '' }}" data-period-tab="planner"
-     href="/planner">周计划</a>
+     href="/planner{{ period_tabs_query if period_tabs_owner and false else '' }}">周计划</a>
+  <a class="tab {{ 'active' if period_active_tab == 'review' else '' }}" data-period-tab="review"
+     href="/periods/review{{ period_tabs_query }}">复盘</a>
   <a class="tab {{ 'active' if period_active_tab == 'summaries' else '' }}" data-period-tab="summaries"
-     href="/summaries">周总结</a>
+     href="/periods/summaries{{ period_tabs_query }}">总结</a>
 </nav>

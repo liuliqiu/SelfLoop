@@ -9,6 +9,10 @@
 {% include "period_tabs.html" %}
 {% if error %}<div class="alert error">{{ error }}</div>{% endif %}
 {% if notice %}<div class="alert warn">{{ notice }}</div>{% endif %}
+<div class="filter-bar">
+  <a class="btn small {{ 'primary' if not catchup_filter else 'ghost' }}" href="/periods/catchup{{ owner_query }}">全部周</a>
+  <a class="btn small {{ 'primary' if catchup_filter == 'pending' else 'ghost' }}" href="/periods/catchup?filter=pending{{ '&owner_id=' ~ owner_id if owner_id else '' }}" data-catchup-filter="pending">待复盘</a>
+</div>
 
 <section class="panel">
   <div class="panel-head"><h2>周复盘节奏</h2>

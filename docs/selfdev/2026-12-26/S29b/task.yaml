@@ -1,0 +1,35 @@
+id: selfdev-20261226-s29b-review-rework
+kind: bugfix
+difficulty: 4
+input: |
+  SelfLoop issue #29 返工收尾：上次任务已实现周期复盘三页签/材料/多轮对话/草稿/定稿/理念/下一步候选等核心代码（在前一次 workspace 基础上继续，本 workspace 已包含那些改动），但 100 轮耗尽且全量测试有 3 个新测试失败、文档未更新、复盘理念 UI 缺删除/排序交互。请修复并收尾，完整读 `gh issue view 29 -R liuliqiu/SelfLoop --json body` 对照验收。最多 80 轮；读必要文件后尽快动手；不要全仓 grep/读 docs/selfdev 大文件；grep 限定 path；最后统一验证。预算上限 $3.5。
+
+  当前全量测试（本 workspace 已含改动）：1153 passed, 3 failed：
+  1. `tests/unit/test_review_chat.py::test_long_period_reads_only_confirmed_direct_children`
+     - 期望 `gap["reason"] == "missing_period"`，实际 `"missing"`；让 gap reason 与 issue/测试期望一致（或同步修正所有相关测试/视图，但优先保持语义清晰 `missing_period`）。
+  2. `tests/unit/test_review_chat.py::test_multiturn_same_draft_and_material_supplement`
+     - 调用 `review_chat.add_supplement(...)` 后材料类别出现 supplements，但 `view["draft_markdown"]` 中没有补充材料标题（期望含 `"补充项目"`）。确保对话中补充的材料立即进入材料列表和 AI 上下文/草稿 Markdown（且不自动调用 AI，测试断言 calls 不变）；补充应被保留/展示，不要只隐藏在 materials。
+  3. `tests/unit/test_review_chat.py::test_confirm_candidates_idempotent_source_and_strengthen`
+     - 只勾选一个 next 候选 + strengthen 时，创建结果却多了未勾选的 `"下周期提前规划"` 卡片。修复 confirm/候选选择逻辑：确认只创建 `selected_keys` 中勾选的候选（keep strengthen behavior per test），未勾选不创建；重复确认幂等不重复建卡；来源字段/下周期加强保留。
+  4. **复盘理念 UI 交互缺口**：`settings_periods.html`/`review_workbench.js` 目前只有添加按钮、没有删除与排序（上移/下移）控件。按 issue #29 验收补全：可增删、改名、调整顺序、恢复默认；前端原生 JS（遵守 CSP，无内联脚本），提交 POST 保存顺序/内容；补/更新页面测试/静态 JS 断言，确保保存后下一次新复盘生效、当前进行中复盘理念不变。
+  5. **文档缺口**：本 branch 尚未更新 docs/README。更新 `docs/` 相关周期/Review/架构/README 文档（三页签/材料来源与逐次链接点击事件/多轮对话同一草稿/双视图与 Markdown 定稿/复盘理念设置/下一步候选幂等/新 schema 迁移、旧数据兼容），不要改历史 docs/selfdev 归档。
+  6. 按 issue #29 验收清单自查其他关键点（尤其：三页签与旧 /periods/calendar /catchup 可达；周材料链接逐次点击 LinkClick 按周筛选不是 last_clicked_at；长周期只读直接子周期已确认总结与缺口去补；双视图一致且切换不调 AI；结束复盘仅 Markdown 定稿；权限 owner/只读/CSRF；旧已确认复盘/总结数据可读）。发现问题一并修复并补测试。
+  7. 最后 `uv sync --all-groups && uv run pytest -q && uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts` 全绿（清理临时文件）。完成后列出改动文件 + 最终测试数。
+sideEffect: reversible
+tools:
+  - read_file
+  - write_file
+  - edit_file
+  - list_dir
+  - glob
+  - grep
+  - run_command
+budget:
+  maxUsd: 3.5
+  maxLatencyMs: 5400000
+verifiers:
+  - type: command
+    cmd: |
+      uv sync --all-groups && uv run pytest -q
+    timeoutMs: 600000
+workspace: workspace

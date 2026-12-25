@@ -1,13 +1,16 @@
-"""Period center page tests (sidebar entry, tabs, legacy URLs, settings link)."""
+"""Period center page tests (sidebar entry, three tabs, legacy URLs, settings link)."""
 
 from __future__ import annotations
 
 import re
+from datetime import timedelta
 
 import httpx
 
 from auth_helpers import authed_client, ensure_admin, login
-from task_center.services import auth
+from task_center.services import access, auth, periods, review_chat, reviews
+from task_center.services.planner import local_today
+from task_center.weekutil import parse_week_label, week_label, week_start
 
 BASE_URL = "http://127.0.0.1:8765"
 
@@ -34,37 +37,63 @@ async def test_sidebar_review_single_entry_and_tabs(client: httpx.AsyncClient) -
     assert 'href="/planner" data-short' not in html
     assert 'href="/summaries" data-short' not in html
     assert 'href="/settings"' in html
-    # Cycle center tabs (5) with 本周期 active on /periods.
-    for title in ("本周期", "时间线", "补课", "周计划", "周总结"):
-        assert title in html
-    assert _active_tab(html) == "home"
+    # Cycle center now has exactly three tabs: 周计划 / 复盘 / 总结.
+    assert "period-tabs" in html
+    for title in ("周计划", "复盘", "总结"):
+        assert f">{title}</a>" in html
+    for tab in ("planner", "review", "summaries"):
+        assert f'data-period-tab="{tab}"' in html
+    assert ">周计划</a>" in html
+    assert ">复盘</a>" in html
+    assert ">总结</a>" in html
+    # Old independent tabs (本周期/时间线/补课/周总结) are no longer top-level tabs.
+    assert 'data-period-tab="home"' not in html
+    assert 'data-period-tab="timeline"' not in html
+    assert 'data-period-tab="catchup"' not in html
+    assert ">本周期</a>" not in html
+    assert ">时间线</a>" not in html
+    assert ">补课</a>" not in html
+    assert _active_tab(html) == "review"
     # Old quick buttons removed from period home actions (tabs replace them).
     assert "周期日历" not in html.split('id="app-sidebar"')[0]
     # Core features remain: quick capture and week card.
     assert "快速捕获" in html
     assert "本周" in html
+    # Old URLs remain reachable (no dead links).
+    assert 'href="/periods/calendar' in html
+    assert 'href="/periods/catchup' in html
+    for legacy in ("/periods/calendar", "/periods/catchup"):
+        legacy_page = await client.get(legacy)
+        assert legacy_page.status_code == 200, legacy
 
 
 async def test_period_center_tabs_and_legacy_urls(client: httpx.AsyncClient) -> None:
     checks = {
-        "/periods": "home",
-        "/periods/calendar": "timeline",
-        "/periods/catchup": "catchup",
+        "/periods": "review",
+        "/periods/review": "review",
+        "/periods/calendar": "review",
+        "/periods/catchup": "review",
         "/planner": "planner",
         "/summaries": "summaries",
+        "/periods/summaries": "summaries",
     }
     for path, tab in checks.items():
-        response = await client.get(path)
+        response = await client.get(path, follow_redirects=True)
         assert response.status_code == 200, path
         assert _active_tab(response.text) == tab, (path, _active_tab(response.text))
         assert "period-tabs" in response.text
 
-    # ?tab= redirects (303) to the canonical legacy URLs.
-    for tab, target in (
-        ("timeline", "/periods/calendar"),
-        ("catchup", "/periods/catchup"),
-        ("planner", "/planner"),
-        ("summaries", "/summaries"),
+    # /periods/review redirects to the current week's review workbench.
+    current = await client.get("/periods/review", follow_redirects=False)
+    assert current.status_code == 303
+    assert current.headers["location"].startswith("/periods/week/")
+
+    # ?tab= redirects (303) to the canonical URLs.
+    for tab, target, active in (
+        ("timeline", "/periods/calendar", "review"),
+        ("catchup", "/periods/catchup", "review"),
+        ("planner", "/planner", "planner"),
+        ("summaries", "/periods/summaries", "summaries"),
     ):
         redirected = await client.get(f"/periods?tab={tab}", follow_redirects=False)
         assert redirected.status_code == 303, tab
@@ -72,7 +101,13 @@ async def test_period_center_tabs_and_legacy_urls(client: httpx.AsyncClient) -> 
         followed = await client.get(f"/periods?tab={tab}", follow_redirects=True)
         assert followed.status_code == 200
         assert str(followed.url).endswith(target)
-        assert _active_tab(followed.text) == tab
+        assert _active_tab(followed.text) == active, (tab, _active_tab(followed.text))
+
+    # Legacy /periods/{kind}/{key} review page still works (redirects/renders now).
+    week = await client.get("/periods/week/2026-W51")
+    assert week.status_code == 200
+    assert "当前周期材料" in week.text
+    assert "当前复盘草稿" in week.text
 
 
 async def test_timeline_no_longer_has_multi_year_or_boundary_forms(
@@ -104,10 +139,8 @@ async def test_owner_id_preserved_in_period_tabs(client: httpx.AsyncClient, app)
     agent_id = created.json()["agent"]["id"]
     page = await client.get(f"/periods/calendar?owner_id={agent_id}")
     assert page.status_code == 200
-    assert f"/periods?owner_id={agent_id}" in page.text
-    assert f"/periods/calendar?owner_id={agent_id}" in page.text
-    assert f"/periods/catchup?owner_id={agent_id}" in page.text
-    # Only owner's own data; no leakage of admin data into the AI space view.
+    assert f"/periods/review?owner_id={agent_id}" in page.text
+    assert f"/periods/summaries?owner_id={agent_id}" in page.text
     assert admin["id"]
 
 
@@ -137,3 +170,243 @@ async def test_member_has_no_settings_entry_and_no_settings_link(config) -> None
                 assert 'href="/settings"' in admin_page.text
     finally:
         pass
+
+
+async def test_philosophy_settings_controls_and_effect_boundary(
+    client: httpx.AsyncClient, app
+) -> None:
+    page = await client.get("/settings/periods")
+    assert page.status_code == 200
+    html = page.text
+    # Settings UI has add/remove/move controls and native JS (no inline script).
+    assert "data-philosophy-form" in html
+    assert "data-philosophy-add" in html
+    assert 'data-philosophy-move="up"' in html
+    assert 'data-philosophy-move="down"' in html
+    assert "data-philosophy-remove" in html
+    assert "恢复默认六方面" in html
+    assert '<script src="/static/review_workbench.js" defer></script>' in html
+    assert "onclick=" not in html
+    js = await client.get("/static/review_workbench.js")
+    assert js.status_code == 200
+    for token in (
+        "data-philosophy-item",
+        "data-philosophy-move",
+        "data-philosophy-remove",
+        "insertBefore",
+        "item.remove()",
+    ):
+        assert token in js.text
+
+    # Start an in-progress review first so we can verify settings only affect NEXT.
+    today = local_today(app.state.tc.config)
+    current_week = week_label(week_start(today))
+    workbench = await client.get(f"/periods/week/{current_week}", follow_redirects=True)
+    assert workbench.status_code == 200
+    assert "本次复盘理念（只读）" in workbench.text
+    assert "调整理念" not in workbench.text
+
+    # Save reordered/renamed list: order is preserved by POST order.
+    saved = await client.post(
+        "/settings/periods/philosophy",
+        data={"titles": ["回顾", "成果", "下一步"]},
+        follow_redirects=False,
+    )
+    assert saved.status_code == 303
+    assert "notice=" in saved.headers["location"]
+    after_page = await client.get(saved.headers["location"])
+    assert "已保存复盘理念" in after_page.text
+    assert 'value="回顾"' in after_page.text
+    assert 'value="成果"' in after_page.text
+    # In-progress review keeps its starting philosophy; no message inserted.
+    current_again = await client.get(f"/periods/week/{current_week}", follow_redirects=True)
+    assert (
+        "本次复盘理念（只读）：意图 / 输入 / 输出 / 做成了什么 / 自身改变 / 下一步"
+        in current_again.text
+    )
+    assert "调整理念" not in current_again.text
+
+    # Next week's review uses the saved philosophy.
+    next_week = week_label(week_start(today) + timedelta(days=7))
+    next_page = await client.get(f"/periods/week/{next_week}", follow_redirects=True)
+    assert next_page.status_code == 200
+    assert "本次复盘理念（只读）：回顾 / 成果 / 下一步" in next_page.text
+
+    # Reset restores the default six aspects.
+    reset = await client.post("/settings/periods/philosophy/reset", follow_redirects=False)
+    assert reset.status_code == 303
+    after_reset = await client.get(reset.headers["location"])
+    assert "已恢复默认六方面复盘理念" in after_reset.text
+    assert 'value="意图"' in after_reset.text
+
+    # Member cannot save/reset; missing CSRF rejected.
+    database = app.state.tc.database
+    await auth.create_user(database, name="ph-member", password="pw-ph-member")
+    member = _make_client(app)
+    await login(member, name="ph-member", password="pw-ph-member")
+    try:
+        assert (
+            await member.post("/settings/periods/philosophy", data={"titles": ["X"]})
+        ).status_code == 403
+        assert (await member.post("/settings/periods/philosophy/reset")).status_code == 403
+    finally:
+        await member.aclose()
+    csrf = client.headers.pop("X-CSRF-Token", None)
+    assert csrf
+    try:
+        missing = await client.post("/settings/periods/philosophy", data={"titles": ["无 CSRF"]})
+        assert missing.status_code == 403
+    finally:
+        client.headers["X-CSRF-Token"] = csrf
+
+
+async def _period_dict(app, kind: str, key: str) -> dict:
+    admin = await access.ensure_default_admin(app.state.tc.database)
+    await periods.ensure_period(app.state.tc.database, kind, key, actor=admin)
+    row = await periods.get_period_by_key(app.state.tc.database, kind, key, actor=admin)
+    return periods.period_dict(row)  # type: ignore[arg-type]
+
+
+async def test_review_workbench_flows_markdown_only_candidates_and_links(
+    client: httpx.AsyncClient, app
+) -> None:
+    from task_center.services import planner
+
+    state = app.state.tc
+    admin = await access.ensure_default_admin(state.database)
+    today = local_today(state.config)
+    current_week = week_label(week_start(today))
+    await planner.create_entry(
+        state.database,
+        entry_date=today.isoformat(),
+        tag="work",
+        start_time=None,
+        end_time=None,
+        content="本周完成的卡片",
+        actor=admin,
+    )
+    page = await client.get(f"/periods/week/{current_week}")
+    assert page.status_code == 200
+    assert "data-draft-card-view" in page.text
+    assert 'data-view-switch="card"' in page.text
+    assert 'data-view-switch="markdown"' in page.text
+    assert "本周完成的卡片" in page.text
+    assert 'data-material-category="cards"' in page.text
+    # Empty categories are omitted (no 0 rows).
+    assert 'data-material-category="files"' not in page.text
+    assert 'data-material-category="links"' not in page.text
+    assert 'data-material-category="runs"' not in page.text
+    assert "调整理念" not in page.text
+
+    md_page = await client.get(f"/periods/week/{current_week}?view=markdown")
+    assert md_page.status_code == 200
+    assert "data-draft-markdown-view" in md_page.text
+    assert "data-draft-markdown-source" in md_page.text
+    period = await _period_dict(app, "week", current_week)
+    review = await reviews.get_review_for_period(
+        state.database, period["id"], actor=admin, owner_id=admin.id
+    )
+    draft = review["ai_meta"]["review_chat"]["draft"]
+    expected_md = review_chat.render_draft_markdown(draft)
+    assert expected_md.splitlines()[0] in md_page.text
+    for section in draft["sections"]:
+        if section.get("title"):
+            assert f'data-section-title="{section["title"]}"' in page.text
+
+    # Add supplement via web form: enters materials and draft without AI call.
+    supp = await client.post(
+        f"/periods/week/{current_week}/review/supplements",
+        data={"title": "补充项目", "text": "刚想起来的事实"},
+        follow_redirects=False,
+    )
+    assert supp.status_code == 303
+    after = await client.get(supp.headers["location"])
+    assert 'data-material-category="supplements"' in after.text
+    assert "补充项目" in after.text.split("data-draft-card-view")[1]
+
+    # End review: Markdown-only final copy, no view toggle, same Markdown.
+    ended = await client.post(f"/periods/week/{current_week}/review/end", follow_redirects=False)
+    assert ended.status_code == 303
+    end_page = await client.get(ended.headers["location"])
+    assert "已结束复盘" in end_page.text
+    assert "data-final-markdown" in end_page.text
+    assert "data-final-markdown-preview" in end_page.text
+    assert "data-draft-view-toggle" not in end_page.text
+    assert "data-view-switch" not in end_page.text
+    assert "继续讨论" in end_page.text
+
+    # Ensure at least one next candidate exists, then end again.
+    review2 = await reviews.get_review_for_period(
+        state.database, period["id"], actor=admin, owner_id=admin.id
+    )
+    draft2 = review2["ai_meta"]["review_chat"]["draft"]
+    candidates = review_chat.build_candidates(review2["id"], draft2)
+    if not candidates:
+        appended = await client.post(
+            f"/periods/week/{current_week}/review/draft",
+            data={"section_title": "下一步", "content": "- 验证候选"},
+            follow_redirects=False,
+        )
+        assert appended.status_code == 303
+        ended2 = await client.post(
+            f"/periods/week/{current_week}/review/end", follow_redirects=False
+        )
+        assert ended2.status_code == 303
+        ended2_page = await client.get(ended2.headers["location"])
+        assert "data-next-candidates" in ended2_page.text
+        review2 = await reviews.get_review_for_period(
+            state.database, period["id"], actor=admin, owner_id=admin.id
+        )
+        draft2 = review2["ai_meta"]["review_chat"]["draft"]
+        candidates = review_chat.build_candidates(review2["id"], draft2)
+    assert candidates
+    selected = candidates[:1]
+    final_md = review_chat.render_draft_markdown(draft2)
+    confirm = await client.post(
+        f"/periods/week/{current_week}/review/confirm",
+        data={"keys": [selected[0]["key"]]},
+        follow_redirects=False,
+    )
+    assert confirm.status_code == 303
+    confirmed = await reviews.get_review_for_period(
+        state.database, period["id"], actor=admin, owner_id=admin.id
+    )
+    assert confirmed["status"] == "confirmed"
+    assert confirmed["markdown"] == final_md
+    summary_page = await client.get(f"/periods/summaries?kind=week&key={current_week}")
+    assert summary_page.status_code == 200
+    assert "data-summary-markdown" in summary_page.text
+    assert "data-summary-source" in summary_page.text
+
+    # Re-posting confirm does not duplicate cards.
+    next_start = parse_week_label(current_week) + timedelta(days=7)
+    entries_before = await planner.list_entries_between(
+        state.database,
+        owner_id=admin.id,
+        start_date=next_start,
+        end_date=next_start + timedelta(days=6),
+    )
+    again = await client.post(
+        f"/periods/week/{current_week}/review/confirm",
+        data={"keys": [c["key"] for c in candidates]},
+        follow_redirects=False,
+    )
+    assert again.status_code == 303
+    entries_after = await planner.list_entries_between(
+        state.database,
+        owner_id=admin.id,
+        start_date=next_start,
+        end_date=next_start + timedelta(days=6),
+    )
+    assert len(entries_after) == len(entries_before) == len(selected)
+
+    # CSRF required on new review POST routes.
+    csrf = client.headers.pop("X-CSRF-Token", None)
+    assert csrf
+    try:
+        no_csrf = await client.post(
+            f"/periods/week/{current_week}/review/messages", data={"message": "hi"}
+        )
+        assert no_csrf.status_code == 403
+    finally:
+        client.headers["X-CSRF-Token"] = csrf
