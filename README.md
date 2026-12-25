@@ -3,7 +3,7 @@
 SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、自托管的「周期复盘 + 自动化执行 + AI 原生工作流」中心。把通用的「周期 → 意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」内核与个人/集成功能（Garmin 健康/跑步、技术雷达、可视化出图等）通过插件 SPI 与贡献点解耦；AI 作为默认引擎接入闭环，但未配置或关闭时不外发、不阻塞人工流程。
 
 - **当前版本**：`v0.5.0`（包发行名 `self-loop`、Python 模块 `task_center`、CLI `self-loop`、URL 路径与配置键保持兼容，**不重命名**）。
-- **测试**：当前 **1105 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
+- **测试**：当前 **1119 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
 - **许可证**：MIT（见 [LICENSE](LICENSE) 与 [docs/open-source-scope.md](docs/open-source-scope.md)）。
 - **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-008`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)，插件所有权/冲突让位见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)），插件见 [docs/plugins.md](docs/plugins.md)，流程见 [docs/flows.md](docs/flows.md)，开发者路径见 [docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
 - **旧名兼容**：旧 Task Center 的包名/CLI `self-loop`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
@@ -12,7 +12,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 
 ### 导航栏管理与命令面板（#15 / #16）
 
-- **设置 → 导航管理**（`/settings/nav`，admin only，`data-settings-tab="导航"`）：列出可显示在侧边栏的导航项——核心项（概览 `/`、智能体 `/agents`、文件中心 `/artifacts`）与已启用插件贡献的 `nav` slot 条目（review 周期、automation 脚本/任务/运行记录、capture 收件箱、assistant 助手、visuals 可视化、radar 最新结果、link-proxy 链接等），每项显示标题/href/分组（核心/插件名）/当前显示状态；可勾选/取消「显示」并用顺序数字排序（数字越小越靠前；`设置 /settings` 固定显示不可隐藏）。
+- **设置 → 导航管理**（`/settings/nav`，admin only，`data-settings-tab="导航"`）：列出可显示在侧边栏的导航项——核心项（概览 `/`、智能体 `/agents`、文件中心 `/artifacts`）与已启用插件贡献的 `nav` slot 条目（review 周期、automation 脚本/任务/运行记录、assistant 助手、visuals 可视化、radar 最新结果、link-proxy 链接等；`capture` 收件箱不作为独立导航项，而是智能体页组的第四个 Tab），每项显示标题/href/分组（核心/插件名）/当前显示状态；可勾选/取消「显示」并用顺序数字排序（数字越小越靠前；`设置 /settings` 固定显示不可隐藏）。
 - **偏好存储**：全局 admin 偏好写入 `<data_dir>/plugins-state.json` 的可选 `nav` 键：`{"nav": {"hidden": ["/periods"], "order": ["/agents", "/"]}}`；保存保留 `plugins` 与 `configs` 不丢失，旧格式无 `nav` 键时默认全部显示/默认顺序。保存 POST `/settings/nav`（admin + CSRF）后刷新即生效（无需重启）；`/settings/nav/reset` 恢复默认。
 - **隐藏 ≠ 禁用**：隐藏仅让该入口不出现在侧边栏（与命令面板）中；页面、插件路由/API/CLI、设置 Tab 仍正常，插件保持 loaded。禁用插件后其 nav 条目不出现（配置里的隐藏偏好保留，重新启用后仍按偏好隐藏），设置页的导航管理不受隐藏影响、可随时恢复。
 - **Ctrl+K / Cmd+K 命令面板**（`src/task_center/web/static/command_palette.js`，原生 JS 无构建）：登录后任意页面按 `Ctrl+K`/`Cmd+K` 打开浮层（再次按下或 Esc 关闭），输入框实时过滤（标题/keywords/分组，大小写不敏感子串），↑↓ 移动高亮，Enter 跳转，点击/遮罩关闭；数据来自 `GET /api/v1/nav`。
@@ -24,14 +24,14 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 - **登录 / Session / CSRF**：`/login` 页面登录；服务端 session（HttpOnly、SameSite=Lax，`tc_session` cookie），默认 7 天过期；所有写请求（页面表单与 `/api/v1` 的 POST/PUT/PATCH/DELETE）需要 CSRF（`X-CSRF-Token` 或 `_csrf`），缺失返回 403；`/health` 匿名。旧 `safe_mode` / `--full` 已退役为无安全语义的兼容参数。
 - **API token**：`self-loop token create|list|revoke`；明文只显示一次，库中存 SHA-256；Bearer token 用于 AI 账号/脚本（不需要 CSRF）。
 - **owner 隔离**：所有业务表带 `owner_id`（空间主人）/`actor_id`（操作者）；1 账号 = 1 空间；人类只能读写自己的空间，对**自己创建**的智能体（AI 账号）空间只读可见；其他人类（含 admin）不可读；AI 只能读写自己的空间。
-- **智能体**：`self-loop agent create|list`、页面 `/agents`、`/api/v1/agents*`；智能体（AI 账号，`type=agent`）拥有自己的周期/复盘/捕获/计划与每周活动视图（`/agents/{id}/activity`）。侧边栏只保留一个「智能体」入口，`/agents`、`/requests`、`/deliveries` 共用顶部三 Tab（智能体/请求/投递）。
+- **智能体**：`self-loop agent create|list`、页面 `/agents`、`/api/v1/agents*`；智能体（AI 账号，`type=agent`）拥有自己的周期/复盘/捕获/计划与每周活动视图（`/agents/{id}/activity`）。侧边栏只保留一个「智能体」入口，`/agents`、`/requests`、`/deliveries`、`/capture` 共用顶部四 Tab（智能体/请求/投递/收件箱，收件箱 Tab 仅在 `capture` 插件已加载时显示）。
 - **Request / Deliverable / Delivery**：人类向自己的智能体发请求（状态 `pending → running → done / failed`）；AI 产出 Deliverable；完成后结果作为**副本**投回请求者空间。投递 = 复制一份到目标空间（`delivery_copies` + `deliveries` 记录），副本独立单向、原件不动、不回流、不自动同步、**无写回标记**、**无需接收确认**；可再次投递留多条记录。页面 `/requests`、`/deliveries`，API `/api/v1/requests*`、`/api/v1/deliveries*`、`/api/v1/copies*` 与 `/api/v1/me/*`。
 
 ### 插件运行时与内置插件（P2A–P2D, P5A）
 
 - 运行时 `task_center.plugin_runtime`：从项目根 `plugins/<id>/plugin.toml`（或 `plugins/*.toml`）与 `task_center.plugins` entry points 发现、校验清单、依赖排序、加载、启停、失败隔离；贡献点含 `JobHandler`、`ReviewSectionProvider`、`AITool`、`PromptProvider`、`APIRoute`、`CLICommand`、`UISlot`、事件订阅、迁移登记（`plugin_migrations`）。清单可选声明 `provides`/`consumes`/`conflicts_with`（artifact id 约定 `kind:id`；重复提供与 `conflicts_with` 声明式让位在 `plugin list`/`plugin info`/`doctor`/设置页可见；owner 表见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)）。CLI：`self-loop plugin list|info|enable|disable`（`plugin info <id> --graph` 输出依赖/被依赖/提供/消费/冲突 ASCII 图）；`doctor` 提示插件状态与关系诊断。
 - **默认禁用策略**：仓库随附的全部内置/示例/模板插件清单 `enabled = false`，首次安装默认全部禁用；由管理员在 `/settings/plugins` 热启用或 `self-loop plugin enable <id>` 显式启用（无批量开启；`<data_dir>/plugins-state.json` 优先级最高，见 [docs/plugins.md](docs/plugins.md)）。下列「一方通用」/「个人/集成」是仓库随附、可由管理员启用的默认推荐集合。
-- **一方通用插件（core 仓库随附、默认禁用、可显式启用）**：`automation`（脚本/任务/运行/调度页面与 API、`automation.argv` JobHandler）、`review`（`/periods*` 周期首页/复盘/收件箱/日历/补课页面、`/planner*` `/summaries*`、`review` / `metrics` / `verify-week` CLI、导航）、`capture`（收件箱 `/capture` 与捕获/归档/转证据入口、`capture.poll` JobHandler）、`assistant`（`/assistant` AI 助手对话页、`/ai/audit` 审计与反馈页、info API）。
+- **一方通用插件（core 仓库随附、默认禁用、可显式启用）**：`automation`（脚本/任务/运行/调度页面与 API、`automation.argv` JobHandler）、`review`（`/periods*` 周期首页/复盘/收件箱/日历/补课页面、`/planner*` `/summaries*`、`review` / `metrics` / `verify-week` CLI、导航）、`capture`（收件箱 `/capture`，作为智能体页组第四 Tab，与捕获/归档/转证据入口、`capture.poll` JobHandler）、`assistant`（`/assistant` AI 助手对话页、`/ai/audit` 审计与反馈页、info API）。
 - **内置个人/集成插件（随附、默认禁用、完全可选）**：`garmin`（`health` CLI：`append` / `clean-markers` / `runs` / `register-fetch-task`，并贡献周总结健康区块）、`health-review`（独立健康区块插件；当 `garmin` 存在时让位，仅保留旧布局/测试兼容）、`visuals`（通用「JSON → image」渲染：`/visuals` 页面、`POST /visuals/render`、`/visuals/image/{path}`、导航；默认内置零依赖 SVG 引擎，imagekit 可选）、`weekly-visuals`（周数据可视化消费者，`requires = ["visuals"]`，贡献 `/visuals/weekly` 与旧 `/visuals/refresh` 兼容路径）、`radar`（原 `tech-radar`，`/results`、`radar` CLI（兼容别名 `tech-radar`）、导航；分类/规则由仓库根 `radar.toml` 配置）、`link-proxy`（`/links` `/l/{id}` `/api/v1/links` 链接代理与点击统计、导航；已从 `tech-radar` 拆出，二者互不依赖）。
 - **示例与模板（默认禁用）**：`plugins/example/`（JobHandler/ReviewSectionProvider/CLI/API/UI/Event 全量演示）、`plugins/template/`（可复制最小模板）。
 - 启停：`/settings/plugins`（仅 admin，热生效）；或 `self-loop plugin enable|disable <id>`（写入 `<data_dir>/plugins-state.json`，重启/下次创建 app 生效）；或 `[plugins] enabled/disabled` 配置。禁用后相关页面 404、导航/CLI/API 撤销，核心仍可启动。
@@ -308,7 +308,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 
 ```bash
 uv sync --all-groups
-uv run pytest -q                 # 当前 1105 tests（含架构守卫与仓库卫生测试）
+uv run pytest -q                 # 当前 1119 tests（含架构守卫与仓库卫生测试）
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src scripts

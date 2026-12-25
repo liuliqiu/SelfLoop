@@ -3,8 +3,8 @@
 P2D deliberately ships only a scaffold so later phases can build on it without
 conflicting with the kernel:
 
-* placeholder page ``GET /capture`` ("捕获模型将在 P3 提供");
-* UI nav entry (捕获);
+* inbox page ``GET /capture`` (rendered as the 收件箱 tab of the 智能体 group,
+  no standalone sidebar nav entry);
 * API info route ``GET /api/v1/plugins/capture/info``;
 * placeholder ``CaptureSource`` interface and ``capture.poll`` JobHandler
   (returns a skipped JobResult; P3A/P3B add real sources, P4B adds AI
@@ -98,7 +98,6 @@ class Plugin:
 
         self.router = router
         ctx.register_api_router(router)
-        ctx.register_ui_slot("nav", {"title": "收件箱", "href": "/capture"})
 
     def unload(self) -> None:
         self.source = None

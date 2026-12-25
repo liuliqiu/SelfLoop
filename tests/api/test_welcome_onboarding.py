@@ -137,10 +137,12 @@ async def test_welcome_post_enables_selected_plugins_hot_and_preserves_others(
         assert 'href="/periods" data-short="周期"' in periods.text
         capture = await admin.get("/capture")
         assert capture.status_code == 200
-        assert 'href="/capture" data-short="收件箱"' in capture.text
+        # issue #28: 收件箱 is the 4th tab in the 智能体 group, not sidebar nav.
+        assert 'href="/capture"' in capture.text
+        assert 'class="tab active" data-agent-tab="capture"' in capture.text
         sidebar = (await admin.get("/")).text.split('id="app-sidebar"')[1].split("</aside>")[0]
         assert 'href="/periods"' in sidebar
-        assert 'href="/capture"' in sidebar
+        assert 'href="/capture"' not in sidebar
         assert 'href="/scripts"' not in sidebar
 
         done = await admin.get("/welcome?done=1")

@@ -184,14 +184,14 @@ sequenceDiagram
 
 **写哪些表**：`captures`、`evidence`、`reviews`、`plan_items`、`periods`（`ensure_period`/链）；旧 `/planner` `/summaries` 写旧 `planner_entries`/`planner_summaries`/`planner_meta`（保留兼容，不迁移新表，除非显式 `POST /api/v1/periods/adapt-legacy`）。
 
-**涉及插件**：`capture`（`/capture`、`/api/v1/plugins/capture/info`、`capture.poll`、导航）；`review`（`/periods*`、`/planner*`、`/summaries*`、`review`/`metrics`/`verify-week` CLI、导航、设置 Tab）；`garmin`（`health` CLI + `garmin.health` `ReviewSectionProvider`，参与旧周总结「本周数据」区块）；`health-review`（`conflicts_with = ["garmin"]`，`garmin` 启用时声明式让位不注册，仅在 `garmin` 禁用或不存在的旧布局/测试中加载注册同一 provider）；`assistant`（`/ai/audit` 展示 AI 调用/反馈）。
+**涉及插件**：`capture`（`/capture`、`/api/v1/plugins/capture/info`、`capture.poll`；收件箱为智能体页组第四 Tab，无独立导航项）；`review`（`/periods*`、`/planner*`、`/summaries*`、`review`/`metrics`/`verify-week` CLI、导航、设置 Tab）；`garmin`（`health` CLI + `garmin.health` `ReviewSectionProvider`，参与旧周总结「本周数据」区块）；`health-review`（`conflicts_with = ["garmin"]`，`garmin` 启用时声明式让位不注册，仅在 `garmin` 禁用或不存在的旧布局/测试中加载注册同一 provider）；`assistant`（`/ai/audit` 展示 AI 调用/反馈）。
 
 **失败降级**：
 - 捕获校验/越权/未找到返回 4xx，页面回显错误；无写权限的只读空间（如创建者查看 AI 空间）拒绝写入；
 - 补课/跳过：已确认或跳过不重复改写，跳过不计惩罚；
 - ReviewSectionProvider 抛异常：`collect_review_sections` 记录并跳过该 provider，周总结仍生成；无 provider 时 `## 本周数据` 仍在但无健康/跑步区块；
 - `garmin` 或 `health-review` 均禁用/卸载：`/summaries` 周总结无健康/跑步行，`health` CLI 消失，核心与复盘/捕获流程正常；
-- `capture` 插件禁用：`/capture` 404、导航隐藏、`capture.poll` 撤销；`POST /periods/captures`（review 插件贡献）与内核 API 仍在（领域服务在 core）；
+- `capture` 插件禁用：`/capture` 404、收件箱 Tab 隐藏（智能体/请求/投递三 Tab 仍正常）、`capture.poll` 撤销；`POST /periods/captures`（review 插件贡献）与内核 API 仍在（领域服务在 core）；
 - `review` 插件禁用：周期/复盘页面与 CLI 消失，但内核 `reviews`/`captures`/`plan_items` API 仍在。
 
 **时序图：周总结聚合（旧 `/summaries` + 插件区块）**
@@ -230,7 +230,7 @@ sequenceDiagram
 
 **触发者**：人类账号（向自己创建的智能体发请求、查看请求/投递、编辑/再次投递副本）；智能体通过 API token（或创建者页面操作）接单/交付/标记失败；人类之间可投递副本。
 **入口**：
-- 页面（内核 `api/app.py`）：`/agents`（智能体）、`/requests`（请求）、`/deliveries`（投递/副本），三页共用顶部三 Tab；`/deliveries/copy/{copy_id}/edit`、`POST /deliveries/copy/{copy_id}/redeliver`；创建/接收/交付/失败页面表单；
+- 页面（内核 `api/app.py`）：`/agents`（智能体）、`/requests`（请求）、`/deliveries`（投递/副本），三页共用顶部 Tab 条（智能体/请求/投递；`capture` 插件加载后追加第四个 Tab「收件箱」→ `/capture`）；`/deliveries/copy/{copy_id}/edit`、`POST /deliveries/copy/{copy_id}/redeliver`；创建/接收/交付/失败页面表单；
 - JSON API（`/api/v1`）：`POST|GET /agents`、`GET /agents/{id}`、`POST /agents/{id}/tokens`、`GET /agents/{id}/activity`、`POST|GET /requests`、`GET /requests/{id}`、`GET /me/requests`、`GET /me/requests/{id}`、`POST /me/requests/{id}/accept`、`POST /me/requests/{id}/deliver`、`POST /me/requests/{id}/fail`、`GET /me/deliverables`、`GET /me/activity`、`GET /deliverables`、`GET /deliverables/{id}`、`GET|POST /deliveries`、`GET /deliveries/{id}`、`GET /copies`、`GET|PUT /copies/{id}`；
 - CLI：`self-loop agent create|list`、`self-loop request send|list|deliveries`、`self-loop token create|list|revoke`；
 - 事件：`request.created`、`request.status_changed`、`request.delivered`、`delivery.created`（供插件订阅）。

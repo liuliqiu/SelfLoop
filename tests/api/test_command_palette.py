@@ -88,7 +88,6 @@ async def test_nav_api_admin_items_structure_and_groups(
     # Enabled plugin nav entries.
     for href in (
         "/periods",
-        "/capture",
         "/scripts",
         "/tasks",
         "/runs",
@@ -99,6 +98,8 @@ async def test_nav_api_admin_items_structure_and_groups(
     ):
         assert href in by_href, href
         assert by_href[href]["kind"] == "plugin_page"
+    # issue #28: capture inbox is a tab under 智能体, not a standalone nav item.
+    assert "/capture" not in by_href
     # Plugin list + settings links.
     review_settings = by_href.get("/settings/plugins/review")
     assert review_settings is not None
@@ -133,10 +134,8 @@ async def test_nav_api_filters_hidden_nav_items(client: httpx.AsyncClient) -> No
             "visible:/periods": "0",
             "visible:/": "1",
             "visible:/artifacts": "1",
-            "visible:/capture": "1",
             "order:/": "1",
             "order:/artifacts": "2",
-            "order:/capture": "3",
         },
         follow_redirects=False,
     )
@@ -148,7 +147,8 @@ async def test_nav_api_filters_hidden_nav_items(client: httpx.AsyncClient) -> No
     # Related non-hidden pages remain.
     assert "/" in hrefs
     assert "/artifacts" in hrefs
-    assert "/capture" in hrefs
+    # Plugin pages like /capture are not nav entries (issue #28).
+    assert "/capture" not in hrefs
     # Settings management link is never hidden.
     assert "/settings/plugins/review" in hrefs
     assert "/settings/nav" in hrefs
