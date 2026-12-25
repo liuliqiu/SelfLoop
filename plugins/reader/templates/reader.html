@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% block title %}{{ artifact.name }} · 阅读{% endblock %}
+{% block heading %}{{ artifact.name }}{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="/reader/static/reader.css">
+{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="{{ back_href }}">返回文件中心</a>
+  <a class="btn ghost" href="/artifacts/view?path={{ artifact.path|urlencode }}">文件预览</a>
+  <a class="btn ghost" href="/artifacts/download?path={{ artifact.path|urlencode }}">下载</a>
+{% endblock %}
+{% block content %}
+<div class="reader-page" data-reader-page
+     data-reader-path="{{ page_state.path }}"
+     data-reader-kind="{{ page_state.kind }}"
+     data-reader-version="{{ page_state.version_hash }}"
+     data-reader-ai-state="{{ page_state.ai_state }}"
+     data-reader-type="{{ page_state.extension }}"
+     data-reader-parent="{{ page_state.parent }}"
+     data-reader-max-question="{{ page_state.max_question_chars }}"
+     data-reader-max-note="{{ page_state.max_note_chars }}"
+     data-reader-max-quote="{{ page_state.max_quote_chars }}">
+  <section class="panel reader-document" data-reader-document>
+    <div class="panel-head reader-doc-head">
+      <div>
+        <span class="muted small mono">{{ artifact.relative }}</span>
+        <div class="muted small">
+          版本 <span class="mono" data-reader-version-label>{{ document.version_hash[:12] }}</span>
+          · {{ artifact.size|bytes }} · {{ artifact.mtime|local }}
+        </div>
+      </div>
+      {% if page_state.kind == 'pdf' %}
+      <div class="reader-pdf-toolbar" data-reader-pdf-toolbar>
+        <button type="button" class="btn small ghost" data-reader-prev>上一页</button>
+        <label class="reader-page-input">
+          <input type="number" min="1" value="1" data-reader-pageno-input aria-label="页码">
+          <span>/ <span data-reader-pagecount>?</span></span>
+        </label>
+        <button type="button" class="btn small ghost" data-reader-next>下一页</button>
+        <button type="button" class="btn small ghost" data-reader-zoom-out>－</button>
+        <span class="mono small" data-reader-zoom-label>100%</span>
+        <button type="button" class="btn small ghost" data-reader-zoom-in>＋</button>
+      </div>
+      {% endif %}
+      <button type="button" class="btn small ghost reader-panel-toggle" data-reader-panel-toggle
+              aria-controls="reader-panel">笔记 / 问答</button>
+    </div>
+
+    {% if old_versions %}
+    <div class="alert warn" data-reader-version-notice>
+      文档内容已更新（当前版本 <span class="mono">{{ document.version_hash[:12] }}</span>）。
+      旧版本中的 {{ old_versions|sum(attribute='note_count') }} 条笔记保留在旧版本，不会自动挂到新内容上。
+    </div>
+    {% endif %}
+
+    {% if page_state.kind == 'pdf' %}
+    <div class="reader-pdf-stage" data-reader-pdf data-reader-pdf-url="/reader/file?path={{ artifact.path|urlencode }}" data-reader-pdf-worker="/reader/static/pdfjs/pdf.worker.min.mjs">
+      <div class="reader-pdf-canvas-wrap" data-reader-pdf-mount>
+        <p class="muted small">正在加载 PDF.js…</p>
+      </div>
+      <div class="reader-pdf-status muted small" data-reader-pdf-status></div>
+    </div>
+    {% elif page_state.kind == 'markdown' %}
+    <article class="reader-doc-body markdown-body" data-reader-markdown>
+      {% for block in document.blocks %}
+      <div class="reader-block" data-block-id="{{ block.id }}" data-block-type="{{ block.type }}" data-block-heading="{{ block.heading }}">{{ block.html|safe }}</div>
+      {% endfor %}
+    </article>
+    {% else %}
+    <article class="reader-doc-body" data-reader-html>
+      {% for block in document.blocks %}
+      <div class="reader-block" data-block-id="{{ block.id }}" data-block-type="{{ block.type }}" data-block-heading="{{ block.heading }}">
+        <button type="button" class="btn small ghost reader-select-block" data-reader-select-block>选择此块</button>
+        <iframe class="reader-html-frame" sandbox="" referrerpolicy="no-referrer"
+                title="文档内容块 {{ loop.index }}" srcdoc="{{ block.srcdoc }}"
+                data-reader-block-height="{{ block.height }}"></iframe>
+      </div>
+      {% endfor %}
+    </article>
+    {% endif %}
+  </section>
+
+  <aside class="panel reader-panel" id="reader-panel" data-reader-panel>
+    <div class="reader-tabs" role="tablist">
+      <button type="button" class="reader-tab active" data-reader-tab="notes">笔记</button>
+      <button type="button" class="reader-tab" data-reader-tab="qa">问答</button>
+    </div>
+
+    <div class="reader-tab-panel" data-reader-tab-panel="notes">
+      <div class="reader-selection-hint muted small" data-reader-selection-hint>
+        在文档中选中文字或点击文本块后记笔记。
+      </div>
+      <form class="reader-note-form" data-reader-note-form>
+        <input type="hidden" name="block_id" data-reader-note-block>
+        <input type="hidden" name="page" data-reader-note-page>
+        <input type="hidden" name="heading" data-reader-note-heading>
+        <input type="hidden" name="quote" data-reader-note-quote>
+        <div class="muted small" data-reader-note-quote-preview></div>
+        <textarea name="note" rows="3" placeholder="写下你的笔记…" data-reader-note-text required></textarea>
+        <div class="row">
+          <button type="submit" class="btn small primary">保存笔记</button>
+          <span class="muted small" data-reader-note-status></span>
+        </div>
+      </form>
+
+      <div class="reader-notes-list" data-reader-notes>
+        {% if notes %}
+        {% for note in notes %}
+        <article class="reader-note" data-note-id="{{ note.id }}" data-note-block="{{ note.block_id }}"
+                 data-note-page="{{ note.page or '' }}" data-note-version="{{ note.version_hash }}">
+          <div class="reader-note-meta muted small">
+            {% if note.page %}第 {{ note.page }} 页{% endif %}
+            {% if note.heading %} · {{ note.heading }}{% endif %}
+            · <span class="mono">{{ note.version_hash[:12] }}</span>
+          </div>
+          <blockquote class="reader-note-quote">{{ note.quote }}</blockquote>
+          <div class="reader-note-body">{{ note.note }}</div>
+          <div class="row">
+            <button type="button" class="btn small ghost" data-reader-note-locate>定位</button>
+            <button type="button" class="btn small danger ghost" data-reader-note-delete>删除</button>
+          </div>
+        </article>
+        {% endfor %}
+        {% else %}
+        <div class="empty" data-reader-notes-empty><p>还没有当前版本的笔记。</p></div>
+        {% endif %}
+      </div>
+
+      {% if old_versions %}
+      <section class="reader-old-versions" data-reader-old-notes>
+        <h3>旧版本笔记（仅保留，不会挂到当前内容）</h3>
+        {% for old in old_versions %}
+        <div class="reader-old-version" data-old-version="{{ old.version_hash }}">
+          <div class="muted small">版本 <span class="mono">{{ old.short_hash }}</span> · {{ old.note_count }} 条</div>
+          {% for note in old.notes %}
+          <article class="reader-note reader-note-old" data-note-id="{{ note.id }}">
+            <div class="reader-note-meta muted small">
+              {% if note.page %}第 {{ note.page }} 页{% endif %}
+              {% if note.heading %} · {{ note.heading }}{% endif %}
+            </div>
+            <blockquote class="reader-note-quote">{{ note.quote }}</blockquote>
+            <div class="reader-note-body">{{ note.note }}</div>
+          </article>
+          {% endfor %}
+        </div>
+        {% endfor %}
+      </section>
+      {% endif %}
+    </div>
+
+    <div class="reader-tab-panel" data-reader-tab-panel="qa" hidden>
+      {% if ai_state_value != 'ready' %}
+      <div class="alert warn" data-reader-ai-hint data-reader-ai-state="{{ ai_state_value }}">
+        AI 当前状态：{{ ai_state_label }}。未就绪时提问会返回明确提示。
+        {% if current_user and current_user.is_admin %}<a href="/settings/models">设置 → 模型</a>{% endif %}
+      </div>
+      {% endif %}
+      <div class="reader-qa-messages" data-reader-qa-messages>
+        {% for msg in messages %}
+        <article class="reader-qa-message" data-reader-qa-message>
+          <div class="strong">问：{{ msg.question }}</div>
+          <div class="reader-qa-answer">{{ msg.answer }}</div>
+          <div class="reader-qa-citations">
+            {% for cite in msg.citations %}
+            <button type="button" class="btn small ghost" data-reader-citation
+                    {% if cite.page %}data-cite-page="{{ cite.page }}"{% endif %}
+                    {% if cite.block_id %}data-cite-block="{{ cite.block_id }}"{% endif %}>
+              {% if cite.page %}第 {{ cite.page }} 页{% else %}块 {{ cite.block_id }}{% endif %}
+            </button>
+            {% endfor %}
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+      <form class="reader-qa-form" data-reader-qa-form>
+        <input type="hidden" name="scope_kind" data-reader-qa-scope-kind value="block">
+        <input type="hidden" name="scope_id" data-reader-qa-scope-id value="">
+        <input type="hidden" name="page" data-reader-qa-page value="">
+        <input type="hidden" name="scope_text" data-reader-qa-scope-text value="">
+        <div class="muted small" data-reader-qa-scope-label>提问范围：当前选区/页/章节</div>
+        <textarea name="question" rows="3" placeholder="针对当前选区、当前页或当前章节提问…" data-reader-qa-question required></textarea>
+        <div class="row">
+          <button type="submit" class="btn small primary">提问</button>
+          <span class="muted small" data-reader-qa-status></span>
+        </div>
+      </form>
+    </div>
+  </aside>
+</div>
+<script type="application/json" id="reader-state">{{ page_state|tojson }}</script>
+{% endblock %}
+{% block scripts %}
+<script type="module" src="/reader/static/reader.js"></script>
+{% endblock %}

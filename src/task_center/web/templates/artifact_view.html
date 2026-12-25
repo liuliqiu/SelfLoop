@@ -4,6 +4,9 @@
 {% block actions %}
   <a class="btn ghost" href="/artifacts?path={{ artifact.parent|urlencode }}">返回目录</a>
   <a class="btn ghost" href="/artifacts/download?path={{ artifact.path|urlencode }}">下载</a>
+  {% for opener in artifact_openers or [] %}
+  <a class="btn ghost" href="{{ opener.href }}" data-artifact-opener="{{ opener.plugin_id }}">{{ opener.title }}</a>
+  {% endfor %}
   {% if 'link-proxy' in loaded_plugins %}<a class="btn ghost" href="/links">链接点击</a>{% endif %}
 {% endblock %}
 {% block content %}

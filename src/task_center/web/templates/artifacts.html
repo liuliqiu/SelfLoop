@@ -33,6 +33,13 @@
             <a class="strong" href="/artifacts?path={{ entry.path|urlencode }}">{{ entry.name }}/</a>
           {% else %}
             <a class="strong" href="/artifacts/view?path={{ entry.path|urlencode }}">{{ entry.name }}</a>
+            {% if entry.openers %}
+            <span class="row-actions" data-artifact-openers>
+            {% for opener in entry.openers %}
+              <a class="btn small ghost" href="{{ opener.href }}" data-artifact-opener="{{ opener.plugin_id }}">{{ opener.title }}</a>
+            {% endfor %}
+            </span>
+            {% endif %}
           {% endif %}
         </td>
         <td>

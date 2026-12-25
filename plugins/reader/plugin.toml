@@ -1,0 +1,38 @@
+# 内置插件：阅读插件（默认禁用，由设置中心 / CLI 显式启用）。
+# 贡献文件中心的通用 artifact opener（.pdf/.md/.markdown/.html/.htm → /reader?path=），
+# 阅读页面与笔记/问答 API；不注册 nav slot（没有「阅读」主导航项）。
+# PDF 使用仓库内置的本地 PDF.js（plugins/reader/static/pdfjs，Apache-2.0，离线可用）；
+# Markdown/HTML 由服务端安全渲染，HTML 在白名单清洗后放入 sandbox 禁脚本 iframe。
+# 笔记/会话/文档版本表由插件自己在首次使用时幂等创建（reader_*）。
+# 禁用/卸载后入口消失、/reader* 路由 404，上传文件与已有笔记保留。
+# 进程内插件是受信任代码；capabilities 仅用于展示/审计，不是沙箱。
+[plugin]
+id = "reader"
+name = "阅读插件"
+version = "0.1.0"
+api_version = "1"
+description = "文件中心 PDF/Markdown/HTML 安全阅读页、笔记与基于选区的问答（默认禁用）"
+entrypoint = "plugin.py:Plugin"
+enabled = false
+requires = []
+provides = ["page:reader", "api:reader", "artifact_opener:reader"]
+consumes = []
+conflicts_with = []
+
+[plugin.capabilities]
+storage = true
+ui = true
+ai = true
+
+[plugin.contributions]
+api_routes = [
+    "/reader",
+    "/reader/file",
+    "/reader/static/{asset_path:path}",
+    "/reader/api/document",
+    "/reader/notes",
+    "/reader/notes/{note_id}/delete",
+    "/reader/qa",
+]
+ui_slots = []
+artifact_openers = ["reader"]
