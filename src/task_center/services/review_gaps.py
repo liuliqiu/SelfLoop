@@ -437,7 +437,7 @@ def rule_gaps(
                 "kind": "intent",
                 "question": "本周期意图和下一周期重点是什么？",
                 "reason": "材料里还没有本周期意图和下一周期重点。",
-                "priority": 3,
+                "priority": 2,
                 "sources": [],
             }
         )
@@ -447,7 +447,7 @@ def rule_gaps(
                 "kind": "intent",
                 "question": "本周期最想推进什么？",
                 "reason": "材料里还没有本周期意图。",
-                "priority": 3,
+                "priority": 2,
                 "sources": [],
             }
         )
@@ -457,7 +457,7 @@ def rule_gaps(
                 "kind": "intent",
                 "question": "下一周期（下周）重点是什么？",
                 "reason": "复盘需要确认下一周期重点。",
-                "priority": 3,
+                "priority": 2,
                 "sources": [],
             }
         )
