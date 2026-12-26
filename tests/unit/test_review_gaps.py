@@ -119,6 +119,7 @@ def test_long_legacy_w52_result_reflection_and_life_gaps_are_filtered() -> None:
         "AI助理「利冲需求对齐 → 利冲需求开发」本周完成到哪一步？",
         "本周你自己有什么做法或认识上的改变？材料里没有任何反思类记录。",
         "生活侧这些事项是否都落地了：买 iPhone17 以旧换新、旧手机回收？",
+        "SelfLoop 周三计划里的「实现并关闭 issues #1-#6」和「#7…",
     ]
     for question in noisy:
         assert review_gaps.is_noisy_gap(question), question
