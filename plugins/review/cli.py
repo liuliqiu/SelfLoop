@@ -312,36 +312,49 @@ def build_review_cli() -> typer.Typer:
 
         async def run(db: Any, config: Any) -> list[dict[str, Any]]:
             from task_center.ai_gateway import AIGateway
+            from task_center.material_sources import get_material_sources
+            from task_center.plugin_runtime import PluginRuntime
             from task_center.services import access, periods, review_chat
 
-            actor = await access.ensure_default_admin(db)
-            target = owner_id or actor.id
-            results: list[dict[str, Any]] = []
-            for key in keys:
-                period_row = await periods.get_period_by_key(
-                    db, "week", key, actor=actor, owner_id=target
-                )
-                if period_row is None:
-                    if dry_run:
-                        results.append({"week": key, "error": "period_not_found"})
-                        continue
-                    period_dict = await periods.ensure_period(
+            # Plugin CLI discovery loads plugins with register_globals=False (no
+            # material sources).  Load the runtime against this DB so the
+            # summary sees the same registered sources as the web workbench.
+            runtime: Any = None
+            if not get_material_sources():
+                runtime = PluginRuntime(config, database=db)
+                runtime.load_all()
+            try:
+                actor = await access.ensure_default_admin(db)
+                target = owner_id or actor.id
+                results: list[dict[str, Any]] = []
+                for key in keys:
+                    period_row = await periods.get_period_by_key(
                         db, "week", key, actor=actor, owner_id=target
                     )
-                else:
-                    period_dict = periods.period_dict(period_row)
-                gateway = None if dry_run else AIGateway(config.ai, db=db)
-                result = await review_chat.regenerate_material_summary(
-                    db,
-                    str(period_dict["id"]),
-                    gateway=gateway,
-                    config=config,
-                    actor=actor,
-                    owner_id=target,
-                    dry_run=dry_run,
-                )
-                results.append({"week": key, **result})
-            return results
+                    if period_row is None:
+                        if dry_run:
+                            results.append({"week": key, "error": "period_not_found"})
+                            continue
+                        period_dict = await periods.ensure_period(
+                            db, "week", key, actor=actor, owner_id=target
+                        )
+                    else:
+                        period_dict = periods.period_dict(period_row)
+                    gateway = None if dry_run else AIGateway(config.ai, db=db)
+                    result = await review_chat.regenerate_material_summary(
+                        db,
+                        str(period_dict["id"]),
+                        gateway=gateway,
+                        config=config,
+                        actor=actor,
+                        owner_id=target,
+                        dry_run=dry_run,
+                    )
+                    results.append({"week": key, **result})
+                return results
+            finally:
+                if runtime is not None:
+                    runtime.unload_all()
 
         from task_center.errors import AppError
 
