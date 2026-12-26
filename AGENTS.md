@@ -206,6 +206,7 @@ tech-radar.toml           # 技术雷达配置；tech-radar.local.toml 为忽略
 | 要改什么 | 先改哪里 |
 | --- | --- |
 | v0.1.0 范围/交互/数据/API/计划 | `docs/10-v0.1.0-design.md` |
+| 前端交互规范（SSR/同页局部加载/hash/弹窗/可访问性/测试约定） | `docs/ui-interaction-guidelines.md` |
 | v0.1.1 命令导入增强（cd/解释器/uv run/--help） | `docs/11-command-import-enhancement.md` |
 | v0.2.0 任务级 cron 定时 | `docs/14-v0.2.0-scheduling.md` |
 | v0.2.1 链接代理/点击统计/结果文件 | `docs/15-v0.2.1-link-proxy-and-artifacts.md` |

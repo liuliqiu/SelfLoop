@@ -857,6 +857,143 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         week = week_label(week_start(today))
         return RedirectResponse(_workbench_url("week", week, owner_id), status_code=303)
 
+    async def _summary_period_context(
+        state: AppState,
+        *,
+        acting: Any,
+        target: str,
+        can_write: bool,
+        selected_kind: str,
+        selected_key: str,
+        owner_id: str | None,
+        error: str = "",
+        notice: str = "",
+        summary_edit_open: bool = False,
+    ) -> dict[str, Any]:
+        period: dict[str, Any] | None = None
+        review: dict[str, Any] | None = None
+        markdown = ""
+        resolved_error = ""
+        if selected_key:
+            try:
+                period, _target, _cw = await period_home.resolve_period_view(
+                    state.database,
+                    actor=acting,
+                    kind=selected_kind,
+                    key=selected_key,
+                    owner_id=owner_id,
+                    ensure=False,
+                )
+            except AppError as exc:
+                if exc.code == "period_not_found":
+                    try:
+                        if selected_kind == "week":
+                            ws, we = periods.key_bounds("week", selected_key)
+                            syn_start, syn_end = ws.isoformat(), we.isoformat()
+                        else:
+                            periods.container_bounds(selected_kind, selected_key, {})
+                            syn_start, syn_end = "", ""
+                        period = {
+                            "id": "",
+                            "owner_id": target,
+                            "actor_id": acting.id,
+                            "kind": selected_kind,
+                            "key": selected_key,
+                            "start_date": syn_start,
+                            "end_date": syn_end,
+                            "parent_kind": None,
+                            "parent_key": None,
+                            "parent_id": None,
+                            "status": "open",
+                            "config": {},
+                        }
+                    except AppError as inner:
+                        resolved_error = inner.message
+                else:
+                    resolved_error = exc.message
+            if period is not None and str(period.get("id") or ""):
+                review = await reviews.get_review_for_period(
+                    state.database, str(period["id"]), actor=acting, owner_id=target
+                )
+                if review is not None:
+                    markdown = review_chat.effective_review_markdown(review)
+        revisions: list[dict[str, Any]] = []
+        if review is not None:
+            revisions = await reviews.list_summary_revisions(
+                state.database, str(review["id"]), actor=acting, owner_id=target
+            )
+        markdown_html = ""
+        if markdown:
+            from task_center.markdown import render_markdown
+
+            markdown_html = render_markdown(markdown)
+        crumbs = (
+            await period_home.breadcrumb_for(
+                state.database,
+                kind=selected_kind,
+                key=str(period["key"]),
+                owner_id=target,
+                href_owner=owner_id,
+                actor=acting,
+                link_mode="summaries",
+            )
+            if period is not None
+            else []
+        )
+        legacy_coverage: dict[str, str] | None = None
+        if review is not None and period is not None:
+            meta = dict(review.get("ai_meta") or {})
+            legacy = meta.get("legacy")
+            if isinstance(legacy, dict):
+                legacy_start = str(legacy.get("legacy_period_start") or "")
+                legacy_end = str(legacy.get("legacy_period_end") or "")
+                if (
+                    legacy_start
+                    and legacy_end
+                    and (
+                        legacy_start != str(period.get("start_date") or "")
+                        or legacy_end != str(period.get("end_date") or "")
+                    )
+                ):
+                    legacy_coverage = {"start": legacy_start, "end": legacy_end}
+        summary_edit_action = ""
+        if period is not None and review is not None:
+            summary_edit_action = (
+                f"/periods/{quote(str(period['kind']))}/{quote(str(period['key']))}/summary/edit"
+                + _owner_query(owner_id)
+            )
+        review_page_href = (
+            f"/periods/{quote(selected_kind)}/{quote(str(period['key']))}" + _owner_query(owner_id)
+            if period is not None
+            else "/periods/review" + _owner_query(owner_id)
+        )
+        return {
+            "period": period,
+            "review": review,
+            "markdown": markdown,
+            "markdown_html": markdown_html,
+            "revisions": revisions,
+            "summary_edit_action": summary_edit_action,
+            "summary_edit_open": summary_edit_open,
+            "breadcrumb": crumbs,
+            "selected_kind": selected_kind,
+            "selected_key": selected_key,
+            "kind_label": period_home.kind_label(selected_kind),
+            "can_write": can_write,
+            "owner_id": owner_id,
+            "owner_query": _owner_query(owner_id),
+            "review_page_href": review_page_href,
+            "legacy_summaries_href": "/summaries",
+            "legacy_coverage": legacy_coverage,
+            "error": error or resolved_error,
+            "notice": notice,
+        }
+
+    def _span_label(start: str, end: str) -> str:
+        if start and end:
+            return f"{start} ~ {end}"
+        return "暂无上卷子周期"
+
     @router.get("/periods/summaries")
     async def period_summaries_page(
         request: Request,
@@ -892,7 +1029,10 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             owner_id=target,
         )
         if not selected_key and selected_kind != "week":
-            candidates = [row for row in all_periods if row["kind"] == selected_kind]
+            candidates = sorted(
+                (row for row in all_periods if row["kind"] == selected_kind),
+                key=lambda row: (str(row.get("start_date") or ""), str(row.get("key") or "")),
+            )
             if candidates:
                 selected_key = str(candidates[-1]["key"])
 
@@ -908,7 +1048,6 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
 
         option_rows: dict[str, list[dict[str, Any]]] = {item: [] for item in KINDS}
         seen: set[tuple[str, str]] = set()
-        synthetic_keys: set[tuple[str, str]] = set()
         for row in all_periods:
             row_kind = str(row["kind"])
             row_key = str(row["key"])
@@ -931,30 +1070,34 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             if (option_kind, option_key) in seen:
                 return
             try:
-                opt_start, opt_end = periods.key_bounds(option_kind, option_key)
+                if option_kind == "week":
+                    opt_start, opt_end = periods.key_bounds("week", option_key)
+                    start_text, end_text = opt_start.isoformat(), opt_end.isoformat()
+                else:
+                    periods.container_bounds(option_kind, option_key, {})
+                    start_text, end_text = "", ""
             except AppError:
                 return
             seen.add((option_kind, option_key))
-            synthetic_keys.add((option_kind, option_key))
             option_rows[option_kind].append(
                 {
                     "kind": option_kind,
                     "key": option_key,
-                    "start_date": opt_start.isoformat(),
-                    "end_date": opt_end.isoformat(),
+                    "start_date": start_text,
+                    "end_date": end_text,
                     "status": "missing",
                     "status_label": "尚未保存总结",
                 }
             )
 
         _add_synthetic("week", week_label(week_start(today)))
-        if selected_kind in option_rows:
+        if selected_kind in option_rows and selected_key:
             _add_synthetic(selected_kind, selected_key)
         period_groups: list[dict[str, Any]] = []
         for option_kind in KINDS:
             rows = sorted(
                 option_rows[option_kind],
-                key=lambda item: (str(item["start_date"]), str(item["key"])),
+                key=lambda item: (str(item["start_date"] or ""), str(item["key"])),
                 reverse=True,
             )
             if not rows:
@@ -966,7 +1109,8 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                         **item,
                         "value": f"{item['kind']}|{item['key']}",
                         "label": (
-                            f"{item['key']} · {item['start_date']} ~ {item['end_date']} · "
+                            f"{item['key']} · "
+                            f"{_span_label(str(item['start_date']), str(item['end_date']))} · "
                             f"{item['status_label']}"
                         ),
                         "selected": item["kind"] == selected_kind and item["key"] == selected_key,
@@ -980,118 +1124,81 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 }
             )
 
-        period: dict[str, Any] | None = None
-        review: dict[str, Any] | None = None
-        markdown = ""
-        error = ""
-        if selected_key:
-            if (selected_kind, selected_key) in synthetic_keys:
-                try:
-                    syn_start, syn_end = periods.key_bounds(selected_kind, selected_key)
-                    period = {
-                        "id": "",
-                        "owner_id": target,
-                        "actor_id": acting.id,
-                        "kind": selected_kind,
-                        "key": selected_key,
-                        "start_date": syn_start.isoformat(),
-                        "end_date": syn_end.isoformat(),
-                        "parent_kind": None,
-                        "parent_key": None,
-                        "parent_id": None,
-                        "status": "open",
-                        "config": {},
-                    }
-                except AppError as exc:
-                    error = exc.message
-            else:
-                try:
-                    period, _target, _cw = await period_home.resolve_period_view(
-                        state.database,
-                        actor=acting,
-                        kind=selected_kind,
-                        key=selected_key,
-                        owner_id=owner_id,
-                        ensure=False,
-                    )
-                except AppError as exc:
-                    error = exc.message
-            if period is not None and str(period.get("id") or ""):
-                review = await reviews.get_review_for_period(
-                    state.database, str(period["id"]), actor=acting, owner_id=target
-                )
-                if review is not None:
-                    markdown = review_chat.effective_review_markdown(review)
-        revisions: list[dict[str, Any]] = []
-        if review is not None:
-            revisions = await reviews.list_summary_revisions(
-                state.database, str(review["id"]), actor=acting, owner_id=target
-            )
-        markdown_html = ""
-        if markdown:
-            from task_center.markdown import render_markdown
-
-            markdown_html = render_markdown(markdown)
-        crumbs = (
-            await period_home.breadcrumb_for(
-                state.database,
-                kind=selected_kind,
-                key=str(period["key"]),
-                owner_id=target,
-                href_owner=owner_id,
-                actor=acting,
-            )
-            if period is not None
-            else []
-        )
         query_error = request.query_params.get("error", "")
-        if not error and query_error:
-            error = query_error
         notice = request.query_params.get("notice", "")
         if request.query_params.get("summary_edited"):
             notice = "已更新总结 Markdown，旧版本已记入修改历史"
-        summary_edit_action = ""
-        if period is not None and review is not None:
-            summary_edit_action = (
-                f"/periods/{quote(str(period['kind']))}/{quote(str(period['key']))}/summary/edit"
-                + _owner_query(owner_id)
-            )
+        panel_context = await _summary_period_context(
+            state,
+            acting=acting,
+            target=target,
+            can_write=can_write,
+            selected_kind=selected_kind,
+            selected_key=selected_key,
+            owner_id=owner_id,
+            error=query_error,
+            notice=notice,
+            summary_edit_open=bool(query_error),
+        )
         context = {
-            "period": period,
-            "review": review,
-            "markdown": markdown,
-            "markdown_html": markdown_html,
-            "revisions": revisions,
-            "summary_edit_action": summary_edit_action,
-            "summary_edit_open": bool(query_error),
+            **panel_context,
             "period_groups": period_groups,
-            "breadcrumb": crumbs,
-            "selected_kind": selected_kind,
-            "selected_key": selected_key,
             "kinds": KINDS,
             "kind_labels": period_home.KIND_LABELS,
-            "kind_label": period_home.kind_label(selected_kind),
-            "can_write": can_write,
-            "owner_id": owner_id,
-            "owner_query": _owner_query(owner_id),
             "home_href": "/periods" + _owner_query(owner_id),
-            "calenda_href": "/periods/calendar" + _owner_query(owner_id),
             "calendar_href": "/periods/calendar" + _owner_query(owner_id),
             "catchup_href": "/periods/catchup" + _owner_query(owner_id),
-            "review_page_href": (
-                f"/periods/{quote(selected_kind)}/{quote(str(period['key']))}"
-                + _owner_query(owner_id)
-                if period is not None
-                else "/periods/review" + _owner_query(owner_id)
-            ),
-            "legacy_summaries_href": "/summaries",
-            "error": error,
-            "notice": notice,
         }
         return templates.TemplateResponse(
             request,
             "period_summaries.html",
             _context(request, "periods", **context),
+        )
+
+    @router.get("/periods/summaries/panel")
+    async def period_summaries_panel(
+        request: Request,
+        kind: str | None = None,
+        key: str | None = None,
+        owner_id: str | None = None,
+    ) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        today = local_today(state.config)
+        acting, target, can_write = await period_actions.resolve_target(
+            state.database, actor=actor, owner_id=owner_id
+        )
+        if kind not in KINDS:
+            panel_context = await _summary_period_context(
+                state,
+                acting=acting,
+                target=target,
+                can_write=can_write,
+                selected_kind="week",
+                selected_key="",
+                owner_id=owner_id,
+                error=f"无效周期类型: {kind!r}",
+            )
+            status_code = 400
+        else:
+            selected_key = (key or "").strip()
+            if not selected_key and kind == "week":
+                selected_key = week_label(week_start(today))
+            panel_context = await _summary_period_context(
+                state,
+                acting=acting,
+                target=target,
+                can_write=can_write,
+                selected_kind=kind,
+                selected_key=selected_key,
+                owner_id=owner_id,
+            )
+            status_code = 200
+        return templates.TemplateResponse(
+            request,
+            "_period_summary_panel.html",
+            _context(request, "periods", **panel_context),
+            status_code=status_code,
         )
 
     @router.get("/periods/{kind}/{key}")

@@ -10,6 +10,7 @@ optionally become ``plan_items`` linked to the ISO week period.
 
 from __future__ import annotations
 
+import re
 import secrets
 from datetime import date
 from typing import Any
@@ -27,7 +28,7 @@ from task_center.storage.models import (
     Review,
 )
 from task_center.timeutil import now_iso
-from task_center.weekutil import parse_date, week_label
+from task_center.weekutil import majority_month, parse_date, week_label
 
 
 def _interval_kind(start: date, end: date) -> str | None:
@@ -92,21 +93,64 @@ async def _legacy_rows(
     return summaries, entries
 
 
-def _review_plan(summary: PlannerSummary) -> dict[str, Any] | None:
+_TITLE_MONTH_RE = re.compile(r"(\d{4})\s*年\s*(\d{1,2})\s*月")
+
+
+def _title_year_month(title: str) -> tuple[int, int] | None:
+    match = _TITLE_MONTH_RE.search(title or "")
+    if match is None:
+        return None
+    year, month = int(match.group(1)), int(match.group(2))
+    if month < 1 or month > 12:
+        return (year, month)
+    return (year, month)
+
+
+def _review_plan(summary: PlannerSummary) -> dict[str, Any]:
+    """Map a legacy summary to a period, or return a skip reason.
+
+    Exact calendar intervals keep the original mapping.  Legacy parent month
+    summaries (``period_kind=month`` or title ``YYYY年M月``) cover the union of
+    their child weeks rather than a full natural month, so they map to the
+    month containing the majority of their covered days (title month must
+    agree).  Other custom intervals are still skipped.
+    """
     try:
         start = parse_date(summary.period_start)
         end = parse_date(summary.period_end)
     except ValueError:
-        return None
+        return {"skip_reason": "custom_interval"}
+    if end < start:
+        return {"skip_reason": "custom_interval"}
     kind = _interval_kind(start, end)
-    if kind is None:
-        return None
-    return {
-        "kind": kind,
-        "key": _summary_key(kind, start),
-        "start": start.isoformat(),
-        "end": end.isoformat(),
-    }
+    if kind is not None:
+        return {
+            "kind": kind,
+            "key": _summary_key(kind, start),
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "mapping_reason": "exact_calendar",
+        }
+    title_ym = _title_year_month(summary.title)
+    is_month_parent = summary.period_kind == "month" or title_ym is not None
+    if is_month_parent:
+        year, month = majority_month(start, end)
+        majority_key = f"{year}-{month:02d}"
+        if title_ym is not None and title_ym != (year, month):
+            title_key = f"{title_ym[0]}-{title_ym[1]:02d}"
+            return {
+                "skip_reason": "month_mismatch",
+                "majority_key": majority_key,
+                "title_key": title_key,
+            }
+        return {
+            "kind": "month",
+            "key": majority_key,
+            "start": start.isoformat(),
+            "end": end.isoformat(),
+            "mapping_reason": "month_majority",
+        }
+    return {"skip_reason": "custom_interval"}
 
 
 async def _acting_for_owner(db: Database, actor: AuthUser | None, target: str) -> AuthUser:
@@ -134,16 +178,19 @@ async def legacy_report(
     skipped_summaries: list[dict[str, Any]] = []
     for summary in summaries:
         plan = _review_plan(summary)
-        if plan is None:
-            skipped_summaries.append(
-                {
-                    "id": summary.id,
-                    "period_kind": summary.period_kind,
-                    "period_start": summary.period_start,
-                    "period_end": summary.period_end,
-                    "reason": "custom_interval",
-                }
-            )
+        if "kind" not in plan:
+            skipped_item = {
+                "id": summary.id,
+                "period_kind": summary.period_kind,
+                "period_start": summary.period_start,
+                "period_end": summary.period_end,
+                "title": summary.title,
+                "reason": str(plan.get("skip_reason") or "custom_interval"),
+            }
+            for extra_key in ("majority_key", "title_key"):
+                if extra_key in plan:
+                    skipped_item[extra_key] = plan[extra_key]
+            skipped_summaries.append(skipped_item)
             continue
         mapped_summaries.append(
             {
@@ -199,19 +246,32 @@ async def migrate_legacy_summaries(
     existing_plan_items = 0
     stamp = now_iso()
 
+    mapped: list[dict[str, Any]] = []
     for summary in summaries:
         plan = _review_plan(summary)
-        if plan is None:
-            skipped.append(
-                {
-                    "id": summary.id,
-                    "reason": "custom_interval",
-                    "period_kind": summary.period_kind,
-                    "period_start": summary.period_start,
-                    "period_end": summary.period_end,
-                }
-            )
+        if "kind" not in plan:
+            skipped_item = {
+                "id": summary.id,
+                "reason": str(plan.get("skip_reason") or "custom_interval"),
+                "period_kind": summary.period_kind,
+                "period_start": summary.period_start,
+                "period_end": summary.period_end,
+            }
+            for extra_key in ("majority_key", "title_key"):
+                if extra_key in plan:
+                    skipped_item[extra_key] = plan[extra_key]
+            skipped.append(skipped_item)
             continue
+        mapped.append(
+            {
+                "id": summary.id,
+                "title": summary.title,
+                "period_kind": summary.period_kind,
+                "period_start": summary.period_start,
+                "period_end": summary.period_end,
+                **plan,
+            }
+        )
         chain = await review_cadence.ensure_period_chain(
             db, plan["kind"], plan["key"], actor=owner_actor, owner_id=target
         )
@@ -257,6 +317,9 @@ async def migrate_legacy_summaries(
                 "legacy_period_start": summary.period_start,
                 "legacy_period_end": summary.period_end,
                 "legacy_parent_id": summary.parent_id,
+                "mapped_kind": plan["kind"],
+                "mapped_key": plan["key"],
+                "mapping_reason": plan.get("mapping_reason", "exact_calendar"),
                 "legacy_generated": bool(
                     summary.source != "manual" or summary.meta.get("generation") == "ai"
                 ),
@@ -335,6 +398,7 @@ async def migrate_legacy_summaries(
         "dry_run": False,
         "summaries_total": len(summaries),
         "summaries_mappable": len(summaries) - len([s for s in skipped if "period_kind" in s]),
+        "mapped": mapped,
         "summaries_created": created,
         "reviews_created": created,
         "summaries_existing": existing,

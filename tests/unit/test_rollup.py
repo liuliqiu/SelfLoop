@@ -338,3 +338,46 @@ async def test_cross_month_4_3_and_3_4_weeks_and_five_week_month(database) -> No
         "2026-W52",
         "2026-W53",
     ]
+
+
+async def test_boundary_decision_recomputes_parent_and_ancestor_spans(database) -> None:
+    admin, _bob = await _actors(database)
+    w48 = await periods.ensure_period(database, "week", "2026-W48", actor=admin)
+    w49 = await periods.ensure_period(database, "week", "2026-W49", actor=admin)
+    nov = await periods.ensure_period(database, "month", "2026-11", actor=admin)
+    dec = await periods.ensure_period(database, "month", "2026-12", actor=admin)
+    quarter = await periods.ensure_period(database, "quarter", "2026-Q4", actor=admin)
+
+    def _span(row) -> tuple[str, str]:
+        if isinstance(row, dict):
+            return (row["start_date"], row["end_date"])
+        return (row.start_date, row.end_date)
+
+    assert _span(nov) == (w48["start_date"], w48["end_date"])
+    assert _span(dec) == (w49["start_date"], w49["end_date"])
+    assert _span(quarter) == (w48["start_date"], w49["end_date"])
+
+    # Move W49 to November: November expands, December loses its only child,
+    # quarter ancestor stays the union of remaining month spans.
+    await periods.set_boundary_decision(
+        database, child_kind="week", child_key="2026-W49", decision="prev", actor=admin
+    )
+    nov = await periods.get_period_by_key(database, "month", "2026-11", actor=admin)
+    dec = await periods.get_period_by_key(database, "month", "2026-12", actor=admin)
+    quarter = await periods.get_period_by_key(database, "quarter", "2026-Q4", actor=admin)
+    assert nov is not None and dec is not None and quarter is not None
+    assert _span(nov) == (w48["start_date"], w49["end_date"])
+    assert _span(dec) == ("", "")
+    assert _span(quarter) == (w48["start_date"], w49["end_date"])
+
+    # Reset decision: W49 returns to December and spans follow.
+    await periods.delete_boundary_decision(
+        database, child_kind="week", child_key="2026-W49", actor=admin
+    )
+    nov = await periods.get_period_by_key(database, "month", "2026-11", actor=admin)
+    dec = await periods.get_period_by_key(database, "month", "2026-12", actor=admin)
+    quarter = await periods.get_period_by_key(database, "quarter", "2026-Q4", actor=admin)
+    assert nov is not None and dec is not None and quarter is not None
+    assert _span(nov) == (w48["start_date"], w48["end_date"])
+    assert _span(dec) == (w49["start_date"], w49["end_date"])
+    assert _span(quarter) == (w48["start_date"], w49["end_date"])

@@ -35,7 +35,7 @@
       {% for row in multi_year_rows %}
       <tr>
         <td>{{ row.key }}</td>
-        <td>{{ row.start_date }} ~ {{ row.end_date }}</td>
+        <td>{% if row.start_date and row.end_date %}{{ row.start_date }} ~ {{ row.end_date }}{% else %}<span class="muted small">暂无上卷子周期</span>{% endif %}</td>
         <td><span class="badge {{ 'status-success' if row.status == 'open' else 'status-muted' }}">{{ row.status_label }}</span></td>
         <td>
           <form method="post" action="/settings/periods/multi-year/{{ row.id }}/delete"

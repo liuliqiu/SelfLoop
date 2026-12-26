@@ -22,7 +22,7 @@
 <section class="panel">
   <div class="panel-head">
     <div>
-      <h2>{{ period.key }} <span class="muted small">{{ period.start_date }} ~ {{ period.end_date }}</span></h2>
+      <h2>{{ period.key }} <span class="muted small">{% if period.start_date and period.end_date %}{{ period.start_date }} ~ {{ period.end_date }}{% else %}暂无上卷子周期{% endif %}</span></h2>
       <div class="muted small">{{ kind_label }} · 周期状态 {{ period_status_label }} · 复盘状态 {{ review_status_label }}
         {% if rhythm %} · 节奏 {{ rhythm.label }}（{{ rhythm.prepare_date }} 预备 / {{ rhythm.grace_until }} 宽限止）{% endif %}
       </div>

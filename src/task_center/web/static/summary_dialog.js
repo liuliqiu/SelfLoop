@@ -1,11 +1,6 @@
 (function () {
   "use strict";
 
-  const dialogs = Array.from(document.querySelectorAll("dialog.summary-dialog"));
-  if (!dialogs.length) {
-    return;
-  }
-
   function syncBodyLock() {
     const open = document.querySelector("dialog[open]");
     document.body.classList.toggle("dialog-open", Boolean(open));
@@ -43,6 +38,32 @@
     }
   }
 
+  function initDialogs(root) {
+    const scope = root || document;
+    const dialogs = Array.from(scope.querySelectorAll("dialog.summary-dialog"));
+    dialogs.forEach(function (dialog) {
+      if (dialog.dataset.summaryDialogBound === "true") {
+        return;
+      }
+      dialog.dataset.summaryDialogBound = "true";
+      dialog.addEventListener("click", function (event) {
+        if (event.target === dialog) {
+          hide(dialog);
+        }
+      });
+      dialog.addEventListener("close", syncBodyLock);
+      dialog.addEventListener("cancel", function () {
+        window.setTimeout(syncBodyLock, 0);
+      });
+    });
+    dialogs.forEach(function (dialog) {
+      if (dialog.dataset.openOnLoad === "true") {
+        show(dialog);
+      }
+    });
+    syncBodyLock();
+  }
+
   document.addEventListener("click", function (event) {
     const target = event.target;
     if (!target || typeof target.closest !== "function") {
@@ -65,21 +86,12 @@
     }
   });
 
-  dialogs.forEach(function (dialog) {
-    dialog.addEventListener("click", function (event) {
-      if (event.target === dialog) {
-        hide(dialog);
-      }
-    });
-    dialog.addEventListener("close", syncBodyLock);
-    dialog.addEventListener("cancel", function () {
-      window.setTimeout(syncBodyLock, 0);
-    });
-  });
+  window.TCSummaryDialog = {
+    init: initDialogs,
+    show: show,
+    hide: hide,
+    syncBodyLock: syncBodyLock
+  };
 
-  dialogs.forEach(function (dialog) {
-    if (dialog.dataset.openOnLoad === "true") {
-      show(dialog);
-    }
-  });
+  initDialogs(document);
 })();

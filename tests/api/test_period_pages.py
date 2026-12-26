@@ -506,8 +506,40 @@ async def test_summaries_period_dropdown_groups_statuses_and_switch(client, app)
     assert "2026-W51 · 2026-12-14 ~ 2026-12-20 · 已有总结" in html
     assert "2026-W52 · 2026-12-21 ~ 2026-12-27 · 未确认草稿" in html
     assert "2026-W53 · 2026-12-28 ~ 2027-01-03 · 已跳过" in html
-    assert "2026-12 · 2026-12-01 ~ 2026-12-31 · 尚未保存总结" in html
+    # Month span is derived from existing assigned weeks (W51..W53), not natural Dec.
+    assert "2026-12 · 2026-12-14 ~ 2027-01-03 · 尚未保存总结" in html
     assert "data-summary-markdown" in html
+    # Visible switch button is removed; no-JS fallback keeps it inside <noscript>.
+    assert '<noscript><button class="btn primary" type="submit">切换</button></noscript>' in html
+    assert html.count(">切换</button>") == 1
+    assert "data-summary-period-select" in html
+    assert "data-summary-period-form" in html
+    assert '<script src="/static/summary.js" defer></script>' in html
+    assert "onclick=" not in html
+    summary_js = await client.get("/static/summary.js")
+    assert summary_js.status_code == 200
+    for token in (
+        "hashchange",
+        "popstate",
+        "pushState",
+        "replaceState",
+        "fetch(",
+        "/periods/summaries/panel",
+        "data-summary-period-select",
+        "data-summary-period-link",
+        "buildHash",
+    ):
+        assert token in summary_js.text, token
+
+    # Breadcrumbs on the summary page target summary URLs (and dynamic loading),
+    # while the explicit review link still points to the review workbench.
+    crumbs = re.findall(r'<a class="crumb[^"]*"[^>]*data-summary-period-link[^>]*>', html)
+    assert len(crumbs) >= 3
+    for crumb in crumbs:
+        assert 'href="/periods/summaries?' in crumb
+        assert "data-kind=" in crumb and "data-key=" in crumb
+    assert 'href="/periods/week/2026-W51"' in html
+    assert "data-open-review-page" in html
 
     # Switching kind via the single grouped dropdown value (period_ref).
     switched = await client.get("/periods/summaries", params={"period_ref": "month|2026-12"})
@@ -518,6 +550,33 @@ async def test_summaries_period_dropdown_groups_statuses_and_switch(client, app)
     old_url = await client.get("/periods/summaries?kind=week&key=2026-W51")
     assert old_url.status_code == 200
     assert "周 2026-W51 总结" in old_url.text
+
+    # Partial endpoint returns the panel fragment for each state.
+    panel = await client.get("/periods/summaries/panel?kind=week&key=2026-W51")
+    assert panel.status_code == 200
+    assert "<html" not in panel.text
+    assert 'id="summary-panel-region"' in panel.text
+    assert "data-summary-markdown" in panel.text
+    assert "data-edit-summary" in panel.text
+    assert '<dialog id="summary-edit-dialog"' in panel.text
+    assert "data-summary-revisions" in panel.text
+    panel_draft = await client.get("/periods/summaries/panel?kind=week&key=2026-W52")
+    assert panel_draft.status_code == 200
+    assert "尚未保存总结" in panel_draft.text
+    assert "data-summary-markdown" not in panel_draft.text
+    panel_month = await client.get("/periods/summaries/panel?kind=month&key=2026-12")
+    assert panel_month.status_code == 200
+    assert "月 2026-12 总结" in panel_month.text
+    assert "2026-12-14 ~ 2027-01-03" in panel_month.text
+    panel_bad = await client.get("/periods/summaries/panel?kind=nope&key=x")
+    assert panel_bad.status_code == 400
+    assert "无效周期类型" in panel_bad.text
+
+    # Review page breadcrumbs still target review URLs (default mode).
+    review_page = await client.get("/periods/week/2026-W51")
+    assert review_page.status_code == 200
+    assert "data-summary-period-link" not in review_page.text
+    assert 'href="/periods/month/2026-12"' in review_page.text
 
     # Read-only/other spaces do not leak the admin's periods.
     created = await client.post(
@@ -530,6 +589,18 @@ async def test_summaries_period_dropdown_groups_statuses_and_switch(client, app)
     assert "2026-W51" not in other.text
     assert "2026-W53" not in other.text
     assert "已有总结" not in other.text
+    other_crumbs = re.findall(
+        r'<a class="crumb[^"]*"[^>]*data-summary-period-link[^>]*>', other.text
+    )
+    assert other_crumbs
+    assert all(f"owner_id={agent_id}" in crumb for crumb in other_crumbs)
+    other_panel = await client.get(
+        f"/periods/summaries/panel?kind=week&key=2026-W51&owner_id={agent_id}"
+    )
+    assert other_panel.status_code == 200
+    assert "data-edit-summary" not in other_panel.text
+    assert "data-summary-edit-form" not in other_panel.text
+    assert "2026-W51 ·" not in other_panel.text
     assert not await review_process.list_processes_for_periods(
         state.database, [str(w51["id"])], actor=admin, owner_id=agent_id
     )

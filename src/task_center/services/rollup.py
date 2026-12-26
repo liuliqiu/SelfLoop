@@ -33,7 +33,6 @@ from task_center.storage.db import Database
 from task_center.storage.models import BoundaryDecision, Period, Review, ReviewProcess
 from task_center.timeutil import now_iso
 from task_center.weekutil import (
-    parse_date,
     parse_week_label,
     week_end,
     week_label,
@@ -122,8 +121,7 @@ async def _resolve_children(
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Return (assigned_children, incomplete_children) for a parent period."""
     owner_id = parent.owner_id
-    parent_start = parse_date(parent.start_date)
-    parent_end = parse_date(parent.end_date)
+    parent_start, parent_end = periods.container_bounds(parent.kind, parent.key, parent.config)
     child_kind = PARENT_CHILD_KIND.get(parent.kind)
     if child_kind is None:
         raise ValidationError(f"{parent.kind} 周期不支持上卷", code="invalid_rollup")
@@ -162,21 +160,27 @@ async def _resolve_children(
         for year in range(parent_start.year, parent_end.year + 1):
             slots.append((f"{year}", date(year, 1, 1), date(year, 12, 31)))
 
-    for key, c_start, c_end in slots:
-        if remaining_existing := by_key.get(key):
-            c_start = parse_date(remaining_existing.start_date)
-            c_end = parse_date(remaining_existing.end_date)
+    for key, slot_start, slot_end in slots:
+        child_period = by_key.get(key)
         if child_kind == "year":
-            fully_contained = c_start >= parent_start and c_end <= parent_end
+            fully_contained = slot_start >= parent_start and slot_end <= parent_end
             if not fully_contained:
                 incomplete.append(
                     {
                         "key": key,
                         "kind": child_kind,
-                        "start_date": c_start.isoformat(),
-                        "end_date": c_end.isoformat(),
+                        "start_date": (
+                            child_period.start_date
+                            if child_period is not None and child_period.start_date
+                            else slot_start.isoformat()
+                        ),
+                        "end_date": (
+                            child_period.end_date
+                            if child_period is not None and child_period.end_date
+                            else slot_end.isoformat()
+                        ),
                         "reason": "incomplete_coverage",
-                        "period_id": by_key[key].id if key in by_key else None,
+                        "period_id": child_period.id if child_period is not None else None,
                     }
                 )
                 continue
@@ -184,17 +188,18 @@ async def _resolve_children(
         if child_kind == "year":
             target_parent = parent.key
         else:
-            target_parent = _assigned_parent_key(child_kind, c_start, c_end, decision, parent.kind)
+            target_parent = _assigned_parent_key(
+                child_kind, slot_start, slot_end, decision, parent.kind
+            )
         if target_parent != parent.key:
             continue
-        child_period = by_key.get(key)
         if child_period is None:
             assigned.append(
                 {
                     "key": key,
                     "kind": child_kind,
-                    "start_date": c_start.isoformat(),
-                    "end_date": c_end.isoformat(),
+                    "start_date": slot_start.isoformat(),
+                    "end_date": slot_end.isoformat(),
                     "period_id": None,
                     "exists": False,
                     "assignment": "decision" if decision else "default",
@@ -206,15 +211,15 @@ async def _resolve_children(
                 {
                     "key": key,
                     "kind": child_kind,
-                    "start_date": child_period.start_date,
-                    "end_date": child_period.end_date,
+                    "start_date": child_period.start_date or "",
+                    "end_date": child_period.end_date or "",
                     "period_id": child_period.id,
                     "exists": True,
                     "assignment": "decision" if decision else "default",
                     "decision": decision,
                 }
             )
-    assigned.sort(key=lambda item: item["start_date"])
+    assigned.sort(key=lambda item: (item["start_date"] or "", item["key"]))
     return assigned, incomplete
 
 

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 import pytest_asyncio
 
@@ -35,11 +37,19 @@ async def test_ensure_period_kinds_bounds_and_idempotency(database) -> None:
     assert by_date["id"] == week["id"]
 
     month = await periods.ensure_period(database, "month", "2026-12", actor=admin)
-    assert (month["start_date"], month["end_date"]) == ("2026-12-01", "2026-12-31")
+    # Parent spans are derived from existing assigned children (not natural month bounds).
+    assert (month["start_date"], month["end_date"]) == ("2026-12-14", "2026-12-20")
     quarter = await periods.ensure_period(database, "quarter", "2026-Q4", actor=admin)
-    assert (quarter["start_date"], quarter["end_date"]) == ("2026-10-01", "2026-12-31")
+    assert (quarter["start_date"], quarter["end_date"]) == ("2026-12-14", "2026-12-20")
     year = await periods.ensure_period(database, "year", "2026", actor=admin)
-    assert (year["start_date"], year["end_date"]) == ("2026-01-01", "2026-12-31")
+    assert (year["start_date"], year["end_date"]) == ("2026-12-14", "2026-12-20")
+    # A parent created with no existing children has an empty rollup span.
+    empty_month = await periods.ensure_period(database, "month", "2026-11", actor=admin)
+    assert (empty_month["start_date"], empty_month["end_date"]) == ("", "")
+    assert periods.container_bounds("month", "2026-11") == (
+        date(2026, 11, 1),
+        date(2026, 11, 30),
+    )
 
     # Parent links default by date bucket.
     assert week["parent_key"] == "2026-12"
@@ -59,7 +69,17 @@ async def test_multi_year_lengths_anchor_and_containment(database) -> None:
         database, "multi_year", length=4, start_year=2026, actor=admin
     )
     assert block["key"] == "2026-2029"
-    assert (block["start_date"], block["end_date"]) == ("2026-01-01", "2029-12-31")
+    # No existing year children yet -> empty rollup span; container keeps config bounds.
+    assert (block["start_date"], block["end_date"]) == ("", "")
+    assert periods.container_bounds("multi_year", block["key"], block["config"]) == (
+        date(2026, 1, 1),
+        date(2029, 12, 31),
+    )
+    # Date lookups use container bounds even when the derived rollup span is empty.
+    found = await periods.list_periods(
+        database, actor=admin, kind="multi_year", date_value="2027-06-01"
+    )
+    assert [item["key"] for item in found] == ["2026-2029"]
     assert block["config"]["length"] == 4
     assert block["config"]["anchor_date"] == "2026-01-01"
 
@@ -72,24 +92,46 @@ async def test_multi_year_lengths_anchor_and_containment(database) -> None:
         actor=admin,
     )
     assert anchored["key"] == "2010-2013"
-    assert (anchored["start_date"], anchored["end_date"]) == ("2010-07-01", "2013-06-30")
+    assert periods.container_bounds("multi_year", anchored["key"], anchored["config"]) == (
+        date(2010, 7, 1),
+        date(2013, 6, 30),
+    )
+    assert (anchored["start_date"], anchored["end_date"]) == ("", "")
 
     five = await periods.ensure_period(
         database, "multi_year", length=5, start_year=2030, actor=admin
     )
     assert five["key"] == "2030-2034"
-    assert five["end_date"] == "2034-12-31"
+    assert (five["start_date"], five["end_date"]) == ("", "")
+    assert periods.container_bounds("multi_year", five["key"], five["config"])[1] == date(
+        2034, 12, 31
+    )
 
     with pytest.raises(ValidationError):
         await periods.ensure_period(database, "multi_year", length=2, start_year=2026, actor=admin)
     with pytest.raises(ValidationError):
         await periods.ensure_period(database, "multi_year", length=4, actor=admin)
 
-    # A fully contained year links to the block.
+    # A fully contained year links to the block; its span flows up from descendants.
     year = await periods.ensure_period(database, "year", "2027", actor=admin)
     assert year["parent_kind"] == "multi_year"
     assert year["parent_key"] == "2026-2029"
     assert year["parent_id"] == block["id"]
+    assert (year["start_date"], year["end_date"]) == ("", "")
+    await periods.ensure_period(database, "week", "2027-W01", actor=admin)
+    await periods.ensure_period(database, "month", "2027-01", actor=admin)
+    await periods.ensure_period(database, "quarter", "2027-Q1", actor=admin)
+    week_start, week_end = periods.key_bounds("week", "2027-W01")
+    updated_year = await periods.ensure_period(database, "year", "2027", actor=admin)
+    assert (updated_year["start_date"], updated_year["end_date"]) == (
+        week_start.isoformat(),
+        week_end.isoformat(),
+    )
+    updated_block = await periods.ensure_period(database, "multi_year", "2026-2029", actor=admin)
+    assert (updated_block["start_date"], updated_block["end_date"]) == (
+        week_start.isoformat(),
+        week_end.isoformat(),
+    )
 
 
 async def test_period_owner_isolation_status_and_breadcrumb(database) -> None:
