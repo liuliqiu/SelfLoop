@@ -15,7 +15,7 @@ enabled = false
 requires = []
 # 自描述声明：本插件拥有的 artifact（kind:id 约定，见 docs/adr/ADR-008）。
 # health-review 声明 conflicts_with = ["garmin"]，故 garmin 启用时让位。
-provides = ["review_section:garmin.health", "cli:health"]
+provides = ["review_section:garmin.health", "cli:health", "material_source:health"]
 consumes = []
 conflicts_with = []
 
@@ -27,6 +27,7 @@ ai = false
 [plugin.contributions]
 cli_commands = ["health"]
 review_sections = ["garmin.health"]
+material_sources = ["health"]
 
 [plugin.config_schema.data_dir]
 label = "健康数据目录"

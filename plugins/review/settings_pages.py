@@ -241,7 +241,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         actor = await _require_admin(request)
         await period_actions.assert_write_space(state.database, actor=actor)
         review_philosophy.reset_philosophy(state.config)
-        return _redirect(notice="已恢复默认六方面复盘理念")
+        return _redirect(notice="已恢复默认四方面复盘理念")
 
     return router
 

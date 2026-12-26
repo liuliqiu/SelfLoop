@@ -569,7 +569,7 @@ async def test_health_register_fetch_task_cli(database, config, monkeypatch) -> 
     runner = CliRunner()
     first = await asyncio.to_thread(runner.invoke, cli.app, ["health", "register-fetch-task"])
     assert first.exit_code == 0, first.output
-    assert "0 22 * * 0" in first.output
+    assert "0 6 * * 1" in first.output
     assert "Asia/Shanghai" in first.output
 
     scripts_list = await scripts_service.list_scripts(database, include_archived=True)
@@ -579,7 +579,7 @@ async def test_health_register_fetch_task_cli(database, config, monkeypatch) -> 
     task_id = str(tasks_list[0]["id"])
     schedule = await schedules.get_schedule(database, task_id, config.timezone)
     assert schedule is not None
-    assert schedule["cron"] == "0 22 * * 0"
+    assert schedule["cron"] == "0 6 * * 1"
     assert schedule["enabled"] is True
     assert schedule["next_run_at"] is not None
 

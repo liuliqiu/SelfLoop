@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from task_center.services.review_health import HealthReviewSectionProvider
+from task_center.services.review_material_providers import GarminHealthMaterialProvider
 
 
 def _load_sibling(module_file: str, name: str) -> Any:
@@ -48,6 +49,7 @@ class Plugin:
     def register(self, ctx: Any) -> None:
         self.provider = HealthReviewSectionProvider()
         ctx.register_review_section_provider(self.provider)
+        ctx.register_material_source(GarminHealthMaterialProvider())
 
         cli_module = _load_sibling("cli.py", "cli")
         self.cli = cli_module.build_health_app()

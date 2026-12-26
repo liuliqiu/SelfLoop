@@ -62,6 +62,17 @@
   - skipped 写为 `review_processes.skipped_at`。
 - 新增 `scripts/migrate_legacy_summaries.py`：把旧 `planner_summaries.content` 原样写入 `reviews.markdown`（不生成草稿/过程/状态），元数据保存到 `ai_meta.legacy`；默认 dry-run，`--apply` 前自动 SQLite 备份，支持幂等重跑、冲突跳过、自定义区间跳过和可选 `--with-entries` 迁移旧周计划卡片。
 
+### 2.6 材料数据源、四段式与来源隔离（#33）
+
+- **材料由插件注册数据源提供**：内核 `material_sources` SPI（`MaterialSpec` 含 `description`/`tags`/`stage`、`MaterialQuery` 按时间范围查询、`MaterialItem`）；插件通过 `ctx.register_material_source` 注册并在禁用/卸载时自动注销。阶段元数据分 `我的输出`（含子类「协作产出」：与他人或 AI 协作）与 `外部输入`（他人或设备产出的数据，如 Garmin 手表测量）；具体材料项可覆盖默认阶段。
+- 已迁移数据源：周计划卡片、文件（review 插件）、周期上下文意图/下一步（review 插件）、对话补充、周指标、捕获（capture）、运行（automation）、链接（link-proxy）、Garmin 健康/运动（garmin / health-review）。
+- **材料组织**：周复盘以周计划卡片为核心，其他材料由规则/模型自动关联到卡片（`linked_by=auto/explicit`），用户可通过 `/review/material-links` 修改/解除关联；未关联材料单独成组。材料按内容/标签分组而非时间维度，默认界面紧凑，点击卡片或材料用原生 `<dialog>` 弹窗查看详情并调整关联。
+- **AI 材料汇总**：复盘开始时第一条 AI 消息为材料汇总（卡片、关联/未关联、分组与缺口）；月/季/年默认只读直接子周期已保存总结，需要时通过 `include_raw` / `?raw=1` 按时间范围核对原始材料。
+- **四段式 + 其他**：默认 `目标回顾 / 进展与成果 / 反思与收获 / 下周期重点`，系统保留兜底段 `其他`（为空时保存的总结隐藏）；保持单一草稿层次，不拆讨论提纲/总结模板两层。AI 从行为与数据直接生成变化观察写入「反思与收获」，不编造感受。
+- **意图闭环**：本周期意图优先取上一周期保存的「下一周期重点」（保存在总结 `ai_meta.next_period_focus`）；没有则在复盘中询问；复盘时顺便询问下一周期重点并写入「下周期重点」段落。
+- **溯源不展示**：草稿/总结 Markdown 与页面不显示来源 ID/依据行；`sections[].sources` 与总结 `ai_meta.provenance` 单独保存；AI 正文禁止写 ID/URL，渲染前再清洗来源标记。
+- Garmin 抓取任务改为每周一 06:00 抓取最近一个完整 ISO 周，并自动把已有任务的 executable/cwd/`--out` 更新为当前运行环境。
+
 ## 3. 后果
 
 - schema v13 新增 `review_processes`、`review_summary_revisions`，重建 `reviews` 表去掉状态列。

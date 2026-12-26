@@ -26,3 +26,4 @@ ai = false
 [plugin.contributions]
 api_routes = ["/links", "/l/{link_id}", "/api/v1/links"]
 ui_slots = ["nav"]
+material_sources = ["links"]

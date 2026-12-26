@@ -290,7 +290,7 @@ LIMIT :n;
 - `reviews`（静态总结表，schema v13 重建）：每个周期至多一行，`markdown` 非空是唯一权威总结内容。存在静态总结即已确认，不再有 `status`/`confirmed_at` 列和 `draft/confirmed/skipped` 状态机；旧六字段列仅作历史兼容保留，新流程不据此推导总结。
 - `review_processes`（动态过程表）：`period_id` 唯一；`state` JSON 保存消息、复盘理念快照、工作稿 sections、gaps、supplements、候选与已建卡映射及 AI 草稿元数据；`skipped_at` 是独立的跳过复盘标记。过程可继续讨论，但不直接写 `reviews.markdown`。
 - `review_summary_revisions`：静态总结显式编辑历史（`summary_id`、旧 `markdown`、`note`、`edited_at/created_at`、`owner_id/actor_id`）。编辑总结不启动复盘过程。
-- 材料（`review_materials`）继续动态查询周计划卡片/捕获/文件/运行/链接/补充材料与直接子周期静态总结，不做冻结快照；未确认草稿只在复盘工作台展示，不进入正式总结页、父周期材料或覆盖率。
+- 材料（`review_materials`）继续动态查询，但具体类别由插件注册的 `material_sources` 数据源提供（`MaterialSpec` 含 description/tags/stage，`MaterialQuery` 支持时间范围；阶段分我的输出/协作产出子类与外部输入）；周复盘材料以周计划卡片为核心自动关联，未关联材料单列；用户关联覆盖保存在 `review_processes.state.material_links`；月/季/年默认只读直接子周期已保存总结，按需 `include_raw` 核对原始材料；不做冻结快照；未确认草稿只在复盘工作台展示，不进入正式总结页、父周期材料或覆盖率。总结 `reviews.ai_meta` 另存 `next_period_focus`/`next_steps`/`strengthen`/`provenance`（溯源不渲染进 Markdown）。
 - 父周期覆盖率分子 = 已有静态总结的子周期数；缺口：`missing_period` / `missing_review` / `skipped`；父周期 AI/规则上卷草稿写入父周期 `review_processes`，不自动覆盖静态总结。
 - 增量列 `planner_entries.source` 保留：下一步候选创建的周计划卡片记录来源（`type=review`、`review_id/kind/key`、`candidate_key/kind`、`section`、`text`），用于幂等去重。
 - schema v13 升级：v12 的 `confirmed` Review 保留为静态总结（`markdown` 为空时用旧字段/legacy 内容补全一次）；旧适配器产生的带 `ai_meta.legacy.legacy_content` 的 draft 提升为静态总结；其他 draft 状态迁入 `review_processes`；skipped 写入 `review_processes.skipped_at`。

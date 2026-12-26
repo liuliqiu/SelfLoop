@@ -23,3 +23,4 @@ ai = false
 [plugin.contributions]
 job_handlers = ["capture.poll"]
 api_routes = ["/capture", "/api/v1/plugins/capture/info"]
+material_sources = ["captures"]

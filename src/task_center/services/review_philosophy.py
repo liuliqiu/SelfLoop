@@ -26,16 +26,22 @@ from task_center.errors import ValidationError
 PLUGIN_STATE_FILENAME = "plugins-state.json"
 PHILOSOPHY_KEY = "review_philosophy"
 
+EXTRA_SECTION_TITLE = "其他"
+EXTRA_SECTION_DESCRIPTION = "AI 无法归入其他段落的有价值内容放在这里；为空时保存后的总结隐藏。"
+
 DEFAULT_PHILOSOPHY: tuple[str, ...] = (
-    "意图",
-    "输入",
-    "输出",
-    "做成了什么",
-    "自身改变",
-    "下一步",
+    "目标回顾",
+    "进展与成果",
+    "反思与收获",
+    "下周期重点",
 )
 
 _DEFAULT_IDS = {
+    "目标回顾": "goals",
+    "进展与成果": "progress",
+    "反思与收获": "reflection",
+    "下周期重点": "next_focus",
+    # Legacy titles (kept for compatibility with old process snapshots).
     "意图": "intent",
     "输入": "input",
     "输出": "output",
@@ -165,6 +171,8 @@ def reset_philosophy(config: Config) -> list[dict[str, str]]:
 
 __all__ = [
     "DEFAULT_PHILOSOPHY",
+    "EXTRA_SECTION_DESCRIPTION",
+    "EXTRA_SECTION_TITLE",
     "PHILOSOPHY_KEY",
     "default_philosophy",
     "normalize_philosophy",

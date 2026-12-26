@@ -34,6 +34,7 @@ from task_center.services import (
 )
 from task_center.services.auth import AuthUser
 from task_center.services.review_philosophy import (
+    EXTRA_SECTION_TITLE,
     default_philosophy,
     normalize_philosophy,
     read_philosophy,
@@ -54,22 +55,25 @@ UNTRUSTED_CATEGORIES = {"captures", "files", "links"}
 
 
 def render_draft_markdown(draft: dict[str, Any]) -> str:
-    """Render the single draft state into Markdown (canonical text)."""
+    """Render the single draft state into human-readable Markdown only.
+
+    Structured provenance (``sources``) stays in draft state/DB and is never
+    rendered into the Markdown.  The reserved ``其他`` section is hidden when
+    empty; all other sections keep their headings.
+    """
     sections = [section for section in (draft.get("sections") or []) if isinstance(section, dict)]
     lines: list[str] = []
     for section in sections:
         title = str(section.get("title") or "").strip()
         if not title:
             continue
-        content = str(section.get("content") or "").strip()
+        content = _sanitize_content(str(section.get("content") or "").strip())
+        if title == EXTRA_SECTION_TITLE and not content:
+            continue
         lines.append(f"## {title}")
         lines.append("")
         if content:
             lines.append(content)
-            lines.append("")
-        sources = [str(item) for item in (section.get("sources") or []) if str(item)]
-        if sources:
-            lines.append("来源：" + "、".join(sources))
             lines.append("")
     return "\n".join(lines).strip() + ("\n" if lines else "")
 
@@ -126,9 +130,19 @@ def effective_review_markdown(review: dict[str, Any]) -> str:
 # State helpers
 
 
+def _draft_section_titles(philosophy: list[dict[str, str]]) -> list[str]:
+    titles = [item["title"] for item in philosophy]
+    if EXTRA_SECTION_TITLE not in titles:
+        titles.append(EXTRA_SECTION_TITLE)
+    return titles
+
+
 def _empty_draft(philosophy: list[dict[str, str]]) -> dict[str, Any]:
     return {
-        "sections": [{"title": item["title"], "content": "", "sources": []} for item in philosophy],
+        "sections": [
+            {"title": title, "content": "", "sources": []}
+            for title in _draft_section_titles(philosophy)
+        ],
         "gaps": [],
         "next_steps": [],
         "strengthen": [],
@@ -203,6 +217,28 @@ def _is_statement(text: str) -> bool:
     return not any(stripped.startswith(prefix) for prefix in _INTERROGATIVE)
 
 
+_SOURCE_ID_RE = re.compile(
+    r"\b(?:card|cap|file|run|link|child|supp|ctx|health|metrics)_[A-Za-z0-9_\-]+\b"
+)
+
+
+def _sanitize_content(text: str) -> str:
+    """Remove raw provenance IDs / source lines from human-readable content."""
+    lines: list[str] = []
+    for raw in str(text or "").splitlines():
+        stripped = raw.strip()
+        if stripped.startswith(("来源：", "来源:")):
+            continue
+        cleaned = re.sub(
+            r"\[(?:card|cap|file|run|link|child|supp|ctx|health|metrics)_[^\]]+\]", "", raw
+        )
+        cleaned = _SOURCE_ID_RE.sub("", cleaned)
+        cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).rstrip()
+        if cleaned.strip() or not stripped:
+            lines.append(cleaned)
+    return "\n".join(lines).strip()
+
+
 def _dedupe(lines: list[str]) -> list[str]:
     seen: set[str] = set()
     output: list[str] = []
@@ -246,36 +282,59 @@ def _normalize_sections(
 
     ordered: list[dict[str, Any]] = []
     titles = [item["title"] for item in philosophy]
+    extra_ai = ai_by_title.get(EXTRA_SECTION_TITLE)
+    extra_prev = prev_by_title.get(EXTRA_SECTION_TITLE)
     for title in titles:
         if title in ai_by_title:
             source = ai_by_title[title]
-            content = str(source.get("content") or "").strip()
+            content = _sanitize_content(str(source.get("content") or "").strip())
             sources = [str(item) for item in (source.get("sources") or []) if str(item)]
         elif title in prev_by_title:
             source = prev_by_title[title]
-            content = str(source.get("content") or "").strip()
+            content = _sanitize_content(str(source.get("content") or "").strip())
             sources = [str(item) for item in (source.get("sources") or []) if str(item)]
         else:
             content = ""
             sources = []
         ordered.append({"title": title, "content": content, "sources": sources})
-    # Keep AI extra custom sections (not in philosophy) after the ordered ones.
+    # Keep AI extra custom sections (not in philosophy/其他) before 其他.
     for title, source in ai_by_title.items():
-        if title in titles:
+        if title in titles or title == EXTRA_SECTION_TITLE:
             continue
         ordered.append(
             {
                 "title": title,
-                "content": str(source.get("content") or "").strip(),
+                "content": _sanitize_content(str(source.get("content") or "").strip()),
                 "sources": [str(item) for item in (source.get("sources") or []) if str(item)],
             }
         )
+    extra_content = ""
+    extra_sources: list[str] = []
+    if extra_ai is not None:
+        extra_content = _sanitize_content(str(extra_ai.get("content") or "").strip())
+        extra_sources = [str(item) for item in (extra_ai.get("sources") or []) if str(item)]
+    elif extra_prev is not None:
+        extra_content = _sanitize_content(str(extra_prev.get("content") or "").strip())
+        extra_sources = [str(item) for item in (extra_prev.get("sources") or []) if str(item)]
+    ordered.append(
+        {"title": EXTRA_SECTION_TITLE, "content": extra_content, "sources": extra_sources}
+    )
     if notes:
         for note in notes:
             if not any(note in str(section.get("content") or "") for section in ordered):
                 target = next(
-                    (s for s in ordered if "改变" in str(s.get("title") or "")),
-                    ordered[-1] if ordered else None,
+                    (
+                        s
+                        for s in ordered
+                        if any(
+                            keyword in str(s.get("title") or "")
+                            for keyword in ("反思", "改变", "收获")
+                        )
+                    ),
+                    next(
+                        (s for s in ordered if str(s.get("title") or "") != EXTRA_SECTION_TITLE),
+                        ordered[-1] if ordered else None,
+                    ),
                 )
                 if target is None:
                     target = {"title": "补充", "content": "", "sources": []}
@@ -286,12 +345,19 @@ def _normalize_sections(
     return ordered, next_steps, strengthen
 
 
+def _next_focus_title(sections: list[dict[str, Any]]) -> str:
+    for candidate in ("下周期重点", "下一步", "下一周期重点"):
+        if any(str(s.get("title")) == candidate for s in sections):
+            return candidate
+    return "下周期重点"
+
+
 def _apply_next_and_strengthen(
     sections: list[dict[str, Any]],
     next_steps: list[str],
     strengthen: list[str],
 ) -> list[dict[str, Any]]:
-    def _replace_bullets(section: dict[str, Any], items: list[str], fallback_title: str) -> None:
+    def _replace_bullets(section: dict[str, Any], items: list[str]) -> None:
         if not items:
             return
         existing = str(section.get("content") or "").strip()
@@ -299,24 +365,21 @@ def _apply_next_and_strengthen(
         bullets = [f"- {item}" for item in items]
         kept = [line for line in lines if line not in bullets]
         merged = "\n".join([*kept, *bullets]).strip()
-        section["content"] = merged
+        section["content"] = _sanitize_content(merged)
 
-    next_section = next((s for s in sections if str(s.get("title")) == "下一步"), None)
-    if next_steps:
-        if next_section is None:
-            next_section = {"title": "下一步", "content": "", "sources": []}
-            sections.append(next_section)
-        _replace_bullets(next_section, next_steps, "下一步")
-    strengthen_section = next((s for s in sections if str(s.get("title")) == "下周期加强"), None)
-    if strengthen:
-        if strengthen_section is None:
-            strengthen_section = {"title": "下周期加强", "content": "", "sources": []}
-            sections.append(strengthen_section)
-        _replace_bullets(strengthen_section, strengthen, "下周期加强")
-    elif (
-        strengthen_section is not None and not str(strengthen_section.get("content") or "").strip()
-    ):
-        sections.remove(strengthen_section)
+    items = [*next_steps, *[item for item in strengthen if item not in next_steps]]
+    if not items:
+        return sections
+    title = _next_focus_title(sections)
+    target = next((s for s in sections if str(s.get("title")) == title), None)
+    if target is None:
+        target = {"title": title, "content": "", "sources": []}
+        extra_index = next(
+            (i for i, s in enumerate(sections) if str(s.get("title")) == EXTRA_SECTION_TITLE),
+            len(sections),
+        )
+        sections.insert(extra_index, target)
+    _replace_bullets(target, items)
     return sections
 
 
@@ -369,19 +432,22 @@ def _ensure_supplements_in_sections(
             continue
         title = str(supplement.get("title") or "补充材料").strip()
         text = str(supplement.get("text") or "").strip()
-        line = f"- 对话补充：{title}：{text} [{source_id}]".strip()
+        line = f"- 对话补充：{title}：{text}".strip()
         target = next(
             (
                 s
                 for s in sections
-                if str(s.get("title") or "") in ("输入", "输入区")
-                or "输入" in str(s.get("title") or "")
+                if any(keyword in str(s.get("title") or "") for keyword in ("进展", "成果", "输入"))
             ),
             None,
         )
         if target is None:
             target = next(
-                (s for s in sections if str(s.get("title") or "") == "意图"),
+                (
+                    s
+                    for s in sections
+                    if str(s.get("title") or "") in ("目标回顾", "意图", "反思与收获", "其他")
+                ),
                 sections[-1] if sections else None,
             )
         if target is None:
@@ -404,14 +470,35 @@ def _ensure_supplements_in_sections(
 
 
 def _materials_text(materials: dict[str, Any]) -> str:
+    from task_center.material_sources import stage_label, tag_label
+
     lines: list[str] = []
     for category in materials.get("categories") or []:
-        lines.append(f"### {category['label']}（{category['count']}）")
+        description = str(category.get("description") or "").strip()
+        tags = "、".join(tag_label(str(tag)) for tag in (category.get("tags") or [])) or "—"
+        stage = stage_label(str(category.get("stage") or ""))
+        header = f"### {category['label']}（{category['count']}）"
+        if description:
+            header += f" — {description}"
+        header += f" [标签: {tags}；阶段: {stage}]"
+        lines.append(header)
         for item in category.get("items") or []:
+            item_tags = "、".join(tag_label(str(tag)) for tag in (item.get("tags") or []))
             lines.append(
-                f"- [{item['source_id']}] {item.get('time', '')} · {item.get('source', '')} · "
-                f"{item.get('title', '')}：{item.get('summary', '')} ({item.get('href', '')})"
+                f"- [来源 {item['source_id']}] {item.get('time', '')} · {item.get('source', '')} · "
+                f"标签: {item_tags or '—'}：{item.get('title', '')}：{item.get('summary', '')}"
             )
+    if materials.get("cards"):
+        lines.append("### 卡片与材料关联（自动关联，可纠正）")
+        for card in materials["cards"]:
+            rel = card.get("materials") or []
+            related = "、".join(str(item.get("title") or "") for item in rel) or "无"
+            lines.append(f"- {card.get('title', '')} ← {related}")
+    if materials.get("unlinked"):
+        lines.append(
+            "### 未关联材料："
+            + "、".join(str(item.get("title") or "") for item in materials["unlinked"])
+        )
     if materials.get("gaps"):
         lines.append("### 缺口（未确认/缺失子周期）")
         for gap in materials["gaps"]:
@@ -468,19 +555,36 @@ def _draft_text(state: dict[str, Any]) -> str:
     return markdown.strip() or "(空草稿)"
 
 
+def _section_root(title: str) -> str:
+    text = str(title or "")
+    if any(word in text for word in ("目标", "意图", "回顾")):
+        return "goals"
+    if any(word in text for word in ("反思", "收获", "改变", "自身")):
+        return "reflection"
+    if any(word in text for word in ("下周期", "下一步", "下一周期", "下一步")):
+        return "next_focus"
+    if "其他" in text:
+        return "other"
+    if any(word in text for word in ("进展", "成果", "产出", "输出", "做成")):
+        return "progress"
+    if "输入" in text:
+        return "progress"
+    return "progress"
+
+
 def _rule_draft(
     philosophy: list[dict[str, str]],
     materials: dict[str, Any],
     previous: dict[str, Any],
     *,
     fallback_reason: str = "",
+    first_turn: bool = False,
 ) -> dict[str, Any]:
     """Deterministic rule-based draft used when AI is unavailable."""
     by_category: dict[str, list[dict[str, Any]]] = {
         str(category.get("key")): list(category.get("items") or [])
         for category in materials.get("categories") or []
     }
-    lines_by_root: dict[str, list[str]] = {}
     cards = by_category.get("cards", [])
     captures_items = by_category.get("captures", [])
     files_items = by_category.get("files", [])
@@ -488,48 +592,99 @@ def _rule_draft(
     links_items = by_category.get("links", [])
     children_items = by_category.get("children", [])
     supplements = by_category.get("supplements", [])
+    context_items = by_category.get("context", [])
+    health_items = by_category.get("health", [])
+    metrics_items = by_category.get("metrics", [])
 
     def _entry_lines(items: list[dict[str, Any]]) -> list[str]:
         return [
-            f"- {item.get('title', '')}：{item.get('summary', '')} [{item.get('source_id')}]"
+            f"- {item.get('title', '')}：{item.get('summary', '')}"
             for item in items
+            if str(item.get("title") or "").strip() or str(item.get("summary") or "").strip()
         ]
 
-    if cards:
-        lines_by_root["input"] = _entry_lines(cards)
-        lines_by_root["output"] = _entry_lines(cards)
-        lines_by_root["done"] = _entry_lines(cards)
-    if captures_items:
-        lines_by_root.setdefault("input", []).extend(_entry_lines(captures_items))
-    if files_items:
-        lines_by_root.setdefault("input", []).extend(_entry_lines(files_items))
-    if runs_items:
-        lines_by_root.setdefault("output", []).extend(_entry_lines(runs_items))
-    if links_items:
-        lines_by_root.setdefault("input", []).extend(_entry_lines(links_items))
-    if supplements:
-        lines_by_root.setdefault("input", []).extend(_entry_lines(supplements))
-    if children_items:
-        lines_by_root["input"] = _entry_lines(children_items)
-        lines_by_root["output"] = _entry_lines(children_items)
-        lines_by_root["done"] = _entry_lines(children_items)
-
     sources_by_root: dict[str, list[str]] = {}
-    for key, lines in lines_by_root.items():
-        ids = re.findall(r"\[([A-Za-z0-9_:\-]+)\]", "\n".join(lines))
-        sources_by_root[key] = _dedupe(ids)
+
+    def _add(root: str, items: list[dict[str, Any]], lines: list[str] | None = None) -> None:
+        rows = lines if lines is not None else _entry_lines(items)
+        if rows:
+            previous_rows = lines_by_root.setdefault(root, [])
+            for row in rows:
+                if row not in previous_rows:
+                    previous_rows.append(row)
+        ids = [str(item.get("source_id") or "") for item in items if item.get("source_id")]
+        if ids:
+            sources_by_root[root] = _dedupe([*sources_by_root.get(root, []), *ids])
+
+    lines_by_root: dict[str, list[str]] = {}
+    # 目标回顾: context from previous review (intent / next steps / strengthen).
+    if context_items:
+        _add("goals", context_items)
+    # 进展与成果: cards and all factual materials.
+    for group in (
+        cards,
+        runs_items,
+        files_items,
+        children_items,
+        captures_items,
+        links_items,
+        supplements,
+        health_items,
+        metrics_items,
+    ):
+        if group:
+            _add("progress", group)
+    # 反思与收获: data-grounded observations only (no fabricated feelings).
+    observations: list[str] = []
+    if cards:
+        tag_counts: dict[str, int] = {}
+        for card in cards:
+            tags = [str(t) for t in (card.get("tags") or []) if str(t) not in ("plan",)]
+            key = tags[0] if tags else "other"
+            tag_counts[key] = tag_counts.get(key, 0) + 1
+        parts = [f"{key} {count} 张" for key, count in sorted(tag_counts.items())]
+        observations.append(f"- 本周记录了 {len(cards)} 条周计划卡片（{'、'.join(parts)}）。")
+    if runs_items:
+        observations.append(f"- 本周有 {len(runs_items)} 条自动化运行记录。")
+    health_digest = [
+        f"{item.get('title', '')}：{item.get('summary', '')}" for item in health_items[:3]
+    ]
+    if health_digest:
+        observations.append("- 从健康/运动数据看：" + "；".join(health_digest))
+    if supplements:
+        observations.append(f"- 本周对话补充了 {len(supplements)} 条事实材料。")
+    if not observations and materials.get("total", 0) > 0:
+        observations.append("- 本周有可用材料，但行为/数据变化线索还不足，等待补充。")
+    if observations:
+        lines_by_root["reflection"] = observations
+        reflection_ids: list[str] = []
+        for group in (cards, runs_items, health_items, supplements):
+            reflection_ids.extend(str(item.get("source_id") or "") for item in group)
+        sources_by_root["reflection"] = _dedupe(reflection_ids)
+    next_steps = list(previous.get("next_steps") or [])
+    strengthen = list(previous.get("strengthen") or [])
+    next_lines = [f"- {item}" for item in [*next_steps, *strengthen]]
+    if next_lines:
+        _add("next_focus", [], next_lines)
 
     sections: list[dict[str, Any]] = []
     for item in philosophy:
-        section_id = str(item.get("id") or "")
-        content = "\n".join(lines_by_root.get(section_id, [])).strip()
+        title = item["title"]
+        root = _section_root(title)
         sections.append(
             {
-                "title": item["title"],
-                "content": content,
-                "sources": sources_by_root.get(section_id, []),
+                "title": title,
+                "content": _sanitize_content("\n".join(lines_by_root.get(root, [])).strip()),
+                "sources": sources_by_root.get(root, []),
             }
         )
+    sections.append(
+        {
+            "title": EXTRA_SECTION_TITLE,
+            "content": "",
+            "sources": [],
+        }
+    )
     gaps: list[dict[str, Any]] = []
     if materials.get("total", 0) == 0:
         gaps.append(
@@ -538,17 +693,44 @@ def _rule_draft(
                 "sources": [],
             }
         )
-    reply = (
-        "AI 暂不可用，已按当前材料和理念生成规则草稿；你可以继续补充事实或材料。"
-        if fallback_reason
-        else "已按当前材料更新草稿。"
+    has_intent = any(
+        "意图" in str(item.get("title") or "")
+        or "intent" in [str(tag) for tag in (item.get("tags") or [])]
+        for item in context_items
     )
+    if not has_intent:
+        gaps.append(
+            {
+                "question": "本周期你最想推进什么（本周期意图）？如果没有，也可以直接跳过。",
+                "sources": [],
+            }
+        )
+    has_next_focus = bool(next_steps or strengthen) or any(
+        str(section.get("title")) in ("下周期重点", "下一步", "下一周期重点")
+        and str(section.get("content") or "").strip()
+        for section in (previous.get("sections") or [])
+        if isinstance(section, dict)
+    )
+    if not has_next_focus:
+        gaps.append(
+            {
+                "question": "下一周期（下周）的重点/意图是什么？",
+                "sources": [],
+            }
+        )
+    summary_text = str(materials.get("summary_text") or "").strip()
+    if first_turn:
+        reply = summary_text or "本周材料汇总：当前没有可用材料。"
+    elif fallback_reason:
+        reply = "AI 暂不可用，已按当前材料更新规则草稿；你可以继续补充事实或材料。"
+    else:
+        reply = "已按当前材料更新草稿。"
     return {
         "reply": reply,
         "sections": sections,
         "gaps": gaps,
-        "next_steps": list(previous.get("next_steps") or []),
-        "strengthen": list(previous.get("strengthen") or []),
+        "next_steps": next_steps,
+        "strengthen": strengthen,
     }
 
 
@@ -594,6 +776,10 @@ async def _invoke_update(
         period=period,
         config=config,
         extras=[item for item in supplements if isinstance(item, dict)],
+        actor=actor,
+        overrides={
+            str(key): str(value) for key, value in (state.get("material_links") or {}).items()
+        },
     )
     period_label = (
         f"{period.get('kind')} {period.get('key')} "
@@ -603,6 +789,7 @@ async def _invoke_update(
         "period": period_label,
         "philosophy": _philosophy_text(philosophy),
         "materials": _materials_text(materials),
+        "material_summary": str(materials.get("summary_text") or ""),
         "draft": _draft_text(state),
         "history": _history_text(list(state.get("messages") or [])),
         "message": message or "(开始复盘)",
@@ -666,7 +853,13 @@ async def _invoke_update(
         reason = ai_error or (
             str(result.error or result.status) if result is not None else "AI 不可用"
         )
-        rule = _rule_draft(philosophy, materials, draft_previous, fallback_reason=reason)
+        rule = _rule_draft(
+            philosophy,
+            materials,
+            draft_previous,
+            fallback_reason=reason,
+            first_turn=first_turn,
+        )
         # Preserve explicit user statements on top of the rule draft.
         ai_sections = rule["sections"]
         next_steps = rule.get("next_steps") or []
@@ -700,6 +893,10 @@ async def _invoke_update(
         source_ids = list(result.source_ids) if result is not None else []
         ai_meta["source_ids"] = source_ids
 
+    if first_turn:
+        summary_text = str(materials.get("summary_text") or "").strip()
+        if summary_text and "材料汇总" not in reply:
+            reply = f"{summary_text}\n\n{reply}".strip()
     notes = [statement for statement in statements if _is_statement(statement)]
     sections, _prev_next, _prev_strengthen = _normalize_sections(
         philosophy, draft_previous, ai_sections, notes=notes
@@ -1008,6 +1205,53 @@ async def append_to_draft(
     return {"process": updated, "state": updated["state"]}
 
 
+async def set_material_link(
+    db: Database,
+    period_id: str,
+    *,
+    material_source_id: str,
+    card_source_id: str = "",
+    actor: AuthUser | None = None,
+    owner_id: str | None = None,
+) -> dict[str, Any]:
+    """Persist a manual material→card association override (empty = unlink)."""
+    clean_material = str(material_source_id or "").strip()
+    clean_card = str(card_source_id or "").strip()
+    if not clean_material:
+        raise ValidationError("缺少材料 ID", code="invalid_material_link")
+    if clean_card and not clean_card.startswith("card_"):
+        raise ValidationError("无效的卡片 ID", code="invalid_material_link")
+    acting, target = await _owner_write(db, actor, owner_id)
+    summary = await reviews.get_review_for_period(db, period_id, actor=acting, owner_id=target)
+    if summary is not None:
+        raise ValidationError("该周期已有静态总结，不能调整材料关联", code="summary_exists")
+    process = await review_process.get_process_for_period(
+        db, period_id, actor=acting, owner_id=target
+    )
+    state = chat_state(process)
+    if process is None or state is None:
+        raise NotFoundError("复盘尚未开始", code="review_not_started")
+    links_map = dict(state.get("material_links") or {})
+    if clean_card:
+        links_map[clean_material] = clean_card
+    else:
+        links_map[clean_material] = ""
+    state["material_links"] = links_map
+    updated = await _save_state(
+        db,
+        process_id=str(process["id"]),
+        state=state,
+        actor=acting,
+        owner_id=target,
+    )
+    return {
+        "process": updated,
+        "state": updated["state"],
+        "material_source_id": clean_material,
+        "card_source_id": clean_card,
+    }
+
+
 async def resolve_gap(
     db: Database,
     period_id: str,
@@ -1069,6 +1313,27 @@ def _candidate_key(review_id: str, kind: str, text: str) -> str:
     return f"{review_id}:{kind}:{digest}"
 
 
+def _next_focus_lines(draft: dict[str, Any]) -> list[str]:
+    lines: list[str] = []
+    for section in draft.get("sections") or []:
+        if not isinstance(section, dict):
+            continue
+        if str(section.get("title") or "") not in ("下周期重点", "下一步", "下一周期重点"):
+            continue
+        for raw in str(section.get("content") or "").splitlines():
+            text = raw.strip()
+            if text.startswith(("- ", "* ")):
+                text = text[2:].strip()
+            text = _sanitize_content(text)
+            if text and text not in lines:
+                lines.append(text)
+    for item in draft.get("next_steps") or []:
+        text = str(item or "").strip()
+        if text and text not in lines:
+            lines.append(text)
+    return lines
+
+
 def build_candidates(review_id: str, draft: dict[str, Any]) -> list[dict[str, Any]]:
     candidates: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -1080,8 +1345,12 @@ def build_candidates(review_id: str, draft: dict[str, Any]) -> list[dict[str, An
     next_items = list(draft.get("next_steps") or [])
     # Also derive candidates from the rendered 下一步 section so manual edits in
     # the current draft flow into end-of-review candidates.
+    next_section_titles = {"下周期重点", "下一步", "下一周期重点"}
     for section in draft.get("sections") or []:
-        if not isinstance(section, dict) or str(section.get("title") or "") != "下一步":
+        if (
+            not isinstance(section, dict)
+            or str(section.get("title") or "") not in next_section_titles
+        ):
             continue
         for raw_line in str(section.get("content") or "").splitlines():
             line = raw_line.strip()
@@ -1153,9 +1422,19 @@ async def save_process_as_summary(
     markdown = render_draft_markdown(draft)
     if not markdown.strip():
         raise ValidationError("复盘过程还没有可保存的内容", code="empty_summary")
+    next_focus_meta = _next_focus_lines(draft)
+    provenance_meta = [
+        {"title": str(section.get("title") or ""), "sources": list(section.get("sources") or [])}
+        for section in (draft.get("sections") or [])
+        if isinstance(section, dict) and section.get("sources")
+    ]
     summary_meta: dict[str, Any] = {
         "source": "review_process",
         "philosophy": list(state.get("philosophy") or []),
+        "next_steps": list(draft.get("next_steps") or []),
+        "strengthen": list(draft.get("strengthen") or []),
+        "next_period_focus": next_focus_meta,
+        "provenance": provenance_meta,
     }
     if isinstance(state.get("rollup"), dict):
         summary_meta["rollup"] = state["rollup"]
@@ -1517,6 +1796,7 @@ async def build_review_view(
     can_write: bool,
     gateway: AIGateway | None = None,
     actor: AuthUser | None = None,
+    include_raw: bool = False,
 ) -> dict[str, Any]:
     """Assemble review workbench data read-only (never starts AI or writes)."""
     summary = await reviews.get_review_for_period(
@@ -1539,6 +1819,12 @@ async def build_review_view(
         period=period,
         config=config,
         extras=[item for item in supplements if isinstance(item, dict)],
+        actor=actor,
+        include_raw=include_raw,
+        overrides={
+            str(key): str(value)
+            for key, value in ((state or {}).get("material_links") or {}).items()
+        },
     )
     source_map: dict[str, dict[str, Any]] = {}
     for category in materials.get("categories") or []:
@@ -1577,6 +1863,8 @@ async def build_review_view(
         "markdown_html": None,
         "messages": messages,
         "materials": materials,
+        "material_summary": str(materials.get("summary_text") or ""),
+        "material_links": dict((state or {}).get("material_links") or {}),
         "source_map": source_map,
         "supplements": supplements,
         "skipped": bool(process and process.get("skipped_at")),
@@ -1605,6 +1893,7 @@ __all__ = [
     "save_process_ai_draft",
     "save_process_as_summary",
     "send_message",
+    "set_material_link",
     "skip_period_review",
     "start_or_resume",
 ]

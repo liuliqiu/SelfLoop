@@ -1,4 +1,4 @@
-"""Fetch the previous complete ISO week of Garmin health data."""
+"""Fetch the latest complete ISO week of Garmin health data."""
 
 from __future__ import annotations
 
@@ -51,7 +51,7 @@ def _parse_today(value: str | None) -> date:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="fetch_prev_week",
-        description="抓取上一个完整 ISO 周的 Garmin 健康数据，并把日志写入文件。",
+        description="抓取最近一个完整 ISO 周的 Garmin 健康数据，并把日志写入文件。",
     )
     parser.add_argument(
         "--out",
@@ -98,7 +98,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     with log_path.open("a", encoding="utf-8") as log:
         tee = _Tee(sys.stdout, log)
         with contextlib.redirect_stdout(tee), contextlib.redirect_stderr(tee):
-            print(f"[{stamp}] 抓取上一周 {start.isoformat()} ~ {end.isoformat()} -> {out}")
+            print(f"[{stamp}] 抓取最近完整周 {start.isoformat()} ~ {end.isoformat()} -> {out}")
             try:
                 code = fetch_garmin.main(command)
             except Exception as exc:

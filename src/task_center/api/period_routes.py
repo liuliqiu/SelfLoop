@@ -637,7 +637,9 @@ async def adapt_legacy(request: Request, payload: AdaptRequest) -> dict[str, obj
 
 
 @router.get("/periods/{period_id}/materials")
-async def get_period_materials(request: Request, period_id: str) -> dict[str, object]:
+async def get_period_materials(
+    request: Request, period_id: str, include_raw: bool = False
+) -> dict[str, object]:
     app = state(request)
     actor = actor_of(request)
     owner_id = _optional_owner(request) or actor.id
@@ -654,6 +656,12 @@ async def get_period_materials(request: Request, period_id: str) -> dict[str, ob
         period=period,
         config=app.config,
         extras=extras,
+        actor=actor,
+        include_raw=include_raw,
+        overrides={
+            str(key): str(value)
+            for key, value in ((state_data or {}).get("material_links") or {}).items()
+        },
     )
     return {"period": period, "materials": materials}
 

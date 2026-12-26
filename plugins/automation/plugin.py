@@ -23,6 +23,7 @@ from typing import Any
 
 from task_center.api.pages import create_templates
 from task_center.services.automation_jobs import AutomationArgvJobHandler
+from task_center.services.review_material_providers import RunsMaterialProvider
 
 
 def _load_sibling(module_file: str, name: str) -> Any:
@@ -49,6 +50,7 @@ class Plugin:
         pages_module = _load_sibling("pages.py", "pages")
 
         ctx.register_job_handler("automation.argv", AutomationArgvJobHandler())
+        ctx.register_material_source(RunsMaterialProvider())
 
         self.router = api_module.create_router()
         ctx.register_api_router(self.router)
