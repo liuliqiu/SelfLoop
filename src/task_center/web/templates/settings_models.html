@@ -7,7 +7,7 @@
 {% if notice %}<div class="alert warn" data-models-notice>{{ notice }}</div>{% endif %}
 {% if not error and request.query_params.get('error') %}<div class="alert error" data-models-error>{{ request.query_params.get('error') }}</div>{% endif %}
 
-<section class="panel" id="models-status" data-models-state="{{ models_state }}">
+<section class="panel" id="models-status" data-models-state="{{ models_state }}" data-models-available="{{ 'true' if models_available else 'false' }}">
   <div class="panel-head">
     <div>
       <h2>AI 模型状态</h2>
@@ -17,7 +17,14 @@
   <div class="alert warn" data-models-secret-hint>
     AI 密钥只从环境变量读取，不在设置页保存明文；这里只填环境变量名（<code>api_key_env</code>）。
   </div>
+  {% if not models_available %}
+  <div class="alert error models-unavailable-hint" data-models-unavailable-hint data-models-unavailable-reason="{{ models_unavailable_reason }}">
+    <div><strong>AI 当前不可用：</strong><span data-models-unavailable-reason-text>{{ models_unavailable_reason }}</span></div>
+    <div class="small models-fix-hint" data-models-fix-hint>修复提示：{{ models_fix_hint }}</div>
+  </div>
+  {% endif %}
   <div class="row" data-models-status-row>
+    <span class="badge {{ 'status-success' if models_available else 'status-warn' }}" data-models-availability-label>{{ '可用' if models_available else '不可用' }}</span>
     <span class="badge {{ models_state_badge }}" data-models-state-label>{{ models_state_label }}</span>
     <span class="muted small">状态: <code>{{ models_state }}</code></span>
     <span class="muted small">默认 profile: <code data-models-default-profile>{{ models_status.default_profile }}</code></span>
@@ -80,6 +87,7 @@
         <th>模型</th>
         <th>base_url</th>
         <th>api_key_env</th>
+        <th>可用状态</th>
         <th>Key 状态</th>
         <th>单价（in/out per 1k）</th>
         <th>预算</th>
@@ -89,7 +97,7 @@
     </thead>
     <tbody>
       {% for profile in model_profiles %}
-      <tr data-model-profile="{{ profile.name }}" data-model-provider="{{ profile.provider }}" data-model-key-available="{{ 'true' if profile.key_available else 'false' }}">
+      <tr data-model-profile="{{ profile.name }}" data-model-provider="{{ profile.provider }}" data-model-key-available="{{ 'true' if profile.key_available else 'false' }}" data-model-available="{{ 'true' if profile.available else 'false' }}" data-model-unavailable-reason="{{ profile.unavailable_reason }}">
         <td>
           <span class="strong">{{ profile.name }}</span>
           {% if profile.is_default %}<span class="badge status-success" data-model-default>默认</span>{% endif %}
@@ -98,6 +106,12 @@
         <td>{{ profile.model or '—' }}</td>
         <td class="mono small">{{ profile.resolved_base_url or '—' }}{% if profile.base_url_env %}<div class="muted small">env: {{ profile.base_url_env }}</div>{% endif %}</td>
         <td class="mono small">{{ profile.api_key_env or '—' }}</td>
+        <td data-model-availability>
+          <span class="badge {{ profile.availability_badge }}" data-model-availability-label>{{ profile.availability_label }}</span>
+          {% if not profile.available %}
+          <div class="muted small models-availability-reason" data-model-availability-reason>{{ profile.unavailable_reason }}</div>
+          {% endif %}
+        </td>
         <td>
           <span class="badge {{ profile.key_badge }}" data-model-key-status>{{ profile.key_label }}</span>
         </td>

@@ -243,7 +243,31 @@ class AIGateway:
             mock_responses=self._mock_responses,
         )
 
+    def _profile_availability(self, profile: AiProfileConfig) -> tuple[bool, str]:
+        """Return ``(available, unavailable_reason)`` for one profile.
+
+        ``unavailable_reason`` is empty when available and a user-facing
+        Chinese explanation otherwise (issue #35: clear reason in settings).
+        """
+
+        if not self.ai_config.enabled:
+            return False, "AI 已关闭"
+        if profile.provider == "mock":
+            return True, ""
+        if profile.provider != "openai":
+            return False, f"不支持的 provider: {profile.provider}"
+        if not profile.model or not profile.model.strip():
+            return False, "未配置模型"
+        if not profile.api_key_env or not profile.api_key_env.strip():
+            return False, "缺少 API Key（未配置 api_key_env）"
+        if not profile.key_available():
+            return False, f"缺少 API Key（环境变量 {profile.api_key_env} 未设置）"
+        if not profile.resolved_base_url().strip():
+            return False, "未配置 base_url"
+        return True, ""
+
     def profile_status(self, profile: AiProfileConfig) -> dict[str, Any]:
+        available, unavailable_reason = self._profile_availability(profile)
         return {
             "name": profile.name,
             "provider": profile.provider,
@@ -251,6 +275,8 @@ class AIGateway:
             "base_url": profile.resolved_base_url(),
             "api_key_env": profile.api_key_env,
             "key_available": profile.key_available(),
+            "available": available,
+            "unavailable_reason": unavailable_reason,
             "timeout_seconds": profile.timeout_seconds,
             "max_output_tokens": profile.max_output_tokens,
             "temperature": profile.temperature,
@@ -272,9 +298,21 @@ class AIGateway:
             state = "missing_key"
         else:
             state = "ready"
+        if not ai.enabled:
+            available = False
+            unavailable_reason = "AI 已关闭"
+        elif default is None:
+            available = False
+            unavailable_reason = f"未找到默认 profile: {ai.default_profile}"
+        else:
+            default_row = self.profile_status(default)
+            available = bool(default_row["available"])
+            unavailable_reason = str(default_row["unavailable_reason"])
         return {
             "enabled": ai.enabled,
             "state": state,
+            "available": available,
+            "unavailable_reason": unavailable_reason,
             "default_profile": ai.default_profile,
             "budget_usd": ai.budget_usd,
             "rate_limit_per_minute": ai.rate_limit_per_minute,

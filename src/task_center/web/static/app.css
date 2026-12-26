@@ -636,3 +636,5 @@ dialog.save-dialog[open] { position: fixed; inset: 0; margin: auto; max-height: 
   .review-message.is-user { margin-left: 0; }
   .review-draft-head { flex-wrap: wrap; }
 }
+.models-availability-reason { margin-top: 4px; max-width: 260px; white-space: normal; }
+.models-fix-hint { margin-top: 4px; }

@@ -456,8 +456,98 @@ async def test_gateway_status_and_profiles(monkeypatch: pytest.MonkeyPatch) -> N
     assert {"default", "cheap", "strong"} <= names
     strong = next(p for p in status["profiles"] if p["name"] == "strong")
     assert strong["key_available"] is False
+    assert strong["available"] is False
+    assert "缺少 API Key" in strong["unavailable_reason"]
+    assert "STRONG_KEY" in strong["unavailable_reason"]
+    cheap = next(p for p in status["profiles"] if p["name"] == "cheap")
+    assert cheap["available"] is True
+    assert cheap["unavailable_reason"] == ""
+    assert status["available"] is True
+    assert status["unavailable_reason"] == ""
     disabled_status = AIGateway(_config(enabled=False)).status()
     assert disabled_status["state"] == "disabled"
+    assert disabled_status["available"] is False
+    assert disabled_status["unavailable_reason"] == "AI 已关闭"
+    disabled_default = next(p for p in disabled_status["profiles"] if p["name"] == "default")
+    assert disabled_default["available"] is False
+    assert disabled_default["unavailable_reason"] == "AI 已关闭"
+
+
+def test_profile_status_availability_rules(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("READY_KEY", raising=False)
+    monkeypatch.delenv("MISSING_KEY", raising=False)
+    # ready: key env present.
+    monkeypatch.setenv("READY_KEY", "present-value")
+    ready_profile = AiProfileConfig(
+        name="ready", provider="openai", model="gpt-test", api_key_env="READY_KEY"
+    )
+    gateway = AIGateway(_config(provider="openai", model="gpt-test", api_key_env="READY_KEY"))
+    ready = gateway.profile_status(ready_profile)
+    assert ready["available"] is True
+    assert ready["unavailable_reason"] == ""
+    assert ready["key_available"] is True
+
+    # missing_key: reason includes the env variable name, key_available kept compatible.
+    missing_profile = AiProfileConfig(
+        name="missing", provider="openai", model="gpt-test", api_key_env="MISSING_KEY"
+    )
+    gateway_missing = AIGateway(
+        _config(provider="openai", model="gpt-test", api_key_env="MISSING_KEY")
+    )
+    missing = gateway_missing.profile_status(missing_profile)
+    assert missing["available"] is False
+    assert missing["key_available"] is False
+    assert missing["unavailable_reason"] == "缺少 API Key（环境变量 MISSING_KEY 未设置）"
+    missing_status = gateway_missing.status()
+    assert missing_status["state"] == "missing_key"
+    assert missing_status["available"] is False
+    assert missing_status["unavailable_reason"] == "缺少 API Key（环境变量 MISSING_KEY 未设置）"
+
+    # unconfigured: empty model.
+    unconfigured_profile = AiProfileConfig(
+        name="empty-model", provider="openai", model="", api_key_env="READY_KEY"
+    )
+    unconfigured = gateway.profile_status(unconfigured_profile)
+    assert unconfigured["available"] is False
+    assert unconfigured["unavailable_reason"] == "未配置模型"
+    unconfigured_status = AIGateway(
+        _config(provider="openai", model="", api_key_env="READY_KEY")
+    ).status()
+    assert unconfigured_status["state"] == "unconfigured"
+    assert unconfigured_status["available"] is False
+    assert unconfigured_status["unavailable_reason"] == "未配置模型"
+
+    # disabled: global switch off, even for a ready openai profile.
+    disabled_gateway = AIGateway(
+        _config(enabled=False, provider="openai", model="gpt-test", api_key_env="READY_KEY")
+    )
+    disabled = disabled_gateway.profile_status(ready_profile)
+    assert disabled["available"] is False
+    assert disabled["unavailable_reason"] == "AI 已关闭"
+    assert disabled_gateway.status()["available"] is False
+    assert disabled_gateway.status()["unavailable_reason"] == "AI 已关闭"
+
+    # mock: available without any key.
+    mock_profile = AiProfileConfig(name="mock", provider="mock", model="", api_key_env="")
+    mock = gateway.profile_status(mock_profile)
+    assert mock["available"] is True
+    assert mock["unavailable_reason"] == ""
+    mock_status = AIGateway(_config(provider="mock", model="", api_key_env="")).status()
+    assert mock_status["state"] == "ready"
+    assert mock_status["available"] is True
+    assert mock_status["unavailable_reason"] == ""
+
+    # Other incomplete config: empty api_key_env and unsupported provider.
+    no_env_profile = AiProfileConfig(
+        name="no-env", provider="openai", model="gpt-test", api_key_env=""
+    )
+    no_env = gateway.profile_status(no_env_profile)
+    assert no_env["available"] is False
+    assert "api_key_env" in no_env["unavailable_reason"]
+    unknown_profile = AiProfileConfig(name="x", provider="other", model="m", api_key_env="K")
+    unknown = gateway.profile_status(unknown_profile)
+    assert unknown["available"] is False
+    assert "不支持的 provider" in unknown["unavailable_reason"]
 
 
 async def test_invoke_with_real_services_as_context(database) -> None:
