@@ -96,6 +96,55 @@
     });
   }
 
+  function initGapActions() {
+    document.querySelectorAll("[data-gap-now-form]").forEach(function (form) {
+      if (form.getAttribute("data-gap-bound") === "1") {
+        return;
+      }
+      form.setAttribute("data-gap-bound", "1");
+      form.addEventListener("submit", function (event) {
+        const textarea = document.querySelector(
+          "[data-review-message-form] textarea[name='message']"
+        );
+        if (!textarea) {
+          return;
+        }
+        // Progressive enhancement: focus the conversation composer with the
+        // gap question prefilled so the user can answer directly instead of
+        // only flipping the gap badge. No-JS still posts the real form.
+        event.preventDefault();
+        const question = form.getAttribute("data-gap-question") || "";
+        const gapIndex = form.getAttribute("data-gap-index") || "";
+        const prefix = question ? "关于「" + question + "」：" : "";
+        const current = textarea.value.trim();
+        if (!current) {
+          textarea.value = prefix;
+        } else if (current.indexOf(prefix) !== 0) {
+          textarea.value = prefix + current;
+        }
+        const messageForm = textarea.closest("[data-review-message-form]") || document.querySelector(
+          "[data-review-message-form]"
+        );
+        if (messageForm && gapIndex) {
+          let hidden = messageForm.querySelector("input[name='gap_index']");
+          if (!hidden) {
+            hidden = document.createElement("input");
+            hidden.type = "hidden";
+            hidden.name = "gap_index";
+            messageForm.appendChild(hidden);
+          }
+          hidden.value = gapIndex;
+        }
+        textarea.scrollIntoView({ block: "center" });
+        textarea.focus();
+        const end = textarea.value.length;
+        if (typeof textarea.setSelectionRange === "function") {
+          textarea.setSelectionRange(end, end);
+        }
+      });
+    });
+  }
+
   function initWorkbench() {
     const workspace = document.querySelector("[data-review-workspace]");
     if (!workspace) {
@@ -103,6 +152,7 @@
     }
     // View switch links use a plain GET navigation (no fetch, no AI call); keep
     // the "markdown" query param out of forms by only relying on server state.
+    initGapActions();
   }
 
   if (document.readyState === "loading") {

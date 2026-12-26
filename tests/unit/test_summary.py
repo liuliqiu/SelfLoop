@@ -19,6 +19,24 @@ def test_generic_success_summary() -> None:
     assert "执行成功" in text
 
 
+def test_success_stderr_line_count_not_in_summary_text() -> None:
+    summary, text = build_summary(
+        executable="echo",
+        status="success",
+        exit_code=0,
+        term_signal=None,
+        duration_ms=1200,
+        timeout_seconds=60,
+        stdout_tail=b"hello\n",
+        stderr_tail=b"warning\n",
+        stdout_lines=19,
+        stderr_lines=1,
+    )
+    assert "错误输出" not in text
+    assert "错误输出" not in "".join(str(item) for item in summary["bullets"])
+    assert summary["metrics"]["stderr_lines"] == 1
+
+
 def test_generic_failure_contains_error() -> None:
     summary, text = build_summary(
         executable="false",

@@ -128,8 +128,8 @@ def build_summary(
             bullets = [f"用时 {human_duration(duration)}"]
         if error:
             bullets.append(f"错误：{error}")
-    if status == "success" and stderr_lines:
-        bullets.append(f"错误输出 {stderr_lines} 行")
+    # Ordinary successful-run stderr line counts stay in structured metrics
+    # only; they are not user-facing summary text (issue #37).
 
     rsync = _rsync_summary(
         executable=executable,

@@ -69,6 +69,10 @@ class MaterialSpec:
     tags: tuple[str, ...] = ()
     stage: str = STAGE_EXTERNAL_INPUT
     order: int = 100
+    # Optional coverage hint emitted when this source has no data for a period
+    # (for example Garmin health not fetched).  It becomes a coverage note, not
+    # a user question (issue #37).
+    coverage_label: str = ""
 
 
 @dataclass(frozen=True, slots=True)

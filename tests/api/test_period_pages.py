@@ -853,5 +853,76 @@ async def test_review_workbench_layout_gap_box_and_save_dialog(
         ".review-card-section",
         ".gap-box",
         ".save-dialog",
+        ".gap-reason",
     ):
         assert selector in css.text
+
+
+async def test_review_gap_now_direct_answer_and_local_message_time(
+    client: httpx.AsyncClient, app
+) -> None:
+    from task_center.services import review_process
+
+    state = app.state.tc
+    admin = await access.ensure_default_admin(state.database)
+    today = local_today(state.config)
+    current_week = week_label(week_start(today))
+    started = await client.post(
+        f"/periods/week/{current_week}/review/start", follow_redirects=False
+    )
+    assert started.status_code == 303
+    period = await _period_dict(app, "week", current_week)
+    page = await client.get(f"/periods/week/{current_week}")
+    assert page.status_code == 200
+    html = page.text
+    assert "data-gap-now-form" in html
+    assert "data-gap-question=" in html
+    assert "data-gap-kind=" in html
+    js = await client.get("/static/review_workbench.js")
+    assert js.status_code == 200
+    for token in (
+        "data-gap-now-form",
+        "data-gap-question",
+        "textarea[name='message']",
+        "gap_index",
+        "focus()",
+    ):
+        assert token in js.text
+
+    process = await review_process.get_process_for_period(
+        state.database, period["id"], actor=admin, owner_id=admin.id
+    )
+    assert process is not None
+    gaps = process["state"]["draft"]["gaps"]
+    target_index = next(index for index, gap in enumerate(gaps) if gap.get("kind") != "coverage")
+    # Sending an answer with gap_index marks the gap resolved as "now" while
+    # still using the normal conversation input.
+    posted = await client.post(
+        f"/periods/week/{current_week}/review/messages",
+        data={"message": "关于缺口：已直接补充回答", "gap_index": str(target_index)},
+        follow_redirects=False,
+    )
+    assert posted.status_code == 303
+    process = await review_process.get_process_for_period(
+        state.database, period["id"], actor=admin, owner_id=admin.id
+    )
+    assert process is not None
+    assert process["state"]["draft"]["gaps"][target_index]["resolution"] == "now"
+
+    # Review conversation timestamps are rendered in configured timezone, not UTC.
+    message_state = dict(process["state"])
+    message_state["messages"] = [
+        {
+            "role": "user",
+            "content": "本地时间检查",
+            "created_at": "2026-12-25T16:30:00+00:00",
+            "ai_generated": False,
+        }
+    ]
+    await review_process.save_process_state(
+        state.database, str(process["id"]), message_state, actor=admin, owner_id=admin.id
+    )
+    timed_page = await client.get(f"/periods/week/{current_week}")
+    assert timed_page.status_code == 200
+    assert "2026-12-26 00:30:00" in timed_page.text
+    assert "2026-12-25 16:30" not in timed_page.text

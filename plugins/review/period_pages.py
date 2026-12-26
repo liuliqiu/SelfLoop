@@ -9,6 +9,7 @@ which enforce owner/write permissions.
 
 from __future__ import annotations
 
+import contextlib
 from datetime import timedelta
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -1394,6 +1395,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         owner_id = request.query_params.get("owner_id")
         form = await request.form()
         message = _form_text(form, "message")
+        gap_index_text = _form_text(form, "gap_index").strip()
         try:
             await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
             period, target, _cw = await period_home.resolve_period_view(
@@ -1408,6 +1410,16 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 actor=actor,
                 owner_id=target,
             )
+            if gap_index_text.isdigit():
+                with contextlib.suppress(AppError):
+                    await review_chat.resolve_gap(
+                        state.database,
+                        str(period["id"]),
+                        index=int(gap_index_text),
+                        action="now",
+                        actor=actor,
+                        owner_id=target,
+                    )
         except AppError as exc:
             return _redirect_to_review(kind, key, owner_id, error=exc.message)
         return _redirect_to_review(kind, key, owner_id, done="sent", view="card")
