@@ -203,7 +203,8 @@ async def test_philosophy_settings_controls_and_effect_boundary(
     current_week = week_label(week_start(today))
     workbench = await client.get(f"/periods/week/{current_week}", follow_redirects=True)
     assert workbench.status_code == 200
-    assert "本次复盘理念（只读）" in workbench.text
+    assert "本次复盘理念（只读）" not in workbench.text
+    assert 'id="review-head"' not in workbench.text
     assert "调整理念" not in workbench.text
     started = await client.post(
         f"/periods/week/{current_week}/review/start", follow_redirects=False
@@ -223,18 +224,43 @@ async def test_philosophy_settings_controls_and_effect_boundary(
     assert 'value="回顾"' in after_page.text
     assert 'value="成果"' in after_page.text
     # In-progress review keeps its starting philosophy; no message inserted.
-    current_again = await client.get(f"/periods/week/{current_week}", follow_redirects=True)
-    assert (
-        "本次复盘理念（只读）：目标回顾 / 进展与成果 / 反思与收获 / 下周期重点"
-        in current_again.text
+    from task_center.services import review_process
+
+    state = app.state.tc
+    admin = await access.ensure_default_admin(state.database)
+    period = await _period_dict(app, "week", current_week)
+    process = await review_process.get_process_for_period(
+        state.database, period["id"], actor=admin, owner_id=admin.id
     )
+    assert process is not None
+    assert [item["title"] for item in process["state"]["philosophy"]] == [
+        "目标回顾",
+        "进展与成果",
+        "反思与收获",
+        "下周期重点",
+    ]
+    current_again = await client.get(f"/periods/week/{current_week}", follow_redirects=True)
+    assert "本次复盘理念（只读）" not in current_again.text
     assert "调整理念" not in current_again.text
 
     # Next week's review uses the saved philosophy.
     next_week = week_label(week_start(today) + timedelta(days=7))
     next_page = await client.get(f"/periods/week/{next_week}", follow_redirects=True)
     assert next_page.status_code == 200
-    assert "本次复盘理念（只读）：回顾 / 成果 / 下一步" in next_page.text
+    started_next = await client.post(
+        f"/periods/week/{next_week}/review/start", follow_redirects=False
+    )
+    assert started_next.status_code == 303
+    next_period = await _period_dict(app, "week", next_week)
+    next_process = await review_process.get_process_for_period(
+        state.database, next_period["id"], actor=admin, owner_id=admin.id
+    )
+    assert next_process is not None
+    assert [item["title"] for item in next_process["state"]["philosophy"]] == [
+        "回顾",
+        "成果",
+        "下一步",
+    ]
 
     # Reset restores the default four aspects.
     reset = await client.post("/settings/periods/philosophy/reset", follow_redirects=False)
@@ -745,3 +771,87 @@ async def test_review_material_modal_and_manual_association_route(
     )
     assert process is not None
     assert process["state"]["material_links"][f"cap_{capture['id']}"] == f"card_{card['id']}"
+
+
+async def test_review_workbench_layout_gap_box_and_save_dialog(
+    client: httpx.AsyncClient, app
+) -> None:
+    from task_center.services import planner
+
+    state = app.state.tc
+    admin = await access.ensure_default_admin(state.database)
+    today = local_today(state.config)
+    current_week = week_label(week_start(today))
+    await planner.create_entry(
+        state.database,
+        entry_date=today.isoformat(),
+        tag="work",
+        start_time=None,
+        end_time=None,
+        content="本周完成的卡片",
+        actor=admin,
+    )
+    started = await client.post(
+        f"/periods/week/{current_week}/review/start", follow_redirects=False
+    )
+    assert started.status_code == 303
+    appended = await client.post(
+        f"/periods/week/{current_week}/review/draft",
+        data={"section_title": "下周期重点", "content": "- 验证候选"},
+        follow_redirects=False,
+    )
+    assert appended.status_code == 303
+    page = await client.get(f"/periods/week/{current_week}")
+    assert page.status_code == 200
+    html = page.text
+
+    # Removed legacy header panel and bottom save section.
+    assert 'id="review-head"' not in html
+    assert "本周复盘" not in html
+    assert 'id="review-save-summary"' not in html
+    assert "本次复盘理念（只读）" not in html
+
+    # Material sidebar: gaps at the top, compact chips, collapsible groups.
+    material_start = html.index('id="review-materials"')
+    gap_pos = html.index("需要补充的重点", material_start)
+    chips_pos = html.index("条材料", material_start)
+    assert material_start < gap_pos < chips_pos
+    assert 'class="gap-box"' in html
+    assert "<details" in html and "material-group" in html
+    assert 'data-material-category="work"' in html
+    assert "未关联材料" in html
+    assert "summary_dialog.js" in html
+    assert "material-dialog" in html
+    assert 'data-dialog-open="material-card-' in html
+
+    # Draft header: 卡片/内容 toggle then the save button; dialog has candidates.
+    toggle_pos = html.index("data-draft-view-toggle")
+    save_btn_pos = html.index('data-dialog-open="review-save-dialog"')
+    assert toggle_pos < save_btn_pos
+    assert ">内容</a>" in html
+    assert "Markdown 渲染" not in html
+    assert 'id="review-save-dialog"' in html
+    assert "data-save-summary-form" in html
+    assert "data-next-candidates" in html
+    # No-JS fallback link opens the same dialog via server-side open state.
+    assert "?save=1" in html
+    fallback_page = await client.get(f"/periods/week/{current_week}?save=1")
+    assert fallback_page.status_code == 200
+    fallback_html = fallback_page.text
+    assert '<dialog class="summary-dialog save-dialog"' in fallback_html
+    assert 'id="review-save-dialog"' in fallback_html
+    assert " open>" in fallback_html.split('id="review-save-dialog"')[1][:120]
+
+    css = await client.get("/static/app.css")
+    assert css.status_code == 200
+    for selector in (
+        ".review-grid",
+        ".review-main",
+        ".material-group > summary",
+        ".material-row",
+        ".review-message.is-ai",
+        ".review-card-section",
+        ".gap-box",
+        ".save-dialog",
+    ):
+        assert selector in css.text

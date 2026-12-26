@@ -388,3 +388,84 @@ async def test_long_period_reads_raw_materials_only_on_demand(database) -> None:
     assert "cards" in raw_keys
     assert "W51 原始卡片机密" in json.dumps(on_demand, ensure_ascii=False)
     assert any("核对原始材料" in note for note in on_demand["notes"])
+
+
+async def test_legacy_six_section_process_migrates_to_four_sections(database) -> None:
+    admin = await _admin(database)
+    period = await _period(database, admin, "week", "2026-W52")
+    started = await review_chat.start_or_resume(
+        database, period["id"], gateway=None, config=None, actor=admin
+    )
+    state = dict(started["state"])
+    state["philosophy"] = [
+        {"id": "intent", "title": "意图"},
+        {"id": "input", "title": "输入"},
+        {"id": "output", "title": "输出"},
+        {"id": "done", "title": "做成了什么"},
+        {"id": "change", "title": "自身改变"},
+        {"id": "next_steps", "title": "下一步"},
+    ]
+    state["draft"] = {
+        "sections": [
+            {"title": "意图", "content": "旧意图", "sources": ["card_1"]},
+            {"title": "输入", "content": "旧输入", "sources": ["cap_1"]},
+            {"title": "输出", "content": "旧输出", "sources": ["file_1"]},
+            {"title": "做成了什么", "content": "旧成果", "sources": ["card_2"]},
+            {"title": "自身改变", "content": "旧反思", "sources": []},
+            {"title": "下一步", "content": "- 旧下一步", "sources": []},
+            {"title": "下周期加强", "content": "- 旧加强", "sources": []},
+        ],
+        "gaps": [],
+        "next_steps": ["旧下一步"],
+        "strengthen": ["旧加强"],
+        "statements": [],
+        "updated_at": "2026-12-25T00:00:00Z",
+    }
+    state["messages"] = [
+        {
+            "role": "assistant",
+            "content": "旧的泛泛回复",
+            "created_at": "2026-12-25T00:00:00Z",
+            "ai_generated": {},
+        }
+    ]
+    await review_process.save_process_state(
+        database, str(started["process"]["id"]), state, actor=admin, owner_id=admin.id
+    )
+
+    # Read-only view shows migrated four sections + 其他 and summary first message.
+    view = await review_chat.build_review_view(
+        database,
+        period=period,
+        owner_id=admin.id,
+        config=None,
+        can_write=False,
+        actor=admin,
+    )
+    assert view["view_state"] == "draft"
+    sections = {section["title"]: section for section in view["draft"]["sections"]}
+    assert list(sections) == [*review_philosophy.DEFAULT_PHILOSOPHY, "其他"]
+    assert "旧意图" in sections["目标回顾"]["content"]
+    assert "旧输入" in sections["进展与成果"]["content"]
+    assert "旧输出" in sections["进展与成果"]["content"]
+    assert "旧成果" in sections["进展与成果"]["content"]
+    assert "旧反思" in sections["反思与收获"]["content"]
+    assert "旧下一步" in sections["下周期重点"]["content"]
+    assert "旧加强" in sections["下周期重点"]["content"]
+    assert set(sections["进展与成果"]["sources"]) == {"cap_1", "file_1", "card_2"}
+    assert "材料汇总" in view["messages"][0]["content"]
+    assert any(msg["content"] == "旧的泛泛回复" for msg in view["messages"])
+
+    # Resuming/writing persists the migrated state (legacy_migrated marker).
+    resumed = await review_chat.start_or_resume(
+        database, period["id"], gateway=None, config=None, actor=admin
+    )
+    saved_state = await review_process.get_process_for_period(
+        database, period["id"], actor=admin, owner_id=admin.id
+    )
+    assert saved_state is not None
+    assert saved_state["state"].get("legacy_migrated")
+    assert [s["title"] for s in resumed["state"]["draft"]["sections"]] == [
+        *review_philosophy.DEFAULT_PHILOSOPHY,
+        "其他",
+    ]
