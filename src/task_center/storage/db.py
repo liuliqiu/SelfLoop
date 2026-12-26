@@ -23,9 +23,9 @@ from task_center import __version__
 from task_center.config import Config
 from task_center.storage.models import Base, SchemaMeta
 from task_center.timeutil import now_iso
-from task_center.weekutil import majority_month
+from task_center.weekutil import majority_month, parse_week_label, week_end
 
-SCHEMA_VERSION = "14"
+SCHEMA_VERSION = "15"
 
 _OWNED_TABLES = ("scripts", "tasks", "task_schedules", "runs")
 _REVIEW_OWNED_TABLES = ("planner_entries", "planner_summaries", "planner_meta", "links")
@@ -427,6 +427,193 @@ def _migrate_v14_parent_links(conn: Any) -> None:
                 "UPDATE periods SET parent_kind = ?, parent_key = ?, parent_id = ? WHERE id = ?",
                 (parent_kind, parent_key, parent_id, str(row[0])),
             )
+
+
+def _container_bounds_for_migration(
+    kind: str, key: str, config: dict[str, Any]
+) -> tuple[date, date]:
+    if kind == "multi_year":
+        anchor_raw = config.get("anchor_date")
+        if anchor_raw:
+            anchor = date.fromisoformat(str(anchor_raw))
+        else:
+            anchor = date(int(key.split("-")[0]), 1, 1)
+        raw_length = config.get("length")
+        if raw_length is not None:
+            length = int(raw_length)
+        else:
+            parts = key.split("-")
+            length = int(parts[1]) - int(parts[0]) + 1 if anchor_raw is None else 5
+        end = date(anchor.year + length, anchor.month, anchor.day) - timedelta(days=1)
+        return anchor, end
+    if kind == "week":
+        start = parse_week_label(key)
+        return start, week_end(start)
+    if kind == "month":
+        year_text, month_text = key.split("-")
+        year, month = int(year_text), int(month_text)
+        start = date(year, month, 1)
+        next_first = date(year + 1, 1, 1) if month == 12 else date(year, month + 1, 1)
+        return start, next_first - timedelta(days=1)
+    if kind == "quarter":
+        year_text, quarter_text = key.split("-Q")
+        year, quarter = int(year_text), int(quarter_text)
+        start_month = (quarter - 1) * 3 + 1
+        start = date(year, start_month, 1)
+        end_year, end_month = (year + 1, 1) if start_month == 10 else (year, start_month + 3)
+        return start, date(end_year, end_month, 1) - timedelta(days=1)
+    if kind == "year":
+        year = int(key)
+        return date(year, 1, 1), date(year, 12, 31)
+    raise ValueError(f"unknown period kind: {kind}")
+
+
+def _migrate_v15_period_spans(conn: Any) -> None:
+    """Recompute derived rollup spans for parent periods (schema v15).
+
+    Parent ``start_date/end_date`` become the min/max span of existing directly
+    assigned children (recursively week -> month -> quarter -> year ->
+    multi_year), or empty string when no child exists.  Child dates/content,
+    summaries and timestamps are untouched.  Idempotent.
+    """
+    if not _table_columns(conn, "periods"):
+        return
+    _migrate_v14_parent_links(conn)
+    raw_rows = conn.exec_driver_sql(
+        "SELECT id, owner_id, kind, key, start_date, end_date, parent_kind, parent_key, "
+        "parent_id, status, config FROM periods"
+    ).all()
+    parsed_rows: list[dict[str, Any]] = []
+    for row in raw_rows:
+        config_raw = row[10]
+        if isinstance(config_raw, str):
+            try:
+                config = json.loads(config_raw) if config_raw else {}
+            except ValueError:
+                config = {}
+        elif isinstance(config_raw, dict):
+            config = dict(config_raw)
+        else:
+            config = {}
+        parsed_rows.append(
+            {
+                "id": str(row[0]),
+                "owner_id": str(row[1]),
+                "kind": str(row[2]),
+                "key": str(row[3]),
+                "start_date": str(row[4] or ""),
+                "end_date": str(row[5] or ""),
+                "parent_kind": row[6],
+                "parent_key": row[7],
+                "parent_id": row[8],
+                "status": str(row[9] or "open"),
+                "config": config,
+            }
+        )
+
+    def update_row(item: dict[str, Any], *, parent: bool = False, span: bool = False) -> None:
+        if parent:
+            conn.exec_driver_sql(
+                "UPDATE periods SET parent_kind = ?, parent_key = ?, parent_id = ? WHERE id = ?",
+                (
+                    item["parent_kind"],
+                    item["parent_key"],
+                    item["parent_id"],
+                    item["id"],
+                ),
+            )
+        if span:
+            conn.exec_driver_sql(
+                "UPDATE periods SET start_date = ?, end_date = ? WHERE id = ?",
+                (item["start_date"], item["end_date"], item["id"]),
+            )
+
+    owners: dict[str, list[dict[str, Any]]] = {}
+    for item in parsed_rows:
+        owners.setdefault(item["owner_id"], []).append(item)
+
+    for rows in owners.values():
+        by_id = {item["id"]: item for item in rows}
+        # 1) Re-derive year -> multi_year links using container bounds.
+        blocks = sorted(
+            (
+                item
+                for item in rows
+                if item["kind"] == "multi_year" and item["status"] != "archived"
+            ),
+            key=lambda item: item["key"],
+        )
+        for item in rows:
+            if item["kind"] != "year":
+                continue
+            try:
+                y_start, y_end = _container_bounds_for_migration("year", item["key"], {})
+            except (ValueError, IndexError):
+                continue
+            chosen: dict[str, Any] | None = None
+            for block in blocks:
+                try:
+                    b_start, b_end = _container_bounds_for_migration(
+                        "multi_year", block["key"], block["config"]
+                    )
+                except (ValueError, IndexError):
+                    continue
+                if b_start <= y_start and b_end >= y_end:
+                    chosen = block
+                    break
+            desired = (
+                ("multi_year", chosen["key"], chosen["id"])
+                if chosen is not None
+                else (None, None, None)
+            )
+            if (
+                item["parent_kind"],
+                item["parent_key"],
+                item["parent_id"],
+            ) != desired:
+                item["parent_kind"], item["parent_key"], item["parent_id"] = desired
+                update_row(item, parent=True)
+
+        # 2) Week leaves always use canonical ISO bounds.
+        for item in rows:
+            if item["kind"] != "week":
+                continue
+            try:
+                w_start, w_end = _container_bounds_for_migration("week", item["key"], {})
+            except (ValueError, IndexError):
+                continue
+            new_start, new_end = w_start.isoformat(), w_end.isoformat()
+            if item["start_date"] != new_start or item["end_date"] != new_end:
+                item["start_date"], item["end_date"] = new_start, new_end
+                update_row(item, span=True)
+
+        # 3) Parent spans from existing assigned direct children (recursive).
+        for parent_kind, child_kind in (
+            ("month", "week"),
+            ("quarter", "month"),
+            ("year", "quarter"),
+            ("multi_year", "year"),
+        ):
+            groups: dict[str, list[dict[str, Any]]] = {}
+            for child in rows:
+                if child["kind"] != child_kind:
+                    continue
+                if child["parent_kind"] != parent_kind or not child["parent_key"]:
+                    continue
+                if child["parent_kind"] == "multi_year" and child["parent_id"] not in by_id:
+                    continue
+                groups.setdefault(str(child["parent_key"]), []).append(child)
+            for item in rows:
+                if item["kind"] != parent_kind:
+                    continue
+                children = groups.get(item["key"], [])
+                starts = [child["start_date"] for child in children if child["start_date"]]
+                ends = [child["end_date"] for child in children if child["end_date"]]
+                new_start = min(starts) if starts else ""
+                new_end = max(ends) if ends else ""
+                if item["start_date"] != new_start or item["end_date"] != new_end:
+                    item["start_date"], item["end_date"] = new_start, new_end
+                    update_row(item, span=True)
 
 
 _REVIEW_DDL = {
@@ -942,6 +1129,7 @@ class Database:
                 await conn.run_sync(_ensure_v12_columns)
                 await conn.run_sync(_migrate_v13)
                 await conn.run_sync(_migrate_v14_parent_links)
+                await conn.run_sync(_migrate_v15_period_spans)
                 await conn.execute(
                     update(SchemaMeta)
                     .where(SchemaMeta.key == "schema_version")
@@ -952,21 +1140,23 @@ class Database:
                     .where(SchemaMeta.key == "app_version")
                     .values(value=__version__)
                 )
-            elif version in {"4", "5", "6", "7", "8", "9", "10", "11", "12", "13"}:
+            elif version in {"4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14"}:
                 # v5 planner tables, v6 auth tables, v7 automation ownership,
                 # v8 review/link/uploads ownership, v9 collaboration tables,
                 # v10 period domain tables, v11 AI tool audit, v12 link click
                 # events + additive columns, v13 static summaries + dynamic
                 # review_processes/revisions, v14 derived parent-link repair
-                # (majority-month default). Tables are created by
-                # metadata.create_all above; old tables/data are migrated by
-                # _migrate_v13/_migrate_v14_parent_links; legacy planner_* rows
-                # remain untouched.
+                # (majority-month default), v15 derived period rollup spans.
+                # Tables are created by metadata.create_all above; old
+                # tables/data are migrated by
+                # _migrate_v13/_migrate_v14_parent_links/_migrate_v15_period_spans;
+                # legacy planner_* rows remain untouched.
                 await conn.run_sync(_migrate_v7_ownership)
                 await conn.run_sync(_migrate_v8_review_ownership)
                 await conn.run_sync(_ensure_v12_columns)
                 await conn.run_sync(_migrate_v13)
                 await conn.run_sync(_migrate_v14_parent_links)
+                await conn.run_sync(_migrate_v15_period_spans)
                 await conn.execute(
                     update(SchemaMeta)
                     .where(SchemaMeta.key == "schema_version")

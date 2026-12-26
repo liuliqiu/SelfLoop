@@ -97,6 +97,12 @@ def _print_human(result: dict[str, Any]) -> None:
                 f"{report['summaries_mappable']}，跳过 {skipped_count}；"
                 f"旧周计划卡片 {report['entries_total']}"
             )
+            for item in report.get("planned") or []:
+                print(
+                    f"  映射 {item.get('id')}: {item.get('start')} ~ {item.get('end')} -> "
+                    f"{item.get('kind')} {item.get('key')} "
+                    f"({item.get('mapping_reason', 'exact_calendar')})"
+                )
             for item in report.get("summaries_skipped") or []:
                 print(
                     f"  跳过 {item.get('id')}: {item.get('reason')} "
@@ -115,6 +121,12 @@ def _print_human(result: dict[str, Any]) -> None:
                 print(
                     f"  冲突 {item.get('id')}: 周期 {item.get('period_kind')} "
                     f"{item.get('period_key')} 已有总结 {item.get('existing_summary_id')}"
+                )
+            for item in report.get("mapped") or []:
+                print(
+                    f"  映射 {item.get('id')}: {item.get('period_start')} ~ "
+                    f"{item.get('period_end')} -> {item.get('kind')} {item.get('key')} "
+                    f"({item.get('mapping_reason', 'exact_calendar')})"
                 )
             for item in report.get("skipped") or []:
                 print(f"  跳过 {item.get('id')}: {item.get('reason')}")

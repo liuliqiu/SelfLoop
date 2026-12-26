@@ -18,7 +18,10 @@ never change a child period's dates or content.  The default assignment of a
 cross-month ISO week is the month containing the majority of its days;
 ``prev`` forces the month containing Monday and ``next`` the month containing
 Sunday.  ``parent_kind/parent_key/parent_id`` on a child period are derived
-fields kept in sync with the resolved assignment.
+fields kept in sync with the resolved assignment.  Parent period
+``start_date/end_date`` are rollup spans derived from existing assigned direct
+children (empty when there are no existing children); natural calendar bounds
+live only in ``container_bounds``.
 """
 
 from __future__ import annotations
@@ -134,6 +137,42 @@ def multi_year_bounds(anchor: date, length: int) -> tuple[date, date]:
         raise ValidationError("多年块长度必须为 3、4 或 5 年", code="invalid_period")
     end = date(anchor.year + length, anchor.month, anchor.day) - timedelta(days=1)
     return anchor, end
+
+
+def container_bounds(
+    kind: str, key: str, config: dict[str, Any] | None = None
+) -> tuple[date, date]:
+    """Natural calendar bounds of a period *container* (not rollup span).
+
+    For ``week``/``month``/``quarter``/``year`` this is the canonical calendar
+    boundary of the key.  For ``multi_year`` it comes from the block config
+    (``length`` + ``anchor_date``), falling back to the key years.  Container
+    bounds are used for slot enumeration / date lookup / containment checks;
+    the stored ``periods.start_date/end_date`` for parent kinds are rollup
+    spans derived from existing assigned children.
+    """
+    if kind != "multi_year":
+        return key_bounds(kind, key)
+    cfg = dict(config or {})
+    text = key.strip()
+    try:
+        parts = text.split("-")
+        if (
+            len(parts) != 2 or not all(part.isdigit() and len(part) == 4 for part in parts)
+        ) and not cfg.get("anchor_date"):
+            raise ValueError
+        anchor_raw = cfg.get("anchor_date")
+        anchor = parse_date(str(anchor_raw)) if anchor_raw else date(int(parts[0]), 1, 1)
+        raw_length = cfg.get("length")
+        if raw_length is not None:
+            length = int(raw_length)
+        elif not anchor_raw:
+            length = int(parts[1]) - int(parts[0]) + 1
+        else:
+            length = 5
+        return multi_year_bounds(anchor, length)
+    except (ValueError, TypeError) as exc:
+        raise ValidationError(f"无效多年块配置: {key!r}", code="invalid_period") from exc
 
 
 def default_parent_key(kind: str, start: date, end: date) -> tuple[str, str] | None:
@@ -270,6 +309,123 @@ def _resolve_multi_year_input(
     return start, end, chosen_length, cfg
 
 
+_SPAN_CHILD_KIND = {
+    "month": "week",
+    "quarter": "month",
+    "year": "quarter",
+    "multi_year": "year",
+}
+_SPAN_ORDER = ("month", "quarter", "year", "multi_year")
+
+
+async def _recompute_spans_in_session(session: Any, *, owner_id: str) -> None:
+    """Recompute derived parent links and rollup spans for one owner.
+
+    * ``week`` span is always its ISO Monday..Sunday.
+    * ``month``/``quarter``/``year``/``multi_year`` spans are derived from the
+      existing direct children assigned to them: ``min(child.start_date)`` ..
+      ``max(child.end_date)``.  No child with dates -> empty span (``""``).
+    * Derived parent pointers are kept in sync with decision/default rules.
+    """
+    rows = (
+        (await session.execute(select(Period).where(Period.owner_id == owner_id))).scalars().all()
+    )
+    if not rows:
+        return
+    decision_rows = (
+        (
+            await session.execute(
+                select(BoundaryDecision).where(BoundaryDecision.owner_id == owner_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    decisions = {(row.child_kind, row.child_key): row.decision for row in decision_rows}
+    by_key = {(row.kind, row.key): row for row in rows}
+    resolved: dict[tuple[str, str], tuple[str | None, str | None, str | None]] = {}
+    blocks = sorted(
+        (row for row in rows if row.kind == "multi_year" and row.status != "archived"),
+        key=lambda row: row.key,
+    )
+    for row in rows:
+        if row.kind in ("week", "month", "quarter"):
+            start, end = key_bounds(row.kind, row.key)
+            parent_kind = PARENT_KIND.get(row.kind)
+            parent_key = resolve_rollup_parent_key(
+                row.kind, start, end, decisions.get((row.kind, row.key))
+            )
+            parent_row = (
+                by_key.get((parent_kind, parent_key)) if parent_kind and parent_key else None
+            )
+            resolved[(row.kind, row.key)] = (
+                parent_kind if parent_key else None,
+                parent_key,
+                parent_row.id if parent_row is not None else None,
+            )
+        elif row.kind == "year":
+            year_start, year_end = key_bounds("year", row.key)
+            chosen: Period | None = None
+            for block in blocks:
+                try:
+                    block_start, block_end = container_bounds("multi_year", block.key, block.config)
+                except ValidationError:
+                    continue
+                if block_start <= year_start and block_end >= year_end:
+                    chosen = block
+                    break
+            resolved[(row.kind, row.key)] = (
+                ("multi_year", chosen.key, chosen.id) if chosen is not None else (None, None, None)
+            )
+        else:
+            resolved[(row.kind, row.key)] = (None, None, None)
+
+    for row in rows:
+        if row.kind == "week":
+            try:
+                start, end = key_bounds("week", row.key)
+            except ValidationError:
+                continue
+            row.start_date = start.isoformat()
+            row.end_date = end.isoformat()
+
+    for parent_kind in _SPAN_ORDER:
+        child_kind = _SPAN_CHILD_KIND[parent_kind]
+        children_by_parent: dict[str, list[Period]] = {}
+        for row in rows:
+            if row.kind != child_kind:
+                continue
+            parent_tuple = resolved.get((row.kind, row.key), (None, None, None))
+            if parent_tuple[0] == parent_kind and parent_tuple[1]:
+                children_by_parent.setdefault(parent_tuple[1], []).append(row)
+        for row in rows:
+            if row.kind != parent_kind:
+                continue
+            children = children_by_parent.get(row.key, [])
+            starts = [child.start_date for child in children if child.start_date]
+            ends = [child.end_date for child in children if child.end_date]
+            row.start_date = min(starts) if starts else ""
+            row.end_date = max(ends) if ends else ""
+
+    for row in rows:
+        parent_kind, parent_key, parent_id = resolved.get((row.kind, row.key), (None, None, None))
+        if (
+            row.parent_kind != parent_kind
+            or row.parent_key != parent_key
+            or row.parent_id != parent_id
+        ):
+            row.parent_kind = parent_kind
+            row.parent_key = parent_key
+            row.parent_id = parent_id
+
+
+async def recompute_period_spans(db: Database, *, owner_id: str) -> None:
+    """Public helper to recompute all derived spans/parent links for an owner."""
+    async with db.write_lock, db.session() as session:
+        await _recompute_spans_in_session(session, owner_id=owner_id)
+        await session.commit()
+
+
 async def ensure_period(
     db: Database,
     kind: str,
@@ -319,6 +475,8 @@ async def ensure_period(
             )
         )
         if existing is not None:
+            await _recompute_spans_in_session(session, owner_id=target)
+            await session.commit()
             return period_dict(existing)
         parent = default_parent_key(kind, start, end)
         parent_kind = parent[0] if parent else None
@@ -357,18 +515,24 @@ async def ensure_period(
                 )
             ).scalars()
             for block in blocks:
-                if block.start_date <= start.isoformat() and block.end_date >= end.isoformat():
+                try:
+                    block_start, block_end = container_bounds("multi_year", block.key, block.config)
+                except ValidationError:
+                    continue
+                if block_start <= start and block_end >= end:
                     parent_kind, parent_key, parent_id = block.kind, block.key, block.id
                     break
         now = now_iso()
+        initial_start = start.isoformat() if kind == "week" else ""
+        initial_end = end.isoformat() if kind == "week" else ""
         period = Period(
             id=f"per_{secrets.token_hex(8)}",
             owner_id=target,
             actor_id=acting.id,
             kind=kind,
             key=canonical_key,
-            start_date=start.isoformat(),
-            end_date=end.isoformat(),
+            start_date=initial_start,
+            end_date=initial_end,
             parent_kind=parent_kind,
             parent_key=parent_key,
             parent_id=parent_id,
@@ -378,6 +542,8 @@ async def ensure_period(
             updated_at=now,
         )
         session.add(period)
+        await session.flush()
+        await _recompute_spans_in_session(session, owner_id=target)
         try:
             await session.commit()
         except IntegrityError as exc:  # pragma: no cover - race fallback
@@ -437,7 +603,13 @@ async def list_periods(
     range_start: str | None = None,
     range_end: str | None = None,
 ) -> list[dict[str, Any]]:
-    """List periods filtered by kind/status/date containment/overlap range."""
+    """List periods filtered by kind/status/date container containment/range.
+
+    Date filters use natural *container* bounds (so an empty parent span is
+    still locatable by date; e.g. a ``multi_year`` block with no year children
+    can be found by an anchor date).  Returned ``start_date/end_date`` are the
+    derived rollup spans.
+    """
     _acting, target = await _owner_for_read(db, actor, owner_id)
     if kind is not None and kind not in PERIOD_KINDS:
         raise ValidationError(f"无效周期类型: {kind!r}", code="invalid_period")
@@ -448,29 +620,41 @@ async def list_periods(
         if status not in STATUSES:
             raise ValidationError(f"无效状态: {status!r}", code="invalid_period")
         statement = statement.where(Period.status == status)
+    parsed_date: date | None = None
     if date_value:
         try:
-            parsed = parse_date(date_value)
+            parsed_date = parse_date(date_value)
         except ValueError as exc:
             raise ValidationError(str(exc), code="invalid_period") from exc
-        iso = parsed.isoformat()
-        statement = statement.where(Period.start_date <= iso, Period.end_date >= iso)
+    parsed_range_start: date | None = None
     if range_start:
         try:
-            start_iso = parse_date(range_start).isoformat()
+            parsed_range_start = parse_date(range_start)
         except ValueError as exc:
             raise ValidationError(str(exc), code="invalid_period") from exc
-        statement = statement.where(Period.end_date >= start_iso)
+    parsed_range_end: date | None = None
     if range_end:
         try:
-            end_iso = parse_date(range_end).isoformat()
+            parsed_range_end = parse_date(range_end)
         except ValueError as exc:
             raise ValidationError(str(exc), code="invalid_period") from exc
-        statement = statement.where(Period.start_date <= end_iso)
-    statement = statement.order_by(Period.start_date.asc(), Period.kind.asc(), Period.key.asc())
     async with db.session() as session:
         rows = (await session.execute(statement)).scalars().all()
-    return [period_dict(row) for row in rows]
+    result: list[dict[str, Any]] = []
+    for row in rows:
+        try:
+            c_start, c_end = container_bounds(row.kind, row.key, row.config)
+        except ValidationError:
+            continue
+        if parsed_date is not None and not (c_start <= parsed_date <= c_end):
+            continue
+        if parsed_range_start is not None and c_end < parsed_range_start:
+            continue
+        if parsed_range_end is not None and c_start > parsed_range_end:
+            continue
+        result.append(period_dict(row))
+    result.sort(key=lambda item: (item["start_date"] or "", item["kind"], item["key"]))
+    return result
 
 
 async def set_period_status(
@@ -568,6 +752,8 @@ async def delete_multi_year_period(
             await session.delete(decision)
         deleted = period_dict(period)
         await session.delete(period)
+        await session.flush()
+        await _recompute_spans_in_session(session, owner_id=target)
         await session.commit()
         return deleted
 
@@ -603,52 +789,6 @@ async def period_breadcrumb(
 
 # ---------------------------------------------------------------------------
 # Boundary decisions (rollup assignment only; child dates/content unchanged)
-
-
-async def _sync_child_parent_link(
-    session: Any,
-    *,
-    owner_id: str,
-    child_kind: str,
-    child_key: str,
-    decision: str | None,
-) -> None:
-    """Keep a child period's derived parent pointers in sync with assignment."""
-    if child_kind not in ("week", "month", "quarter"):
-        return
-    parent_kind = PARENT_KIND.get(child_kind)
-    if parent_kind is None:
-        return
-    period = await session.scalar(
-        select(Period).where(
-            Period.owner_id == owner_id,
-            Period.kind == child_kind,
-            Period.key == child_key,
-        )
-    )
-    if period is None:
-        return
-    start, end = key_bounds(child_kind, child_key)
-    parent_key = resolve_rollup_parent_key(child_kind, start, end, decision)
-    parent_id: str | None = None
-    if parent_key:
-        parent = await session.scalar(
-            select(Period).where(
-                Period.owner_id == owner_id,
-                Period.kind == parent_kind,
-                Period.key == parent_key,
-            )
-        )
-        if parent is not None:
-            parent_id = parent.id
-    if (
-        period.parent_kind != parent_kind
-        or period.parent_key != parent_key
-        or period.parent_id != parent_id
-    ):
-        period.parent_kind = parent_kind
-        period.parent_key = parent_key
-        period.parent_id = parent_id
 
 
 async def set_boundary_decision(
@@ -721,13 +861,8 @@ async def set_boundary_decision(
             row.actor_id = acting.id
             row.note = note
             row.updated_at = now
-        await _sync_child_parent_link(
-            session,
-            owner_id=target,
-            child_kind=child_kind,
-            child_key=child_key.strip(),
-            decision=decision,
-        )
+        await session.flush()
+        await _recompute_spans_in_session(session, owner_id=target)
         await session.commit()
         return boundary_decision_dict(row)
 
@@ -795,13 +930,8 @@ async def delete_boundary_decision(
         if row is None:
             return False
         await session.delete(row)
-        await _sync_child_parent_link(
-            session,
-            owner_id=target,
-            child_kind=child_kind,
-            child_key=child_key.strip(),
-            decision=None,
-        )
+        await session.flush()
+        await _recompute_spans_in_session(session, owner_id=target)
         await session.commit()
         return True
 
@@ -814,15 +944,9 @@ async def delete_boundary_decision_by_id(
         row = await session.get(BoundaryDecision, decision_id)
         if row is None or row.owner_id != target:
             return False
-        child_kind, child_key = row.child_kind, row.child_key
         await session.delete(row)
-        await _sync_child_parent_link(
-            session,
-            owner_id=target,
-            child_kind=child_kind,
-            child_key=child_key,
-            decision=None,
-        )
+        await session.flush()
+        await _recompute_spans_in_session(session, owner_id=target)
         await session.commit()
         return True
 

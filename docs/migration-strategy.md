@@ -59,7 +59,7 @@ uv run python scripts/migrate_legacy_summaries.py --config /path/to/self-loop.to
 uv run python scripts/migrate_legacy_summaries.py --config /path/to/self-loop.toml --apply --with-entries
 ```
 
-脚本把旧 `planner_summaries.content` 原样写成静态总结（`reviews.markdown`），不生成草稿、过程或状态；重复执行幂等，已有不同总结的周期列为冲突跳过，自定义区间跳过并报告；旧表不修改、`/summaries` 保持可访问。
+脚本把旧 `planner_summaries.content` 原样写成静态总结（`reviews.markdown`），不生成草稿、过程或状态；重复执行幂等，已有不同总结的周期列为冲突跳过；旧月/父总结（`period_kind=month` 或标题 `YYYY年M月`）按覆盖区间多数日期所在月映射到规范月周期，标题年月与多数月份不一致跳过并报告 `month_mismatch`，普通自定义区间跳过并报告 `custom_interval`；旧表不修改、`/summaries` 保持可访问。
 
 ### 阶段 2（P3）：周期模型与旧数据适配
 
@@ -67,6 +67,7 @@ uv run python scripts/migrate_legacy_summaries.py --config /path/to/self-loop.to
 - 新增 `ai_tool_invocations` 表（schema v11，issue #23 AI 逐工具调用持久审计）；`schema_version` 10 → 11 只做增量建表，旧表与 `ai_invocations` 语义不变。
 - schema v13（ADR-009）：重建 `reviews` 去掉 `status/confirmed_at`，新增 `review_processes` 与 `review_summary_revisions`；旧 `confirmed`/适配器 legacy draft 转静态总结，其他 draft 转过程状态，skipped 转跳过标记。
 - schema v14：跨月周默认归属恢复为多数日期所在月（2026-W49 → 2026-12），按显式 `BoundaryDecision` 优先幂等修复已有 `periods.parent_kind/parent_key/parent_id` 派生字段；不修改周期起止日期、`updated_at` 或总结内容。
+- schema v15：父周期 `start_date/end_date` 改为已有归属直接子周期的上卷派生范围（递归，无子周期为空；自然日历边界仅作内部容器计算），启动时幂等全量重算并保留显式 `BoundaryDecision`，不改总结/复盘内容。旧月/父总结迁移按覆盖区间多数日期所在月映射到规范月周期（标题月份不一致报告 `month_mismatch`），原区间与映射信息保存在 `ai_meta.legacy`。
 - 迁移旧 `planner_*`：`planner_entries → plan_items`（可选 `--with-entries`）、`planner_summaries → 静态总结 reviews.markdown + periods`（周/月/季/年日历区间，`content` 原样写入，不生成草稿/过程/状态，旧元数据放 `ai_meta.legacy`；`scripts/migrate_legacy_summaries.py` 默认 dry-run，`--apply` 前自动 SQLite 备份，幂等/冲突跳过）；custom 区间跳过并报告；`planner_meta` 保留旧表（只读兼容）。
 - P3A/ADR-009 提供迁移服务 `services/period_migration.py`：`legacy_report()` 只读 dry-run 报告，`migrate_legacy_summaries(apply=True)` / `adapt_legacy(apply=True)` 幂等写静态总结与 `plan_items`（确定性 id `pi_legacy_<entry_id>`），脚本 `scripts/migrate_legacy_summaries.py`，API `POST /api/v1/periods/adapt-legacy`（`{"apply": false}` 为 dry run）。
 - 旧表保留只读；P3A 不切换旧 `/planner` `/summaries` 读写路径（旧页面与旧测试保持通过），P3B 接新 UI 后双写窗口由适配器承担。

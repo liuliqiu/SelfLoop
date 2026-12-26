@@ -154,7 +154,7 @@ async def test_v9_database_migrates_to_current_and_creates_period_tables(config)
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "14"
+            assert version.value == SCHEMA_VERSION == "15"
             for table in (
                 "periods",
                 "reviews",
@@ -204,7 +204,7 @@ async def test_v10_database_migrates_to_current_and_creates_tool_audit_table(con
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "14"
+            assert version.value == SCHEMA_VERSION == "15"
             name = await session.scalar(
                 text(
                     "SELECT name FROM sqlite_master WHERE type='table' "
@@ -240,7 +240,7 @@ async def test_v10_database_migrates_to_current_and_creates_tool_audit_table(con
 
 
 def test_schema_version_bumped_for_static_summary_domain() -> None:
-    assert SCHEMA_VERSION == "14"
+    assert SCHEMA_VERSION == "15"
 
 
 async def test_v12_reviews_migrate_to_static_summaries_and_processes(config) -> None:
@@ -372,7 +372,7 @@ async def test_v12_reviews_migrate_to_static_summaries_and_processes(config) -> 
     try:
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
-            assert version is not None and version.value == "14"
+            assert version is not None and version.value == "15"
             columns = {
                 row[1] for row in (await session.execute(text("PRAGMA table_info(reviews)"))).all()
             }
@@ -437,7 +437,7 @@ async def test_v13_parent_links_repaired_for_majority_month_and_decisions(config
     try:
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
-            assert version is not None and version.value == "14"
+            assert version is not None and version.value == "15"
         fixed49 = await periods.get_period(migrated, w49["id"], actor=admin)
         assert fixed49.parent_key == "2026-12"
         assert fixed49.parent_id == dec["id"]
@@ -446,5 +446,199 @@ async def test_v13_parent_links_repaired_for_majority_month_and_decisions(config
         # Child dates and summaries untouched by derived-link repair.
         assert (fixed49.start_date, fixed49.end_date) == ("2026-11-30", "2026-12-06")
         assert (fixed13.start_date, fixed13.end_date) == ("2027-03-29", "2027-04-04")
+    finally:
+        await migrated.close()
+
+
+async def test_legacy_month_parent_summaries_map_by_majority_month(database) -> None:
+    admin = await access.ensure_default_admin(database)
+    week_rows = [
+        ("2026-W42", "2026-10-12", "2026-10-18"),
+        ("2026-W43", "2026-10-19", "2026-10-25"),
+        ("2026-W44", "2026-10-26", "2026-11-01"),
+        ("2026-W45", "2026-11-02", "2026-11-08"),
+        ("2026-W46", "2026-11-09", "2026-11-15"),
+        ("2026-W47", "2026-11-16", "2026-11-22"),
+        ("2026-W48", "2026-11-23", "2026-11-29"),
+    ]
+    for label, start, end in week_rows:
+        await planner_summaries.create_standalone_summary(
+            database,
+            title=f"{label} 周总结",
+            period_start=start,
+            period_end=end,
+            content=f"# {label}\n\n周内容",
+            actor=admin,
+        )
+    october = await planner_summaries.create_standalone_summary(
+        database,
+        title="2026年10月总结",
+        period_start="2026-10-12",
+        period_end="2026-11-01",
+        content="# 2026年10月总结\n\n十月正文",
+        actor=admin,
+    )
+    november = await planner_summaries.create_standalone_summary(
+        database,
+        title="2026年11月总结",
+        period_start="2026-11-02",
+        period_end="2026-11-29",
+        content="# 2026年11月总结\n\n十一月正文",
+        actor=admin,
+    )
+    january = await planner_summaries.create_standalone_summary(
+        database,
+        title="月度汇总",
+        period_start="2027-01-04",
+        period_end="2027-01-31",
+        content="# 2027年1月总结\n\n一月正文",
+        actor=admin,
+    )
+    mismatch = await planner_summaries.create_standalone_summary(
+        database,
+        title="2026年9月总结",
+        period_start="2026-12-03",
+        period_end="2026-12-11",
+        content="标题月份与区间不一致",
+        actor=admin,
+    )
+    custom = await planner_summaries.create_standalone_summary(
+        database,
+        title="自定义区间",
+        period_start="2026-12-15",
+        period_end="2026-12-22",
+        content="普通自定义区间",
+        actor=admin,
+    )
+    async with database.session() as session:
+        await session.execute(
+            text("UPDATE planner_summaries SET period_kind='month' WHERE id=:id"),
+            {"id": november["id"]},
+        )
+        await session.execute(
+            text("UPDATE planner_summaries SET period_kind='month' WHERE id=:id"),
+            {"id": january["id"]},
+        )
+        await session.commit()
+
+    report = await period_migration.legacy_report(database, actor=admin)
+    skipped_reasons = {item["id"]: item["reason"] for item in report["summaries_skipped"]}
+    assert skipped_reasons[mismatch["id"]] == "month_mismatch"
+    assert skipped_reasons[custom["id"]] == "custom_interval"
+    planned = {item["id"]: item for item in report["planned"]}
+    assert planned[october["id"]]["kind"] == "month"
+    assert planned[october["id"]]["key"] == "2026-10"
+    assert planned[october["id"]]["mapping_reason"] == "month_majority"
+    assert planned[november["id"]]["key"] == "2026-11"
+    assert planned[january["id"]]["kind"] == "month"
+    assert planned[january["id"]]["key"] == "2027-01"
+
+    result = await period_migration.migrate_legacy_summaries(database, actor=admin, apply=True)
+    assert result["summaries_created"] == 10
+    assert {item["id"] for item in result["skipped"]} == {mismatch["id"], custom["id"]}
+
+    oct_period = await periods.get_period_by_key(database, "month", "2026-10", actor=admin)
+    nov_period = await periods.get_period_by_key(database, "month", "2026-11", actor=admin)
+    assert oct_period is not None and nov_period is not None
+    # Rollup spans of migrated month periods match the legacy child-week union.
+    assert (oct_period.start_date, oct_period.end_date) == ("2026-10-12", "2026-11-01")
+    assert (nov_period.start_date, nov_period.end_date) == ("2026-11-02", "2026-11-29")
+    q4 = await periods.get_period_by_key(database, "quarter", "2026-Q4", actor=admin)
+    year = await periods.get_period_by_key(database, "year", "2026", actor=admin)
+    assert q4 is not None and (q4.start_date, q4.end_date) == ("2026-10-12", "2026-11-29")
+    assert year is not None and (year.start_date, year.end_date) == ("2026-10-12", "2026-11-29")
+
+    oct_summary = await reviews.get_review_for_period(database, oct_period.id, actor=admin)
+    nov_summary = await reviews.get_review_for_period(database, nov_period.id, actor=admin)
+    assert oct_summary is not None
+    assert oct_summary["markdown"] == october["content"]
+    legacy_meta = oct_summary["ai_meta"]["legacy"]
+    assert legacy_meta["legacy_period_kind"] == "custom"
+    assert legacy_meta["legacy_period_start"] == "2026-10-12"
+    assert legacy_meta["legacy_period_end"] == "2026-11-01"
+    assert legacy_meta["mapped_kind"] == "month"
+    assert legacy_meta["mapped_key"] == "2026-10"
+    assert legacy_meta["mapping_reason"] == "month_majority"
+    assert nov_summary is not None
+    assert nov_summary["markdown"] == november["content"]
+    assert nov_summary["ai_meta"]["legacy"]["mapped_key"] == "2026-11"
+    assert nov_summary["ai_meta"]["legacy"]["legacy_period_kind"] == "month"
+
+    # Re-run is idempotent and does not duplicate/overwrite summaries.
+    again = await period_migration.migrate_legacy_summaries(database, actor=admin, apply=True)
+    assert again["summaries_created"] == 0
+    assert again["summaries_existing"] == 10
+    assert again["conflicts"] == []
+
+
+async def test_v14_period_spans_recomputed_to_rollup_children(config) -> None:
+    db = await Database.open(config)
+    try:
+        admin = await access.ensure_default_admin(db)
+        block = await periods.ensure_period(
+            db, "multi_year", length=5, start_year=2026, actor=admin
+        )
+        week = await periods.ensure_period(db, "week", "2026-W51", actor=admin)
+        await periods.ensure_period(db, "month", "2026-12", actor=admin)
+        await periods.ensure_period(db, "quarter", "2026-Q4", actor=admin)
+        await periods.ensure_period(db, "year", "2026", actor=admin)
+        summary = await reviews.save_summary(db, str(week["id"]), "# W51\n\n保留内容", actor=admin)
+        # Simulate v14 data: natural calendar bounds stored on parent periods.
+        async with db.session() as session:
+            await session.execute(
+                text(
+                    "UPDATE periods SET start_date='2026-12-01', end_date='2026-12-31' WHERE id=:id"
+                ),
+                {"id": (await periods.ensure_period(db, "month", "2026-12", actor=admin))["id"]},
+            )
+            await session.execute(
+                text(
+                    "UPDATE periods SET start_date='2026-10-01', end_date='2026-12-31' WHERE id=:id"
+                ),
+                {"id": (await periods.ensure_period(db, "quarter", "2026-Q4", actor=admin))["id"]},
+            )
+            await session.execute(
+                text(
+                    "UPDATE periods SET start_date='2026-01-01', end_date='2026-12-31' WHERE id=:id"
+                ),
+                {"id": (await periods.ensure_period(db, "year", "2026", actor=admin))["id"]},
+            )
+            await session.execute(
+                text(
+                    "UPDATE periods SET start_date='2026-01-01', end_date='2030-12-31' WHERE id=:id"
+                ),
+                {"id": block["id"]},
+            )
+            await session.execute(
+                text("UPDATE schema_meta SET value='14' WHERE key='schema_version'")
+            )
+            await session.commit()
+    finally:
+        await db.close()
+
+    migrated = await Database.open(config)
+    try:
+        async with migrated.session() as session:
+            version = await session.get(SchemaMeta, "schema_version")
+            assert version is not None and version.value == "15"
+        week_start, week_end = periods.key_bounds("week", "2026-W51")
+        for kind, key in (
+            ("month", "2026-12"),
+            ("quarter", "2026-Q4"),
+            ("year", "2026"),
+            ("multi_year", "2026-2030"),
+        ):
+            row = await periods.get_period_by_key(migrated, kind, key, actor=admin)
+            assert row is not None, (kind, key)
+            assert (row.start_date, row.end_date) == (
+                week_start.isoformat(),
+                week_end.isoformat(),
+            ), kind
+        kept = await reviews.get_review_for_period(migrated, str(week["id"]), actor=admin)
+        assert kept is not None and kept["markdown"] == summary["markdown"]
+        assert (week_start.isoformat(), week_end.isoformat()) == (
+            "2026-12-14",
+            "2026-12-20",
+        )
     finally:
         await migrated.close()

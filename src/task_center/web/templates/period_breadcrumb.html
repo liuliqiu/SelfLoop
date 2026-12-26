@@ -2,7 +2,8 @@
 <nav class="breadcrumb" aria-label="周期面包屑">
   {% for crumb in breadcrumb %}
   <a class="crumb{{ ' current' if crumb.current else '' }}{{ '' if crumb.exists else ' missing' }}"
-     href="{{ crumb.href }}">{{ crumb.label }}</a>
+     href="{{ crumb.href }}"
+     {% if crumb.link_mode == 'summaries' %}data-summary-period-link data-kind="{{ crumb.kind }}" data-key="{{ crumb.key }}"{% endif %}>{{ crumb.label }}</a>
   {% if not loop.last %}<span class="crumb-sep">›</span>{% endif %}
   {% endfor %}
 </nav>

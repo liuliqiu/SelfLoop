@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
 from task_center.errors import NotFoundError, ValidationError
 from task_center.services import access, captures, periods, review_cadence, review_process, reviews
@@ -61,6 +61,13 @@ def period_href(kind: str, key: str, owner_id: str | None = None) -> str:
     return base
 
 
+def summaries_href(kind: str, key: str, owner_id: str | None = None) -> str:
+    query: dict[str, str] = {"kind": kind, "key": key}
+    if owner_id:
+        query["owner_id"] = owner_id
+    return "/periods/summaries?" + urlencode(query)
+
+
 def calendar_href(owner_id: str | None = None, **params: Any) -> str:
     query = "&".join(
         f"{name}={quote(str(value))}" for name, value in params.items() if value not in (None, "")
@@ -98,8 +105,20 @@ async def breadcrumb_for(
     owner_id: str,
     href_owner: str | None = None,
     actor: AuthUser | None = None,
+    link_mode: str = "review",
 ) -> list[dict[str, Any]]:
-    """Clickable chain week -> month -> quarter -> year (+ multi_year)."""
+    """Clickable chain week -> month -> quarter -> year (+ multi_year).
+
+    ``link_mode="review"`` (default) links to review workbench pages;
+    ``link_mode="summaries"`` links to the summary page for the same period
+    (and marks crumbs for same-page dynamic loading).
+    """
+
+    def _href(spec_kind: str, spec_key: str) -> str:
+        if link_mode == "summaries":
+            return summaries_href(spec_kind, spec_key, href_owner)
+        return period_href(spec_kind, spec_key, href_owner)
+
     if kind == "multi_year":
         block = await periods.get_period_by_key(
             db, "multi_year", key, actor=actor, owner_id=owner_id
@@ -109,9 +128,10 @@ async def breadcrumb_for(
                 "kind": "multi_year",
                 "key": key,
                 "label": f"多年块 {key}",
-                "href": period_href("multi_year", key, href_owner),
+                "href": _href("multi_year", key),
                 "current": True,
                 "exists": block is not None,
+                "link_mode": link_mode,
             }
         ]
     if kind not in periods.PERIOD_KINDS:
@@ -153,9 +173,10 @@ async def breadcrumb_for(
                 "kind": spec_kind,
                 "key": spec_key,
                 "label": f"{kind_label(spec_kind)} {spec_key}",
-                "href": period_href(spec_kind, spec_key, href_owner),
+                "href": _href(spec_kind, spec_key),
                 "current": index == 0,
                 "exists": row is not None,
+                "link_mode": link_mode,
             }
         )
     multi_day = start
@@ -168,9 +189,10 @@ async def breadcrumb_for(
                 "kind": "multi_year",
                 "key": multi_block["key"],
                 "label": f"多年块 {multi_block['key']}",
-                "href": period_href("multi_year", multi_block["key"], href_owner),
+                "href": _href("multi_year", multi_block["key"]),
                 "current": False,
                 "exists": True,
+                "link_mode": link_mode,
             }
         )
     return crumbs
@@ -371,4 +393,5 @@ __all__ = [
     "kind_label",
     "period_href",
     "resolve_period_view",
+    "summaries_href",
 ]

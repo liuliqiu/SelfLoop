@@ -50,7 +50,7 @@
     {% for row in period_rows %}
       <tr>
         <td><a href="/periods/{{ row.kind }}/{{ row.key }}{% if owner_id %}?owner_id={{ owner_id }}{% endif %}">{{ row.kind_label }} {{ row.key }}</a></td>
-        <td>{{ row.start_date }} ~ {{ row.end_date }}</td>
+        <td>{% if row.start_date and row.end_date %}{{ row.start_date }} ~ {{ row.end_date }}{% else %}<span class="muted small">暂无上卷子周期</span>{% endif %}</td>
         <td>{% if row.parent_kind %}{{ row.parent_kind }} {{ row.parent_key }}{% else %}—{% endif %}</td>
         <td><span class="badge {{ row.status_class }}">{{ row.status_label }}</span></td>
         <td>

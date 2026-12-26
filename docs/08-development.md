@@ -144,6 +144,7 @@ tech-radar.local.toml    # 本机覆盖（忽略）；SSH 隧道参数
 
 ### 4.6 Web 前端（v0.1.0）
 
+- 交互规范见 [ui-interaction-guidelines.md](ui-interaction-guidelines.md)：首屏 SSR + 渐进增强、无内联脚本、同页局部加载优先、可恢复状态写入 query/hash、原生 `<dialog>` 弹窗与动态初始化、loading/错误反馈、只读/CSRF 与测试约定。新页面与交互改造默认遵循。
 - Jinja2 自动转义；用户内容不拼 HTML，日志/命令/参数用 `textContent` 渲染。
 - 不使用内联 `<script>`/`onclick`；CSP 允许 `script-src 'self'`。页面不再注入 API token，交互脚本使用外部 JS。
 - 写请求校验 `Origin`/`Host`，拒绝 `Origin: null`；不启用 CORS；默认只监听回环地址。

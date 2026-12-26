@@ -1,0 +1,83 @@
+<div id="summary-panel-region" data-summary-panel-region
+     data-kind="{{ selected_kind }}" data-key="{{ selected_key }}"
+     data-panel-url="/periods/summaries/panel" aria-live="polite">
+  {% if error %}<div class="alert error" data-summary-error>{{ error }}</div>{% endif %}
+  {% if notice %}<div class="alert warn" data-summary-notice>{{ notice }}</div>{% endif %}
+  {% if breadcrumb %}{% include "period_breadcrumb.html" %}{% endif %}
+
+  <section class="panel" id="period-summary">
+    <div class="panel-head">
+      <div>
+        <h2>
+          {% if period %}{{ kind_label }} {{ period.key }} 总结{% else %}{{ kind_label }} 总结{% endif %}
+          {% if period %}
+          <span class="muted small">{% if period.start_date and period.end_date %}{{ period.start_date }} ~ {{ period.end_date }}{% else %}暂无上卷子周期{% endif %}</span>
+          {% endif %}
+        </h2>
+        <div class="muted small">
+          {% if review %}已有静态总结{% else %}尚未保存总结{% endif %}
+          {% if legacy_coverage %} · 旧版总结覆盖 {{ legacy_coverage.start }} ~ {{ legacy_coverage.end }}{% endif %}
+        </div>
+      </div>
+      <div class="row">
+        {% if period %}
+        <a class="btn small ghost" href="{{ review_page_href }}" data-open-review-page>打开复盘</a>
+        {% endif %}
+        {% if period and review and can_write %}
+        <button class="btn small primary" type="button" data-dialog-open="summary-edit-dialog"
+                aria-haspopup="dialog" aria-controls="summary-edit-dialog" data-edit-summary>编辑总结</button>
+        {% endif %}
+      </div>
+    </div>
+    {% if period and review and markdown %}
+      <div class="markdown-body" data-summary-markdown>{{ markdown_html|safe }}</div>
+      <details class="review-markdown-source" data-summary-source>
+        <summary>查看源文</summary>
+        <pre class="code-block">{{ markdown }}</pre>
+      </details>
+      <div class="review-summary-revisions" data-summary-revisions>
+        <h3>修改历史 <span class="muted small">{{ revisions|length }} 条</span></h3>
+        {% if revisions %}
+        {% for revision in revisions %}
+        <details class="review-summary-revision" data-summary-revision="{{ revision.id }}">
+          <summary>{{ revision.created_at[:19] }} · {{ revision.note or '无说明' }}</summary>
+          <pre class="code-block">{{ revision.markdown }}</pre>
+        </details>
+        {% endfor %}
+        {% else %}
+        <p class="muted small">暂无修改历史。</p>
+        {% endif %}
+      </div>
+    {% elif period %}
+      <p class="muted">该周期尚未保存总结。去 <a href="{{ review_page_href }}">复盘页</a> 查看未确认草稿或开始复盘。</p>
+    {% else %}
+      <p class="muted">请选择一个周期。</p>
+    {% endif %}
+    <p class="muted small">旧版周总结/父总结仍可在 <a href="{{ legacy_summaries_href }}">/summaries</a> 查看。</p>
+  </section>
+
+  {% if period and review and can_write %}
+  <dialog id="summary-edit-dialog" class="summary-dialog" aria-labelledby="summary-edit-title"
+          {% if summary_edit_open %}data-open-on-load="true"{% endif %}>
+    <form class="modal" method="post" action="{{ summary_edit_action }}" data-summary-edit-form>
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <div class="modal-head">
+        <strong id="summary-edit-title">编辑总结 Markdown</strong>
+        <button class="btn ghost" type="button" data-close-dialog aria-label="关闭编辑总结弹窗">关闭</button>
+      </div>
+      <div class="modal-body stack">
+        <p class="muted small">微调静态总结 Markdown；保存后旧版本会记入修改历史，不会启动复盘过程。</p>
+        <label for="summary-edit-markdown">总结 Markdown</label>
+        <textarea id="summary-edit-markdown" name="markdown" rows="18" required
+                  data-summary-edit-markdown>{{ markdown }}</textarea>
+        <label for="summary-edit-note">修改说明（可选）</label>
+        <input id="summary-edit-note" name="note" maxlength="200" placeholder="例如：措辞调整">
+      </div>
+      <div class="modal-foot">
+        <button class="btn primary" type="submit">保存修改</button>
+        <button class="btn ghost" type="button" data-close-dialog>取消</button>
+      </div>
+    </form>
+  </dialog>
+  {% endif %}
+</div>

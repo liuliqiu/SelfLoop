@@ -6,7 +6,7 @@
 
 | 术语 | 英文 | 含义 |
 | --- | --- | --- |
-| 周期 | **Period** | 周期容器，聚合根与时间槽。`kind` 为 `week` / `month` / `quarter` / `year` / `multi_year`；`kind + key` 唯一；`start <= end`；父子关系合法；状态 `open / closed / archived`。周固定为 ISO 周（周一至周日）；5–10 天是“何时去做盘点”的窗口，不是周期长度。 |
+| 周期 | **Period** | 周期容器，聚合根与时间槽。`kind` 为 `week` / `month` / `quarter` / `year` / `multi_year`；`kind + key` 唯一；`start_date/end_date` 对 `week` 是 ISO 周一~周日，对父周期是已有归属子周期的上卷派生范围（无子周期为空；自然日历边界只在内部容器计算使用），状态 `open / closed / archived`。5–10 天是“何时去做盘点”的窗口，不是周期长度。 |
 | 复盘 | **Review** | 一个周期的复盘内容。每 Period 至多一份；状态 `draft / confirmed / skipped`。四栏：输入 Input / 输出 Output / 改变 Change（做了 Did、自身 Self）/ 下一步 Next；四栏都可选但 UI 引导填写。`output` 与 `change_self` 是人写字段，AI 生成内容必须独立标记 `ai_generated`，不能静默写入人写字段。 |
 | 意图 | **Intent** | 本周期最想推进什么；属于该周期复盘内容或独立字段，可从父周期对齐。 |
 | 捕获 | **Capture** | 捕获项：链接、文件、笔记、运行输出、健康数据、雷达条目等；保留来源、原始引用、发生时间；默认进收件箱，不要求当场分类。 |
