@@ -311,7 +311,11 @@ async def test_next_period_focus_becomes_next_week_context_material(database) ->
     intent = next(item for item in context["items"] if "本周期意图" in item["title"])
     assert "完成复盘材料数据源" in intent["summary"]
     assert intent["stage"] == STAGE_SELF_OUTPUT
-    assert "本周期意图" in materials["summary_text"]
+    # Rule fallback summary stays minimal (counts + overview only, no questions/titles).
+    assert "周期上下文" in materials["summary_text"]
+    assert "本周期意图" not in materials["summary_text"]
+    digest = review_materials.build_material_digest(materials, period=w51)
+    assert "完成复盘材料数据源" in str(digest["context"]["current_intent"])
 
 
 async def test_extra_section_hidden_when_empty_and_provenance_not_in_markdown(

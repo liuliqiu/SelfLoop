@@ -806,6 +806,12 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             + ("&owner_id=" + quote(owner_id) if owner_id else ""),
             "planner_href": "/planner",
             "materials": data["materials"],
+            "material_digest": data.get("material_digest"),
+            "material_revision": data.get("material_revision"),
+            "material_revision_id": data.get("material_revision_id", ""),
+            "material_stale": data.get("material_stale", False),
+            "material_diff": data.get("material_diff"),
+            "outputs_stale": data.get("outputs_stale", False),
             "material_summary": data.get("material_summary", ""),
             "material_links": data.get("material_links", {}),
             "include_raw": include_raw,
@@ -1293,6 +1299,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             "gap_now": "已标记为现在补充：请在对话中补充具体内容",
             "gap_next": "已标记为下周期加强，保存总结时会进入候选",
             "material_linked": "已更新材料关联",
+            "summary_regenerated": "已重新汇总材料：仅替换材料汇总消息，普通对话历史与草稿保留",
         }
         request_notice = request.query_params.get("notice", "") or done_map.get(
             request.query_params.get("done", ""), ""
@@ -1424,6 +1431,36 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             return _redirect_to_review(kind, key, owner_id, error=exc.message)
         return _redirect_to_review(kind, key, owner_id, done="sent", view="card")
 
+    @router.post("/periods/{kind}/{key}/review/summary/regenerate")
+    async def period_review_regenerate_summary(request: Request, kind: str, key: str) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            period, target, _cw = await period_home.resolve_period_view(
+                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
+            )
+            result = await review_chat.regenerate_material_summary(
+                state.database,
+                str(period["id"]),
+                gateway=_gateway(state),
+                config=state.config,
+                actor=actor,
+                owner_id=target,
+            )
+        except AppError as exc:
+            return _redirect_to_review(kind, key, owner_id, error=exc.message)
+        if result.get("fallback"):
+            reason = str(result.get("error") or result.get("status") or "AI 不可用")
+            return _redirect_to_review(
+                kind,
+                key,
+                owner_id,
+                ai_error=f"AI 不可用（{reason}）：已用最简规则汇总替换，可稍后重试",
+            )
+        return _redirect_to_review(kind, key, owner_id, done="summary_regenerated")
+
     @router.post("/periods/{kind}/{key}/review/supplements")
     async def period_review_supplement(request: Request, kind: str, key: str) -> Response:
         state = _state(request)
@@ -1465,6 +1502,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 str(period["id"]),
                 material_source_id=_form_text(form, "material_source_id"),
                 card_source_id=_form_text(form, "card_source_id"),
+                config=state.config,
                 actor=actor,
                 owner_id=target,
             )

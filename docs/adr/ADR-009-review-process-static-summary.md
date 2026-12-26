@@ -83,6 +83,14 @@
 - **关联修复**：数值 token（`19`、`30`、`12`、`2026` 等）不参与关键词匹配；关联优先显式来源（Garmin 回写日期、GitHub issue 编号），其次同标签/主题/关键词，同日期仅作弱信号；结果保留 `linked_by`（`explicit`/`auto`/`manual`）与手动覆盖。
 - **旧 W52 缺口安全清理**：读取复盘过程时把旧的无结构/噪音缺口归一化为新结构、丢弃噪音并按需重新生成缺失的意图/覆盖提示；用户已处理的噪音缺口归档到 `state.gap_cleanup`，消息/草稿章节/补充材料/候选等历史保持不变；首次写入（继续对话/追加/保存）时持久化并记录 `state.gaps_normalized`（幂等）。
 
+### 2.8 材料汇总、结构化材料包与版本标记（#38）
+
+- **AI 生成首条材料汇总**：AI 可用时首条「材料汇总」消息完全由 AI 生成，不再把规则汇总拼到 AI 回复前；`material_summary_text()` 仅作 AI 不可用时的极简 fallback（分类数量 + 一句概览，不列卡片标题、不提问）。问题仍归 `draft.gaps`。
+- **prompt v2 约束**（`review.chat`）：4–5 条要点、约 200–400 字；覆盖主题/已确认结果/健康运动周指标/值得注意的未关联材料/覆盖缺口；禁止抄卡片标题清单、来源 ID/URL、编造结果、重复缺口提问；计划不能写成结果；输出再经 `_sanitize_material_summary` 清洗来源 ID/URL 与提问行。
+- **结构化材料包 `material_digest.v1`**：`review_materials.build_material_digest` 输出 period/meta/cards（含 linked_materials）/unlinked/data_points（runs/health/metrics）/context（current_intent/previous_next_focus）/coverage；摘要条目截断（160 字）并剥离来源 ID/URL，来源引用保留在结构化字段；AI prompt 使用 digest JSON 而不是平铺原始条目；materials API 也返回 digest 用于规则降级/调试。
+- **材料/输出版本标记**：材料项带 `stage/tags/source/source_id/time/content_hash/snapshot_revision`；`review_processes.state.material_revisions` 持久化历史 revision（`id/created_at/material_diff` 增/改/删数量+来源+明细、`source_count`、snapshot），材料未变复用，变化生成新 revision；读接口只派生 pending diff，不写库。AI/规则输出（messages、summary、draft、`draft.gaps_meta`）带 `kind/generated_by/model/prompt/created_at/based_on_revision/is_stale`；材料 revision 变化后旧输出标记 `is_stale=true`，不静默覆盖；旧汇总归档到 `material_summary_history`、旧草稿归档到 `draft_history`；旧过程状态无这些字段时兼容读取并在下次写入补建。
+- **重新汇总材料**：工作台「重新汇总材料」按钮 + `POST /periods/{kind}/{key}/review/summary/regenerate` + `POST /api/v1/periods/{period_id}/review/summary/regenerate` + CLI `self-loop review regenerate-summary --week 2026-W52 [--dry-run]`；仅替换/补写 `material_summary` 消息，普通对话与草稿缺口不变，旧汇总保留在历史；已有静态总结时拒绝（`summary_exists`）。W52 线上步骤见 [docs/review-material-digest.md](../review-material-digest.md)。
+
 ## 3. 后果
 
 - schema v13 新增 `review_processes`、`review_summary_revisions`，重建 `reviews` 表去掉状态列。

@@ -295,7 +295,25 @@
         <h2>围绕当前周期讨论</h2>
         <span class="muted small">未确认草稿来自动态复盘过程；补充材料与对话会实时进入材料与上下文</span>
       </div>
+      {% if can_write and view_state == 'draft' %}
+      <div class="row">
+        <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/summary/regenerate{{ owner_query }}" data-regenerate-material-summary>
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="btn small ghost" type="submit">重新汇总材料</button>
+        </form>
+      </div>
+      {% endif %}
     </div>
+    {% if material_stale or outputs_stale %}
+    <div class="alert warn" data-material-stale-notice>
+      {% if material_stale %}
+      材料相比上次汇总已有变化：当前材料汇总/草稿基于旧材料已标记过期，旧版本仍保留在过程历史中。
+      {% else %}
+      部分 AI/规则输出基于旧材料已标记过期，旧版本仍保留在过程历史中。
+      {% endif %}
+      {% if can_write and view_state == 'draft' %}可点击「重新汇总材料」仅更新材料汇总（不会删除普通对话历史与草稿）。{% endif %}
+    </div>
+    {% endif %}
     {% if view_state == 'empty' %}
       <div data-review-empty>
         <p class="muted">尚未保存总结，也还没有复盘过程。</p>
@@ -315,10 +333,12 @@
     {% else %}
       <div class="review-messages" data-review-messages>
         {% for msg in messages %}
-        <div class="review-message {{ 'is-user' if msg.role == 'user' else 'is-ai' }}" data-message-role="{{ msg.role }}">
+        <div class="review-message {{ 'is-user' if msg.role == 'user' else 'is-ai' }}" data-message-role="{{ msg.role }}" data-output-kind="{{ msg.kind or '' }}" data-generated-by="{{ msg.generated_by or '' }}" data-stale="{{ '1' if msg.is_stale else '0' }}">
           <div class="review-message-head small muted">
             <strong>{{ '我' if msg.role == 'user' else 'AI' }}</strong>
-            {% if msg.role != 'user' %}<span class="ai-badge">AI 生成</span>{% endif %}
+            {% if msg.role != 'user' %}<span class="ai-badge">{{ '规则生成' if msg.generated_by == 'rule' else 'AI 生成' }}</span>{% endif %}
+            {% if msg.role != 'user' and msg.kind == 'material_summary' %}<span class="badge status-muted">材料汇总</span>{% endif %}
+            {% if msg.role != 'user' and msg.is_stale %}<span class="badge status-warn">基于旧材料</span>{% endif %}
             {% if msg.created_at %}<span>{{ msg.created_at|local }}</span>{% endif %}
           </div>
           <div class="review-message-body">{{ msg.content }}</div>

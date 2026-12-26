@@ -17,11 +17,12 @@ SelfLoop 是一个本地优先的任务中心：v0.1.0 已实现「一条 shell 
 | 0 | [plugin-dev-guide.md](plugin-dev-guide.md) | 插件开发者路径（flows → plugins → ADR-002 → template）；从模板到上线、清单字段现状、`config_schema`/`ctx.config`/`settings_section`、钩子对照表、降级与协作约定、测试示例 | 插件开发者 |
 | 0 | [plugins.md](plugins.md) | 插件运行时事实来源：发现/清单/生命周期/贡献点/事件总线/`plugin_migrations`/配置与启停/失败隔离/内置插件与模板 | 插件开发者、架构 |
 | 0 | [ai-gateway.md](ai-gateway.md) | AI Gateway 配置、profile、prompt/tool、审计/预算/限流与 AI 工作流（预备/陪练/上卷/分类/计划/维护/反馈） | 用户、运维、插件开发者 |
+| 0 | [review-material-digest.md](review-material-digest.md) | 复盘材料汇总（issue #38）：AI 生成首条汇总与 prompt 约束、`material_digest.v1` 结构化输入、材料/输出 revision 与过期标记、重新汇总入口与 W52 线上重新生成步骤 | 用户、运维、开发者 |
 | 0 | [adr/ADR-001](adr/ADR-001-domain-boundaries.md) ~ [ADR-009](adr/ADR-009-review-process-static-summary.md) | 架构决策：领域边界、插件 SPI 与贡献点、BoundaryDecision 与上卷、空间/归属/隔离、认证与智能体空间、投递副本与请求、AI Gateway 与工作流、插件所有权声明与冲突让位、动态过程 + 静态总结 | 架构、开发者 |
 | 0 | [migration-strategy.md](migration-strategy.md)、[glossary.md](glossary.md)、[open-source-scope.md](open-source-scope.md) | 旧 Task Center → SelfLoop 迁移策略、领域词典、开源范围 | 所有人 |
 | 0 | [task-center-overview.md](task-center-overview.md) | 入口概览（旧结构 + 新模型指针） | 所有人 |
 
-> 说明：`docs/flows.md`、`docs/plugin-dev-guide.md`、`docs/plugins.md`、`docs/ai-gateway.md` 与 ADR-001~009 是当前已实现行为的文档；`#9` 等后续 issue 的能力尚未实现，不在这些文档中写成已完成。`docs/planning/` 为规划输入，`docs/selfdev/` 为历史归档。
+> 说明：`docs/flows.md`、`docs/plugin-dev-guide.md`、`docs/plugins.md`、`docs/ai-gateway.md`、`docs/review-material-digest.md` 与 ADR-001~009 是当前已实现行为的文档；`#9` 等后续 issue 的能力尚未实现，不在这些文档中写成已完成。`docs/planning/` 为规划输入，`docs/selfdev/` 为历史归档。
 
 ### 2.2 旧 Task Center 历史设计（`docs/01`–`docs/21`，冲突时以新 ADR 为准）
 

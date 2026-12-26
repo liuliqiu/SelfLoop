@@ -298,6 +298,13 @@ LIMIT :n;
 - schema v15 周期范围语义修复：`periods.start_date/end_date` 对 `week` 保持 ISO 周一~周日；对 `month/quarter/year/multi_year` 改为**已有归属直接子周期的上卷范围**（`min(child.start_date)` ~ `max(child.end_date)`，递归；无子周期为空字符串），自然日历边界仅保留在内部 `container_bounds`（`key_bounds` / `multi_year` 配置）用于槽位枚举、跨月归属、按日期定位容器与多年块完整包含判断。创建/删除周期或设置/重置 `BoundaryDecision` 时递归重算；`_migrate_v15_period_spans` 启动迁移幂等全量重算并保留显式决定优先级，不改总结/复盘内容与 `updated_at`。
 - 老数据迁移：`scripts/migrate_legacy_summaries.py`（核心 `services/period_migration.migrate_legacy_summaries`）把旧 `planner_summaries.content` 原样写入 `reviews.markdown` 静态总结，元数据保存到 `ai_meta.legacy`（含 `mapped_kind/mapped_key/mapping_reason` 与原 `legacy_period_start/end`），不创建草稿/过程/状态；默认 dry-run，`--apply` 前 SQLite backup，幂等、冲突跳过，可选 `--with-entries` 迁移旧周计划卡片到 `plan_items`。旧月/父总结（`period_kind=month` 或标题 `YYYY年M月`）覆盖区间是子周并集而非自然月，按覆盖区间多数日期所在月映射到规范月周期，标题年月与多数月份不一致跳过报告 `month_mismatch`；普通自定义区间跳过报告 `custom_interval`。服务端重跑迁移后旧 10/11 月总结映射到 `month 2026-10` / `month 2026-11`，其 `Period` 派生范围与旧总结覆盖区间一致。旧 `planner_summaries`/`/summaries` 保持不变。
 
+## 6.7 复盘材料汇总与版本标记（issue #38，无 schema 变更）
+
+- 不新增表/列；材料快照 revision 与输出版本标记保存在 `review_processes.state`（JSON）中，向后兼容旧状态（缺失字段时读接口可正常展示，下次写入自动补建）。
+- `state.material_revision`（最新 revision id）与 `state.material_revisions`（追加历史）：每条含 `id`、`created_at`、`source_count`、`material_diff`（`added/changed/removed` 的 `count/sources/items` 与 `counts/has_changes`）和 `snapshot`（材料项 marker 列表：`source_id/title/source/category/tags/stage/time/related_card_ids/content_hash/snapshot_revision`）。材料项自身也带 `content_hash` 与 `snapshot_revision`。
+- 输出标记：assistant 消息与 `draft` 直接携带 `kind`（`material_summary`/`gap_set`/`draft_update`）、`generated_by`（`ai`/`rule`）、`model`、`prompt`、`created_at`、`based_on_revision`、`is_stale`；缺口集标记在 `state.draft.gaps_meta`。历史：`state.material_summary_history`（被替换的旧材料汇总）、`state.draft_history`（旧草稿快照，最多 50 份）。材料变化时旧输出 `is_stale=true`，旧内容不删除；读接口只派生过期提示，不写库。
+- `review_materials.build_material_digest` 生成的 `material_digest.v1` 仅用于 AI prompt 与调试/API 返回，不落库；`GET /api/v1/periods/{period_id}/materials` 返回 `materials.digest` 与 `material_digest`。详见 [review-material-digest.md](review-material-digest.md)。
+
 ## 7. 模式版本与迁移
 
 - `schema_meta.schema_version` 当前为 `15`（v0.1.0 为 1，后续版本逐级增量迁移；当前实现见 `storage/db.py` 的 `SCHEMA_VERSION` 与内联迁移 `_ensure_v12_columns` / `_migrate_v13` / `_migrate_v14_parent_links` / `_migrate_v15_period_spans`）。

@@ -222,6 +222,8 @@ def _is_statement(text: str) -> bool:
 _SOURCE_ID_RE = re.compile(
     r"\b(?:card|cap|file|run|link|child|supp|ctx|health|metrics)_[A-Za-z0-9_\-]+\b"
 )
+_URL_RE = re.compile(r"https?://\S+|www\.\S+")
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((?:https?://|www\.)[^)]*\)")
 
 
 _LEGACY_SECTION_TITLES = {
@@ -273,7 +275,9 @@ def _legacy_section_target(title: str) -> str:
     return EXTRA_SECTION_TITLE
 
 
-def migrate_legacy_process_state(state: dict[str, Any], material_summary: str = "") -> bool:
+def migrate_legacy_process_state(
+    state: dict[str, Any], material_summary: str = "", based_on_revision: str = ""
+) -> bool:
     """Migrate a legacy six-section process state to the four-section structure.
 
     Preserves all content and structured ``sources``; merges old sections into
@@ -331,8 +335,17 @@ def migrate_legacy_process_state(state: dict[str, Any], material_summary: str = 
                 "role": "assistant",
                 "content": summary,
                 "created_at": now,
-                "ai_generated": {"legacy_migrated": True},
+                "ai_generated": {"legacy_migrated": True, "fallback": True},
                 "source_ids": [],
+                **_output_meta(
+                    "material_summary",
+                    "rule",
+                    model="",
+                    prompt="rule",
+                    created_at=now,
+                    based_on_revision=based_on_revision,
+                    is_stale=False,
+                ),
             },
         )
         state["messages"] = messages
@@ -354,6 +367,142 @@ def _sanitize_content(text: str) -> str:
         if cleaned.strip() or not stripped:
             lines.append(cleaned)
     return "\n".join(lines).strip()
+
+
+def _output_meta(
+    kind: str,
+    generated_by: str,
+    *,
+    model: str = "",
+    prompt: str = "",
+    created_at: str,
+    based_on_revision: str,
+    is_stale: bool = False,
+) -> dict[str, Any]:
+    """Std output marker carried by messages, summary, gap set and draft."""
+
+    return {
+        "kind": kind,
+        "generated_by": generated_by,
+        "model": model,
+        "prompt": prompt,
+        "created_at": created_at,
+        "based_on_revision": based_on_revision,
+        "is_stale": is_stale,
+    }
+
+
+def _generation_fields(result: AIResult | None, generated_by: str) -> tuple[str, str]:
+    if generated_by == "ai" and result is not None:
+        prompt = (
+            f"{result.prompt_id}@v{result.prompt_version}" if result.prompt_id else "review.chat"
+        )
+        return str(result.model or ""), prompt
+    return "", "rule"
+
+
+def _strip_urls(text: str) -> str:
+    cleaned = _MD_LINK_RE.sub(r"\1", text)
+    cleaned = _URL_RE.sub("", cleaned)
+    return cleaned
+
+
+def _sanitize_reply(text: str) -> str:
+    """Clean source IDs / URLs from an ordinary AI/rule reply."""
+
+    cleaned = _strip_urls(_sanitize_content(text))
+    return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+
+
+def _sanitize_material_summary(text: str) -> str:
+    """Clean a material summary: no source IDs/URLs and no questions."""
+
+    cleaned = _strip_urls(_sanitize_content(text))
+    lines: list[str] = []
+    for raw in cleaned.splitlines():
+        line = raw.rstrip()
+        if "?" in line or "？" in line:
+            # Summary organizes materials only; questions belong to the gap set.
+            continue
+        lines.append(line)
+    cleaned = "\n".join(lines)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
+def _is_material_summary_message(message: dict[str, Any]) -> bool:
+    if message.get("role") != "assistant":
+        return False
+    if message.get("kind") == "material_summary":
+        return True
+    # Legacy states (pre-#38) only marked the summary message by content.
+    return "材料汇总" in str(message.get("content") or "")
+
+
+def _draft_meaningful(draft: dict[str, Any] | None) -> bool:
+    if not isinstance(draft, dict):
+        return False
+    if draft.get("generated_by") or draft.get("based_on_revision") or draft.get("gaps"):
+        return True
+    for section in draft.get("sections") or []:
+        if isinstance(section, dict) and str(section.get("content") or "").strip():
+            return True
+    return False
+
+
+def _archive_draft(
+    state: dict[str, Any],
+    draft: dict[str, Any] | None,
+    now: str,
+    *,
+    reason: str = "update",
+) -> None:
+    if not _draft_meaningful(draft):
+        return
+    history = [dict(item) for item in (state.get("draft_history") or []) if isinstance(item, dict)]
+    history.append(
+        {
+            "archived_at": now,
+            "reason": reason,
+            "draft": copy.deepcopy(draft),
+        }
+    )
+    state["draft_history"] = history[-50:]
+
+
+def _archive_summary_message(
+    state: dict[str, Any], message: dict[str, Any], now: str, *, reason: str
+) -> None:
+    history = [
+        dict(item)
+        for item in (state.get("material_summary_history") or [])
+        if isinstance(item, dict)
+    ]
+    archived = copy.deepcopy(message)
+    archived["archived_at"] = now
+    archived["archived_reason"] = reason
+    history.append(archived)
+    state["material_summary_history"] = history[-50:]
+
+
+def _state_outputs_stale(state: dict[str, Any] | None) -> bool:
+    if not isinstance(state, dict):
+        return False
+    for message in state.get("messages") or []:
+        if (
+            isinstance(message, dict)
+            and message.get("role") == "assistant"
+            and message.get("is_stale")
+        ):
+            return True
+    draft = state.get("draft")
+    if isinstance(draft, dict):
+        if draft.get("is_stale"):
+            return True
+        gaps_meta = draft.get("gaps_meta")
+        if isinstance(gaps_meta, dict) and gaps_meta.get("is_stale"):
+            return True
+    return False
 
 
 def _dedupe(lines: list[str]) -> list[str]:
@@ -649,9 +798,16 @@ def _philosophy_text(philosophy: list[dict[str, str]]) -> str:
     return "\n".join(f"{index + 1}. {item['title']}" for index, item in enumerate(philosophy))
 
 
-def _history_text(messages: list[dict[str, Any]], limit: int = 20) -> str:
+def _history_text(
+    messages: list[dict[str, Any]],
+    limit: int = 20,
+    *,
+    exclude_material_summary: bool = False,
+) -> str:
     lines: list[str] = []
     for message in messages[-limit:]:
+        if exclude_material_summary and _is_material_summary_message(message):
+            continue
         role = "用户" if message.get("role") == "user" else "AI"
         lines.append(f"{role}：{str(message.get('content') or '')[:500]}")
     return "\n".join(lines) or "(无)"
@@ -853,6 +1009,27 @@ def _parse_ai_payload(result: AIResult) -> dict[str, Any] | None:
 # Conversation
 
 
+async def _invoke_review_ai(
+    gateway: AIGateway | None,
+    variables: dict[str, Any],
+    *,
+    owner_id: str,
+    actor_id: str,
+) -> tuple[AIResult | None, str]:
+    if gateway is None:
+        return None, "未配置 AI Gateway"
+    try:
+        result = await gateway.invoke(
+            "review.chat",
+            variables,
+            owner_id=owner_id,
+            actor_id=actor_id,
+        )
+    except Exception as exc:  # pragma: no cover - gateway should not raise
+        return None, str(exc)
+    return result, ""
+
+
 async def _invoke_update(
     db: Database,
     *,
@@ -880,6 +1057,10 @@ async def _invoke_update(
             str(key): str(value) for key, value in (state.get("material_links") or {}).items()
         },
     )
+    revision, _revision_changed = review_materials.sync_material_revision(state, materials)
+    revision_id = str(revision.get("id") or "")
+    digest = review_materials.build_material_digest(materials, period=period, revision=revision)
+    materials["digest"] = digest
     period_label = (
         f"{period.get('kind')} {period.get('key')} "
         f"({period.get('start_date')}~{period.get('end_date')})"
@@ -887,40 +1068,32 @@ async def _invoke_update(
     variables = {
         "period": period_label,
         "philosophy": _philosophy_text(philosophy),
-        "materials": _materials_text(materials),
-        "material_summary": str(materials.get("summary_text") or ""),
+        "materials": json.dumps(digest, ensure_ascii=False, indent=2),
         "draft": _draft_text(state),
         "history": _history_text(list(state.get("messages") or [])),
         "message": message or "(开始复盘)",
     }
-    sources, untrusted = _context_sources(materials)
-    context = {
-        "sources": sources,
-        "untrusted": untrusted,
-        "user_text": message or None,
-        "facts": {
-            "period": period_label,
-            "philosophy": _philosophy_text(philosophy),
-            "material_count": materials.get("total", 0),
-        },
-    }
-    result: AIResult | None = None
-    if gateway is not None:
-        try:
-            result = await gateway.invoke(
-                "review.chat",
-                variables,
-                context=context,
-                owner_id=owner_id,
-                actor_id=actor.id,
-            )
-        except Exception as exc:  # pragma: no cover - gateway should not raise
-            result = None
-            ai_error = str(exc)
-        else:
-            ai_error = ""
-    else:
-        ai_error = "未配置 AI Gateway"
+    result, ai_error = await _invoke_review_ai(
+        gateway, variables, owner_id=owner_id, actor_id=actor.id
+    )
+    payload: dict[str, Any] | None = None
+    if result is not None and result.ok:
+        payload = _parse_ai_payload(result)
+        if payload is None and result.text.strip():
+            payload = {
+                "reply": result.text.strip(),
+                "sections": [],
+                "gaps": None,
+                "next_steps": None,
+                "strengthen": None,
+            }
+        if (
+            payload is not None
+            and first_turn
+            and not _sanitize_material_summary(str(payload.get("reply") or ""))
+        ):
+            payload = None
+            ai_error = "AI 未返回有效材料汇总"
     now = now_iso()
     messages = [dict(item) for item in (state.get("messages") or []) if isinstance(item, dict)]
     statements = [
@@ -937,17 +1110,6 @@ async def _invoke_update(
         )
         if _is_statement(message):
             statements = _dedupe([*statements, message])
-    payload: dict[str, Any] | None = None
-    if result is not None and result.ok:
-        payload = _parse_ai_payload(result)
-        if payload is None and result.text.strip():
-            payload = {
-                "reply": result.text.strip(),
-                "sections": [],
-                "gaps": None,
-                "next_steps": None,
-                "strengthen": None,
-            }
     if payload is None:
         reason = ai_error or (
             str(result.error or result.status) if result is not None else "AI 不可用"
@@ -965,6 +1127,11 @@ async def _invoke_update(
         strengthen = rule.get("strengthen") or []
         gaps_payload = rule.get("gaps") or []
         reply = str(rule.get("reply") or "")
+        if first_turn:
+            reply = _sanitize_material_summary(reply) or ("本周材料汇总：当前周期还没有可用材料。")
+        else:
+            reply = _sanitize_reply(reply) or "AI 暂不可用，已按当前材料更新规则草稿。"
+        generated_by = "rule"
         ai_meta = {
             "fallback": True,
             "ai_status": result.status if result is not None else "disabled",
@@ -985,17 +1152,46 @@ async def _invoke_update(
             else list(draft_previous.get("strengthen") or [])
         )
         gaps_payload = payload.get("gaps") if isinstance(payload.get("gaps"), list) else []
-        reply = str(payload.get("reply") or "").strip() or "已更新当前草稿。"
+        reply = str(payload.get("reply") or "").strip()
+        if first_turn:
+            reply = _sanitize_material_summary(reply) or (
+                review_materials.material_summary_text(materials)
+            )
+        else:
+            reply = _sanitize_reply(reply) or "已更新当前草稿。"
+        generated_by = "ai"
         ai_meta = dict(result.ai_generated or {}) if result is not None else {}
         if result is not None and result.audit_id:
             ai_meta["invocation_id"] = result.audit_id
         source_ids = list(result.source_ids) if result is not None else []
         ai_meta["source_ids"] = source_ids
-
-    if first_turn:
-        summary_text = str(materials.get("summary_text") or "").strip()
-        if summary_text and "材料汇总" not in reply:
-            reply = f"{summary_text}\n\n{reply}".strip()
+    model, prompt = _generation_fields(result if generated_by == "ai" else None, generated_by)
+    kind = "material_summary" if first_turn else "draft_update"
+    output_meta = _output_meta(
+        kind,
+        generated_by,
+        model=model,
+        prompt=prompt,
+        created_at=now,
+        based_on_revision=revision_id,
+    )
+    draft_meta = _output_meta(
+        "draft_update",
+        generated_by,
+        model=model,
+        prompt=prompt,
+        created_at=now,
+        based_on_revision=revision_id,
+    )
+    gaps_meta = _output_meta(
+        "gap_set",
+        generated_by,
+        model=model,
+        prompt=prompt,
+        created_at=now,
+        based_on_revision=revision_id,
+    )
+    _archive_draft(state, draft_previous, now, reason="update")
     notes = [statement for statement in statements if _is_statement(statement)]
     sections, _prev_next, _prev_strengthen = _normalize_sections(
         philosophy, draft_previous, ai_sections, notes=notes
@@ -1016,6 +1212,8 @@ async def _invoke_update(
         "strengthen": normalized_strengthen,
         "statements": statements,
         "updated_at": now,
+        **draft_meta,
+        "gaps_meta": gaps_meta,
     }
     messages.append(
         {
@@ -1024,6 +1222,7 @@ async def _invoke_update(
             "created_at": now,
             "ai_generated": ai_meta,
             "source_ids": source_ids,
+            **output_meta,
         }
     )
     state["philosophy"] = philosophy
@@ -1042,10 +1241,13 @@ async def _invoke_update(
         "status": "ok" if payload is not None else "fallback",
         "error": "" if payload is not None else ai_error,
         "reply": reply,
+        "generated_by": generated_by,
         "process": updated,
         "state": updated["state"],
         "working_markdown": render_draft_markdown(draft),
         "materials": materials,
+        "material_revision": revision,
+        "material_digest": digest,
     }
 
 
@@ -1112,7 +1314,12 @@ async def start_or_resume(
             materials = await _collect_process_materials(
                 db, owner_id=target, period=period, config=config, state=state, actor=acting
             )
-            if migrate_legacy_process_state(state, str(materials.get("summary_text") or "")):
+            revision, _revision_changed = review_materials.sync_material_revision(state, materials)
+            if migrate_legacy_process_state(
+                state,
+                str(materials.get("summary_text") or ""),
+                based_on_revision=str(revision.get("id") or ""),
+            ):
                 changed = True
         if review_gaps.legacy_gaps_need_cleanup(state):
             if materials is None:
@@ -1167,6 +1374,8 @@ async def start_or_resume(
         "state": result["state"],
         "started": True,
         "summary": None,
+        "materials": result.get("materials"),
+        "material_revision": result.get("material_revision"),
     }
 
 
@@ -1231,6 +1440,209 @@ async def send_message(
     )
 
 
+async def regenerate_material_summary(
+    db: Database,
+    period_id: str,
+    *,
+    gateway: AIGateway | None,
+    config: Config | None = None,
+    actor: AuthUser | None = None,
+    owner_id: str | None = None,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Regenerate only the ``material_summary`` message, preserving chat history.
+
+    Old summary messages are archived in ``material_summary_history``; normal
+    user/assistant messages, the working draft and gap set are left untouched.
+    """
+
+    acting, target = await _owner_write(db, actor, owner_id)
+    period = await _period_dict(db, period_id, actor=acting, owner_id=target)
+    summary = await reviews.get_review_for_period(db, period_id, actor=acting, owner_id=target)
+    if summary is not None:
+        raise ValidationError("该周期已有静态总结，不能重新汇总材料", code="summary_exists")
+    process = await review_process.get_process_for_period(
+        db, period_id, actor=acting, owner_id=target
+    )
+    state = chat_state(process)
+    if process is None or state is None:
+        raise NotFoundError("复盘尚未开始", code="review_not_started")
+    if process.get("skipped_at"):
+        raise ValidationError("该周期复盘已跳过，请先取消跳过", code="review_skipped")
+    philosophy = _parse_missing_titles(state)
+    supplements = [item for item in (state.get("supplements") or []) if isinstance(item, dict)]
+    materials = await review_materials.collect_materials(
+        db,
+        owner_id=target,
+        period=period,
+        config=config,
+        extras=supplements,
+        actor=acting,
+        overrides={
+            str(key): str(value) for key, value in (state.get("material_links") or {}).items()
+        },
+    )
+    if dry_run:
+        state_status = review_materials.material_state_status(state, materials)
+        digest = review_materials.build_material_digest(
+            materials, period=period, revision=state_status["revision_id"]
+        )
+        materials["digest"] = digest
+        current_summary = next(
+            (
+                dict(item)
+                for item in (state.get("messages") or [])
+                if isinstance(item, dict) and _is_material_summary_message(item)
+            ),
+            None,
+        )
+        return {
+            "ok": True,
+            "dry_run": True,
+            "fallback": False,
+            "status": "dry_run",
+            "error": "",
+            "period": period,
+            "material_revision": state_status["revision_id"],
+            "latest_revision": state_status["latest_revision_id"],
+            "material_changed": state_status["changed"],
+            "material_diff": state_status["pending_diff"],
+            "source_count": int(materials.get("total") or 0),
+            "current_summary": current_summary,
+            "digest": digest,
+            "materials": materials,
+            "process": process,
+            "state": state,
+        }
+    revision, revision_changed = review_materials.sync_material_revision(state, materials)
+    revision_id = str(revision.get("id") or "")
+    digest = review_materials.build_material_digest(materials, period=period, revision=revision)
+    materials["digest"] = digest
+    period_label = (
+        f"{period.get('kind')} {period.get('key')} "
+        f"({period.get('start_date')}~{period.get('end_date')})"
+    )
+    variables = {
+        "period": period_label,
+        "philosophy": _philosophy_text(philosophy),
+        "materials": json.dumps(digest, ensure_ascii=False, indent=2),
+        "draft": _draft_text(state),
+        "history": _history_text(list(state.get("messages") or []), exclude_material_summary=True),
+        "message": "(重新汇总材料)",
+    }
+    result, ai_error = await _invoke_review_ai(
+        gateway, variables, owner_id=target, actor_id=acting.id
+    )
+    payload: dict[str, Any] | None = None
+    if result is not None and result.ok:
+        payload = _parse_ai_payload(result)
+        if payload is None and result.text.strip():
+            payload = {"reply": result.text.strip()}
+    now = now_iso()
+    if payload is None:
+        reason = ai_error or (
+            str(result.error or result.status) if result is not None else "AI 不可用"
+        )
+        content = review_materials.material_summary_text(materials)
+        generated_by = "rule"
+        fallback = True
+        status = "fallback"
+        error = reason
+        ai_meta = {
+            "fallback": True,
+            "ai_status": result.status if result is not None else "disabled",
+        }
+        source_ids: list[str] = []
+    else:
+        content = _sanitize_material_summary(str(payload.get("reply") or ""))
+        if not content:
+            content = review_materials.material_summary_text(materials)
+            generated_by = "rule"
+            fallback = True
+            status = "fallback"
+            error = "AI 未返回有效材料汇总"
+            ai_meta = {
+                "fallback": True,
+                "ai_status": result.status if result is not None else "ok",
+            }
+            source_ids = []
+        else:
+            generated_by = "ai"
+            fallback = False
+            status = "ok"
+            error = ""
+            ai_meta = dict(result.ai_generated or {}) if result is not None else {}
+            if result is not None and result.audit_id:
+                ai_meta["invocation_id"] = result.audit_id
+            source_ids = list(result.source_ids) if result is not None else []
+            ai_meta["source_ids"] = source_ids
+    model, prompt = _generation_fields(result if generated_by == "ai" else None, generated_by)
+    message = {
+        "role": "assistant",
+        "content": content,
+        "created_at": now,
+        "ai_generated": ai_meta,
+        "source_ids": source_ids,
+        **_output_meta(
+            "material_summary",
+            generated_by,
+            model=model,
+            prompt=prompt,
+            created_at=now,
+            based_on_revision=revision_id,
+        ),
+    }
+    messages = [dict(item) for item in (state.get("messages") or []) if isinstance(item, dict)]
+    summary_indices = [
+        index for index, item in enumerate(messages) if _is_material_summary_message(item)
+    ]
+    archived = 0
+    for index in summary_indices:
+        _archive_summary_message(state, messages[index], now, reason="regenerated")
+        archived += 1
+    if summary_indices:
+        first_index = summary_indices[0]
+        new_messages: list[dict[str, Any]] = []
+        for index, item in enumerate(messages):
+            if index == first_index:
+                new_messages.append(message)
+            elif index in summary_indices:
+                continue
+            else:
+                new_messages.append(item)
+        messages = new_messages
+    else:
+        messages.insert(0, message)
+    state["philosophy"] = philosophy
+    state["messages"] = messages
+    updated = await _save_state(
+        db,
+        process_id=str(process["id"]),
+        state=state,
+        actor=acting,
+        owner_id=target,
+    )
+    return {
+        "ok": generated_by == "ai",
+        "dry_run": False,
+        "fallback": fallback,
+        "status": status,
+        "error": error,
+        "generated_by": generated_by,
+        "summary": content,
+        "message": message,
+        "archived": archived,
+        "period": period,
+        "material_revision": revision,
+        "material_revision_changed": revision_changed,
+        "material_diff": revision.get("material_diff") if revision_changed else None,
+        "materials": materials,
+        "material_digest": digest,
+        "process": updated,
+        "state": updated["state"],
+    }
+
+
 async def add_supplement(
     db: Database,
     period_id: str,
@@ -1284,6 +1696,18 @@ async def add_supplement(
     draft["sections"] = sections
     draft["updated_at"] = now
     state["draft"] = draft
+    materials = await review_materials.collect_materials(
+        db,
+        owner_id=target,
+        period=await _period_dict(db, period_id, actor=acting, owner_id=target),
+        config=config,
+        extras=[item for item in (state.get("supplements") or []) if isinstance(item, dict)],
+        actor=acting,
+        overrides={
+            str(key): str(value) for key, value in (state.get("material_links") or {}).items()
+        },
+    )
+    revision, revision_changed = review_materials.sync_material_revision(state, materials)
     updated = await _save_state(
         db,
         process_id=str(process["id"]),
@@ -1291,7 +1715,13 @@ async def add_supplement(
         actor=acting,
         owner_id=target,
     )
-    return {"process": updated, "state": updated["state"], "supplement": supplement}
+    return {
+        "process": updated,
+        "state": updated["state"],
+        "supplement": supplement,
+        "material_revision": revision,
+        "material_revision_changed": revision_changed,
+    }
 
 
 async def append_to_draft(
@@ -1356,6 +1786,7 @@ async def set_material_link(
     *,
     material_source_id: str,
     card_source_id: str = "",
+    config: Config | None = None,
     actor: AuthUser | None = None,
     owner_id: str | None = None,
 ) -> dict[str, Any]:
@@ -1382,6 +1813,17 @@ async def set_material_link(
     else:
         links_map[clean_material] = ""
     state["material_links"] = links_map
+    period = await _period_dict(db, period_id, actor=acting, owner_id=target)
+    materials = await review_materials.collect_materials(
+        db,
+        owner_id=target,
+        period=period,
+        config=config,
+        extras=[item for item in (state.get("supplements") or []) if isinstance(item, dict)],
+        actor=acting,
+        overrides=links_map,
+    )
+    revision, revision_changed = review_materials.sync_material_revision(state, materials)
     updated = await _save_state(
         db,
         process_id=str(process["id"]),
@@ -1394,6 +1836,8 @@ async def set_material_link(
         "state": updated["state"],
         "material_source_id": clean_material,
         "card_source_id": clean_card,
+        "material_revision": revision,
+        "material_revision_changed": revision_changed,
     }
 
 
@@ -1971,11 +2415,30 @@ async def build_review_view(
             for key, value in ((raw_state or {}).get("material_links") or {}).items()
         },
     )
+    material_status = review_materials.material_state_status(raw_state, materials)
+    digest = review_materials.build_material_digest(
+        materials, period=period, revision=material_status["revision_id"]
+    )
+    materials["digest"] = digest
     state = copy.deepcopy(raw_state) if raw_state is not None else None
     if state is not None and is_legacy_review_state(state):
-        migrate_legacy_process_state(state, str(materials.get("summary_text") or ""))
+        migrate_legacy_process_state(
+            state,
+            str(materials.get("summary_text") or ""),
+            based_on_revision=str(material_status["revision_id"]),
+        )
     if state is not None:
         review_gaps.cleanup_legacy_gaps(state, materials)
+    material_stale = bool(material_status["changed"] and material_status["has_outputs"])
+    if state is not None and material_stale:
+        review_materials.mark_outputs_stale(state, str(material_status["revision_id"]), force=True)
+    latest_revision = material_status["revision"]
+    material_revision = (
+        {key: value for key, value in latest_revision.items() if key != "snapshot"}
+        if isinstance(latest_revision, dict)
+        else None
+    )
+    outputs_stale = material_stale or _state_outputs_stale(state)
     philosophy = (
         normalize_philosophy(state.get("philosophy"))
         if state is not None
@@ -2019,6 +2482,12 @@ async def build_review_view(
         "markdown_html": None,
         "messages": messages,
         "materials": materials,
+        "material_digest": digest,
+        "material_revision": material_revision,
+        "material_revision_id": str(material_status["revision_id"] or ""),
+        "material_stale": material_stale,
+        "material_diff": material_status["pending_diff"],
+        "outputs_stale": outputs_stale,
         "material_summary": str(materials.get("summary_text") or ""),
         "material_links": dict((state or {}).get("material_links") or {}),
         "source_map": source_map,
@@ -2044,6 +2513,7 @@ __all__ = [
     "load_review_or_none",
     "next_week_for_period",
     "process_ai_draft",
+    "regenerate_material_summary",
     "render_draft_markdown",
     "resolve_gap",
     "save_process_ai_draft",

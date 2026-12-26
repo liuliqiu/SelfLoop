@@ -279,7 +279,7 @@ async def test_multiturn_same_draft_and_material_supplement(database) -> None:
     ]
     provider = MockProvider(
         [
-            _payload("先给草稿", sections),
+            _payload("本周材料汇总：完成了接口与测试。", sections),
             _payload(
                 "已根据纠正更新",
                 [
@@ -306,7 +306,12 @@ async def test_multiturn_same_draft_and_material_supplement(database) -> None:
     ]
     assert len(provider.calls) == 1
     assert state["messages"][0]["role"] == "assistant"
-    assert "材料汇总" in state["messages"][0]["content"]
+    # AI available: the first message is the AI-generated summary itself (no rule text prepended).
+    assert state["messages"][0]["content"] == "本周材料汇总：完成了接口与测试。"
+    assert state["messages"][0]["kind"] == "material_summary"
+    assert state["messages"][0]["generated_by"] == "ai"
+    assert state["messages"][0]["based_on_revision"] == state["material_revision"]
+    assert state["messages"][0]["is_stale"] is False
     # Second turn: user corrects AI; AI must receive materials + current draft + history.
     result = await review_chat.send_message(
         database,
@@ -321,7 +326,7 @@ async def test_multiturn_same_draft_and_material_supplement(database) -> None:
     assert "当前复盘草稿" in call.user
     assert "交付接口" in call.user  # existing draft context
     assert "完成接口" in call.user  # current materials context
-    assert "先给草稿" in call.user  # conversation history
+    assert "本周材料汇总：完成了接口与测试。" in call.user  # conversation history
     draft = result["state"]["draft"]
     assert draft["sections"][0]["content"] == "交付接口并补测试"
     assert "补测试用例" in draft["next_steps"]
