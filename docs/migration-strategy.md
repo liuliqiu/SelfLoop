@@ -24,7 +24,7 @@
 | `scripts`、`tasks`、`runs` | `automation_*` | 适配器读旧写新；表结构基本保留，补 `owner_id`/`actor_id` |
 | `task_schedules` | `automation_*` | 同上；调度器改为调用 `JobHandler`，定时行为不变（5 段 cron、漏跑超 `missed_grace_seconds` 不补跑、同任务运行中跳过） |
 | `planner_entries` | `review_*` 的 `plan_items`（`PlanItem`） | 适配器映射：`entry_date` → 周期归属；`tag`/`start_time`/`end_time`/`content` 保留；Garmin 机器块 `<!-- garmin:run -->` 作为证据快照/附件保留 |
-| `planner_summaries`（周总结/父总结） | `review_*` 的 `reviews` + `periods` | 周总结 → 周 `Period` + `Review`（`draft/confirmed` 由 `source`/人工编辑情况映射，P3 定稿）；父总结 → 父 `Period` + `Review`，父子关系转为 Period 层级 + 默认 `BoundaryDecision`（按周一所在月，尽量与旧“连续区间父总结”一致） |
+| `planner_summaries`（周总结/父总结） | `review_*` 的 `reviews` + `periods` | 周/月/季/年总结 → 对应 `Period` + **静态总结** `reviews.markdown`（原样保留旧 `content`，不生成草稿/过程/状态；`ai_meta.legacy` 保留旧标题/来源/父 ID/AI 元数据）；旧表只读保留，`/summaries` 仍可访问 |
 | `planner_meta` | `review_*` 元数据或 `core_*` | `auto_week`、周指标人工覆盖等迁入对应元数据；保留只读兼容 |
 | `links` | `techradar_*` / `capture_*` | 链接代理与点击统计归 tech-radar 插件；旧记录保留只读，可被 capture 源读取 |
 | `schema_meta` | `core_*` | 保留；新表版本记录继续使用或新增 `plugin_migrations` |
@@ -46,12 +46,27 @@
 - AI 配置迁移：旧 `[ai]`（`enabled/provider/base_url/model/api_key_env/timeout_seconds/max_input_chars/max_output_tokens/temperature/prompt_version`）映射为 AI Gateway 配置/默认 profile；`[visuals]`、`[health]` 迁移到 `[plugins.visuals]`、`[plugins.health]`（保留旧键兼容或给出迁移提示）；`.env` 中密钥仍只通过环境变量读取，不入库不入仓。默认开启 AI（D4）与旧默认关闭的差异需在迁移提示中明确，保留 `ai.enabled=false` 应急开关。
 - 旧任务/运行/周计划/周总结仍由适配器读取；新写入优先写新表（读旧写新）。
 
+### 迁移脚本用法（ADR-009）
+
+```bash
+# 默认 dry-run，只输出报告不写库
+uv run python scripts/migrate_legacy_summaries.py --config /path/to/self-loop.toml
+
+# 确认报告后执行（先 SQLite backup 到 <data_dir>/backups/）
+uv run python scripts/migrate_legacy_summaries.py --config /path/to/self-loop.toml --apply
+
+# 可选同时迁移旧周计划卡片到 plan_items；可指定 --owner-id / --json
+uv run python scripts/migrate_legacy_summaries.py --config /path/to/self-loop.toml --apply --with-entries
+```
+
+脚本把旧 `planner_summaries.content` 原样写成静态总结（`reviews.markdown`），不生成草稿、过程或状态；重复执行幂等，已有不同总结的周期列为冲突跳过，自定义区间跳过并报告；旧表不修改、`/summaries` 保持可访问。
+
 ### 阶段 2（P3）：周期模型与旧数据适配
 
 - 新增 `periods`、`reviews`、`captures`、`evidence`、`plan_items`、`boundary_decisions` 表（schema v10）。Intent 作为 `reviews.intent` 字段落位（不单独建表）；`multi_year` 长度/锚点存在 `periods.config`。旧表保留，`schema_version` 9 → 10 只做增量建表。
 - 新增 `ai_tool_invocations` 表（schema v11，issue #23 AI 逐工具调用持久审计）；`schema_version` 10 → 11 只做增量建表，旧表与 `ai_invocations` 语义不变。
-- 迁移旧 `planner_*`：`planner_entries → plan_items`、`planner_summaries → reviews + periods`（周/月/季/年日历区间；manual 内容进 `reviews.output_text`/`intent`，生成内容与旧元数据保存在 `reviews.ai_meta.legacy`；父总结关系/默认归属通过 Period 层级 + `BoundaryDecision` 默认规则按周一所在月解析）；custom 区间跳过并报告；`planner_meta` 本轮仍保留旧表（只读兼容）。
-- P3A 提供适配服务 `services/period_migration.py`：`legacy_report()` 只读 dry-run 报告（可映射/跳过统计，不写库），`adapt_legacy(apply=True)` 幂等写新表（确定性 id `pi_legacy_<entry_id>`），API `POST /api/v1/periods/adapt-legacy`（`{"apply": false}` 为 dry run）。
+- 迁移旧 `planner_*`：`planner_entries → plan_items`（可选 `--with-entries`）、`planner_summaries → 静态总结 reviews.markdown + periods`（周/月/季/年日历区间，`content` 原样写入，不生成草稿/过程/状态，旧元数据放 `ai_meta.legacy`；`scripts/migrate_legacy_summaries.py` 默认 dry-run，`--apply` 前自动 SQLite 备份，幂等/冲突跳过）；custom 区间跳过并报告；`planner_meta` 保留旧表（只读兼容）。
+- P3A/ADR-009 提供迁移服务 `services/period_migration.py`：`legacy_report()` 只读 dry-run 报告，`migrate_legacy_summaries(apply=True)` / `adapt_legacy(apply=True)` 幂等写静态总结与 `plan_items`（确定性 id `pi_legacy_<entry_id>`），脚本 `scripts/migrate_legacy_summaries.py`，API `POST /api/v1/periods/adapt-legacy`（`{"apply": false}` 为 dry run）。
 - 旧表保留只读；P3A 不切换旧 `/planner` `/summaries` 读写路径（旧页面与旧测试保持通过），P3B 接新 UI 后双写窗口由适配器承担。
 - 回滚：`periods/reviews/captures/evidence/plan_items/boundary_decisions` 为新增表，回退到旧版本只需恢复数据库备份；旧表未被修改。
 

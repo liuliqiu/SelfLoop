@@ -7,7 +7,7 @@ from typing import Any
 from urllib.parse import quote
 
 from task_center.errors import NotFoundError, ValidationError
-from task_center.services import access, captures, periods, review_cadence, reviews
+from task_center.services import access, captures, periods, review_cadence, review_process, reviews
 from task_center.services.auth import AuthUser
 from task_center.storage.db import Database
 from task_center.weekutil import parse_week_label, week_end, week_label, week_start
@@ -21,8 +21,8 @@ KIND_LABELS = {
 }
 REVIEW_STATUS_CLASSES = {
     "missing": "status-queued",
-    "draft": "status-warn",
-    "confirmed": "status-success",
+    "in_progress": "status-warn",
+    "saved": "status-success",
     "skipped": "status-muted",
 }
 ROLE_LABELS = {"input": "输入", "output": "输出", "change": "改变"}
@@ -177,15 +177,26 @@ async def build_home_context(
 
     period = await periods.get_period_by_key(db, "week", week_key, actor=acting, owner_id=target)
     review: dict[str, Any] | None = None
+    process: dict[str, Any] | None = None
     evidence_count = 0
     if period is not None:
         review = await reviews.get_review_for_period(db, period.id, actor=acting, owner_id=target)
+        process = await review_process.get_process_for_period(
+            db, period.id, actor=acting, owner_id=target
+        )
         if review is not None:
             evidence = await reviews.list_evidence(
                 db, str(review["id"]), actor=acting, owner_id=target
             )
             evidence_count = len(evidence)
-    status = str(review["status"]) if review is not None else "missing"
+    if review is not None:
+        status = "saved"
+    elif process is not None and process.get("skipped_at"):
+        status = "skipped"
+    elif process is not None:
+        status = "in_progress"
+    else:
+        status = "missing"
     inbox_items = await captures.inbox(db, actor=acting, owner_id=target, limit=1000)
     recent_captures = await captures.list_captures(db, actor=acting, owner_id=target, limit=5)
 

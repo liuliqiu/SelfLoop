@@ -7,7 +7,7 @@ from typing import Any
 from task_center.ai_gateway import AIGateway, AIResult
 from task_center.context_builder import TRUST_FACTS, TRUST_UNTRUSTED, ContextSource
 from task_center.errors import ValidationError
-from task_center.services import reviews
+from task_center.services import review_chat, review_process, reviews
 from task_center.services.ai_workflows._common import (
     AI_FIELD_KEYS,
     _clean,
@@ -59,7 +59,12 @@ async def coach(
     evidence_text = "\n".join(
         f"- {ev.get('role')}: {str(ev.get('text_snapshot') or '')[:200]}" for ev in evidence
     )
-    ai_meta = dict(review.get("ai_meta") or {})
+    period_id = str(review.get("period_id") or "")
+    process = await review_process.get_process_for_period(
+        db, period_id, actor=acting, owner_id=target
+    )
+    state = review_chat.chat_state(process) or {}
+    ai_meta = dict(state.get("ai_meta") or {})
     stored_messages = ai_meta.get("coach_messages")
     messages: list[dict[str, Any]] = (
         [dict(item) for item in stored_messages if isinstance(item, dict)]
@@ -124,14 +129,19 @@ async def coach(
         "source_ids": list(result.source_ids),
     }
     stored = [*messages, user_message, assistant_message]
-    updated = await reviews.update_ai_meta(
-        db,
-        review_id,
-        updates={"coach_messages": stored[-50:]},
-        actor=acting,
-        owner_id=target,
+    if process is None:
+        process, _created = await review_process.ensure_process(
+            db, period_id, state=state, actor=acting, owner_id=target
+        )
+    state = dict(state)
+    state.setdefault("ai_meta", {})
+    state["ai_meta"] = {**dict(state["ai_meta"]), "coach_messages": stored[-50:]}
+    updated_process = await review_process.save_process_state(
+        db, str(process["id"]), state, actor=acting, owner_id=target
     )
-    final_messages = (updated.get("ai_meta") or {}).get("coach_messages") or stored
+    final_messages = (updated_process.get("state") or {}).get("ai_meta", {}).get(
+        "coach_messages"
+    ) or stored
     return {
         "ok": True,
         "status": "ok",
@@ -140,5 +150,6 @@ async def coach(
         "answer": result.text,
         "messages": final_messages,
         "ai_generated": meta,
-        "review": updated,
+        "review": review,
+        "process": updated_process,
     }

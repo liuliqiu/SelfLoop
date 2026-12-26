@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -22,7 +23,7 @@ from task_center.config import Config
 from task_center.storage.models import Base, SchemaMeta
 from task_center.timeutil import now_iso
 
-SCHEMA_VERSION = "12"
+SCHEMA_VERSION = "13"
 
 _OWNED_TABLES = ("scripts", "tasks", "task_schedules", "runs")
 _REVIEW_OWNED_TABLES = ("planner_entries", "planner_summaries", "planner_meta", "links")
@@ -110,6 +111,257 @@ def _ensure_v12_columns(conn: Any) -> None:
         conn.exec_driver_sql(
             "ALTER TABLE planner_entries ADD COLUMN source JSON NOT NULL DEFAULT '{}'"
         )
+
+
+_REVIEWS_V13_DDL = """
+CREATE TABLE {name} (
+    id VARCHAR(40) NOT NULL,
+    owner_id VARCHAR(40) NOT NULL,
+    actor_id VARCHAR(40) NOT NULL,
+    period_id VARCHAR(40) NOT NULL,
+    intent TEXT NOT NULL,
+    input_summary TEXT NOT NULL,
+    output_text TEXT NOT NULL,
+    change_did TEXT NOT NULL,
+    change_self TEXT NOT NULL,
+    next_steps TEXT NOT NULL,
+    markdown TEXT NOT NULL,
+    ai_meta JSON NOT NULL,
+    generated_at VARCHAR(40),
+    edited_at VARCHAR(40),
+    created_at VARCHAR(40) NOT NULL,
+    updated_at VARCHAR(40) NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_reviews_period UNIQUE (period_id),
+    FOREIGN KEY(owner_id) REFERENCES users (id) ON DELETE RESTRICT
+)
+"""
+
+_REVIEW_PROCESSES_V13_DDL = """
+CREATE TABLE IF NOT EXISTS review_processes (
+    id VARCHAR(40) NOT NULL,
+    owner_id VARCHAR(40) NOT NULL,
+    actor_id VARCHAR(40) NOT NULL,
+    period_id VARCHAR(40) NOT NULL,
+    state JSON NOT NULL,
+    skipped_at VARCHAR(40),
+    created_at VARCHAR(40) NOT NULL,
+    updated_at VARCHAR(40) NOT NULL,
+    PRIMARY KEY (id),
+    CONSTRAINT uq_review_processes_period UNIQUE (period_id),
+    FOREIGN KEY(owner_id) REFERENCES users (id) ON DELETE RESTRICT
+)
+"""
+
+
+def _json_dict(raw: Any) -> dict[str, Any]:
+    if isinstance(raw, dict):
+        return dict(raw)
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(str(raw))
+    except (TypeError, ValueError):
+        return {}
+    return dict(parsed) if isinstance(parsed, dict) else {}
+
+
+def _legacy_markdown_from_row(row: dict[str, Any], meta: dict[str, Any]) -> str:
+    legacy = meta.get("legacy")
+    if isinstance(legacy, dict) and legacy.get("legacy_content"):
+        return str(legacy["legacy_content"]).strip() + "\n"
+    mapping = (
+        ("intent", "意图"),
+        ("input_summary", "输入"),
+        ("output_text", "输出"),
+        ("change_did", "做成了什么"),
+        ("change_self", "自身改变"),
+        ("next_steps", "下一步"),
+    )
+    lines: list[str] = []
+    for key, title in mapping:
+        value = str(row.get(key) or "").strip()
+        if value:
+            lines.extend([f"## {title}", "", value, ""])
+    if lines:
+        return "\n".join(lines).strip() + "\n"
+    draft = meta.get("ai_draft")
+    fields = draft.get("fields") if isinstance(draft, dict) else None
+    if isinstance(fields, dict):
+        for key, title in mapping:
+            value = str(fields.get(key) or "").strip()
+            if value:
+                lines.extend([f"## {title}", "", value, ""])
+    return "\n".join(lines).strip() + ("\n" if lines else "")
+
+
+def _draft_process_state(row: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
+    raw_chat = meta.get("review_chat")
+    if isinstance(raw_chat, dict):
+        state = dict(raw_chat)
+    else:
+        state = {
+            "version": 1,
+            "messages": [],
+            "draft": {
+                "sections": [],
+                "gaps": [],
+                "next_steps": [],
+                "strengthen": [],
+                "statements": [],
+                "updated_at": row.get("updated_at") or now_iso(),
+            },
+            "supplements": [],
+            "ended": False,
+            "ended_at": None,
+            "next_candidates": [],
+            "created_candidates": {},
+            "created_at": row.get("created_at") or now_iso(),
+            "updated_at": row.get("updated_at") or now_iso(),
+        }
+    state.setdefault("messages", [])
+    state.setdefault("supplements", [])
+    state.setdefault("next_candidates", [])
+    state.setdefault("created_candidates", {})
+    if isinstance(meta.get("ai_draft"), dict) or any(
+        row.get(key)
+        for key in (
+            "intent",
+            "input_summary",
+            "output_text",
+            "change_did",
+            "change_self",
+            "next_steps",
+        )
+    ):
+        state["legacy_review"] = {
+            "intent": row.get("intent") or "",
+            "input_summary": row.get("input_summary") or "",
+            "output_text": row.get("output_text") or "",
+            "change_did": row.get("change_did") or "",
+            "change_self": row.get("change_self") or "",
+            "next_steps": row.get("next_steps") or "",
+            "ai_draft": meta.get("ai_draft"),
+            "ai_fields": meta.get("ai_fields"),
+        }
+    return state
+
+
+def _migrate_v13(conn: Any) -> None:
+    """Rebuild reviews as static summaries; move drafts/skips to processes."""
+    columns = _table_columns(conn, "reviews")
+    if not columns or "status" not in columns:
+        return
+    conn.exec_driver_sql(_REVIEW_PROCESSES_V13_DDL)
+    conn.exec_driver_sql(
+        "CREATE INDEX IF NOT EXISTS ix_review_processes_owner_id ON review_processes (owner_id)"
+    )
+    conn.exec_driver_sql(
+        "CREATE INDEX IF NOT EXISTS ix_review_processes_period_id ON review_processes (period_id)"
+    )
+    result = conn.exec_driver_sql("SELECT * FROM reviews")
+    names = list(result.keys())
+    rows = [dict(zip(names, list(item), strict=False)) for item in result.all()]
+    summaries: list[dict[str, Any]] = []
+    processes: list[dict[str, Any]] = []
+    stamp = now_iso()
+    for row in rows:
+        meta = _json_dict(row.get("ai_meta"))
+        status = str(row.get("status") or "draft")
+        legacy = meta.get("legacy")
+        legacy_content = (
+            str(legacy.get("legacy_content")).strip()
+            if isinstance(legacy, dict) and legacy.get("legacy_content")
+            else ""
+        )
+        if status == "confirmed" or (status == "draft" and legacy_content):
+            markdown = str(row.get("markdown") or "").strip()
+            if not markdown:
+                markdown = legacy_content or _legacy_markdown_from_row(row, meta)
+            summaries.append(
+                {
+                    "id": row["id"],
+                    "owner_id": row["owner_id"],
+                    "actor_id": row["actor_id"],
+                    "period_id": row["period_id"],
+                    "intent": row.get("intent") or "",
+                    "input_summary": row.get("input_summary") or "",
+                    "output_text": row.get("output_text") or "",
+                    "change_did": row.get("change_did") or "",
+                    "change_self": row.get("change_self") or "",
+                    "next_steps": row.get("next_steps") or "",
+                    "markdown": markdown,
+                    "ai_meta": json.dumps(meta, ensure_ascii=False),
+                    "generated_at": row.get("generated_at"),
+                    "edited_at": row.get("edited_at"),
+                    "created_at": row.get("created_at") or stamp,
+                    "updated_at": row.get("updated_at") or stamp,
+                }
+            )
+            continue
+        state = _draft_process_state(row, meta)
+        processes.append(
+            {
+                "id": f"rp_{secrets.token_hex(8)}",
+                "owner_id": row["owner_id"],
+                "actor_id": row["actor_id"],
+                "period_id": row["period_id"],
+                "state": json.dumps(state, ensure_ascii=False),
+                "skipped_at": (
+                    row.get("confirmed_at") or row.get("updated_at") or stamp
+                    if status == "skipped"
+                    else None
+                ),
+                "created_at": row.get("created_at") or stamp,
+                "updated_at": row.get("updated_at") or stamp,
+            }
+        )
+    conn.exec_driver_sql("ALTER TABLE reviews RENAME TO _old_reviews")
+    conn.exec_driver_sql(_REVIEWS_V13_DDL.format(name="reviews"))
+    conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_reviews_owner_id ON reviews (owner_id)")
+    conn.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_reviews_period_id ON reviews (period_id)")
+    for item in summaries:
+        conn.exec_driver_sql(
+            "INSERT INTO reviews (id, owner_id, actor_id, period_id, intent, input_summary, "
+            "output_text, change_did, change_self, next_steps, markdown, ai_meta, "
+            "generated_at, edited_at, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                item["id"],
+                item["owner_id"],
+                item["actor_id"],
+                item["period_id"],
+                item["intent"],
+                item["input_summary"],
+                item["output_text"],
+                item["change_did"],
+                item["change_self"],
+                item["next_steps"],
+                item["markdown"],
+                item["ai_meta"],
+                item["generated_at"],
+                item["edited_at"],
+                item["created_at"],
+                item["updated_at"],
+            ),
+        )
+    for item in processes:
+        conn.exec_driver_sql(
+            "INSERT OR IGNORE INTO review_processes "
+            "(id, owner_id, actor_id, period_id, state, skipped_at, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                item["id"],
+                item["owner_id"],
+                item["actor_id"],
+                item["period_id"],
+                item["state"],
+                item["skipped_at"],
+                item["created_at"],
+                item["updated_at"],
+            ),
+        )
+    conn.exec_driver_sql("DROP TABLE _old_reviews")
 
 
 _REVIEW_DDL = {
@@ -623,6 +875,7 @@ class Database:
                 await conn.run_sync(_migrate_v7_ownership)
                 await conn.run_sync(_migrate_v8_review_ownership)
                 await conn.run_sync(_ensure_v12_columns)
+                await conn.run_sync(_migrate_v13)
                 await conn.execute(
                     update(SchemaMeta)
                     .where(SchemaMeta.key == "schema_version")
@@ -633,19 +886,18 @@ class Database:
                     .where(SchemaMeta.key == "app_version")
                     .values(value=__version__)
                 )
-            elif version in {"4", "5", "6", "7", "8", "9", "10", "11"}:
+            elif version in {"4", "5", "6", "7", "8", "9", "10", "11", "12"}:
                 # v5 planner tables, v6 auth tables, v7 automation ownership,
                 # v8 review/link/uploads ownership, v9 collaboration tables,
-                # v10 period domain tables (periods/reviews/captures/evidence/
-                # plan_items/boundary_decisions), v11 AI tool invocation audit
-                # table (ai_tool_invocations), v12 link click events
-                # (link_clicks) + additive columns (reviews.markdown,
-                # planner_entries.source).  Tables are created by
-                # metadata.create_all above; additive columns are applied by
-                # _ensure_v12_columns; old tables remain untouched.
+                # v10 period domain tables, v11 AI tool audit, v12 link click
+                # events + additive columns, v13 static summaries + dynamic
+                # review_processes/revisions. Tables are created by
+                # metadata.create_all above; old tables/data are migrated by
+                # _migrate_v13; legacy planner_* rows remain untouched.
                 await conn.run_sync(_migrate_v7_ownership)
                 await conn.run_sync(_migrate_v8_review_ownership)
                 await conn.run_sync(_ensure_v12_columns)
+                await conn.run_sync(_migrate_v13)
                 await conn.execute(
                     update(SchemaMeta)
                     .where(SchemaMeta.key == "schema_version")

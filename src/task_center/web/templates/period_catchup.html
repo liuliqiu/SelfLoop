@@ -24,12 +24,7 @@
     <form method="post" action="/periods/catchup/prepare{{ owner_query }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <input type="hidden" name="weeks" value="{{ past_weeks_csv }}">
-      <button class="btn primary" type="submit">批量预备草稿（过去未准备周）</button>
-    </form>
-    <form method="post" action="/periods/catchup/confirm{{ owner_query }}">
-      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <input type="hidden" name="weeks" value="{{ past_weeks_csv }}">
-      <button class="btn" type="submit">一次确认多周</button>
+      <button class="btn primary" type="submit">批量打开未复盘周的过程</button>
     </form>
     <form method="post" action="/periods/catchup/skip{{ owner_query }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -38,7 +33,7 @@
     </form>
     <form method="post" action="/periods/{{ current_week_kind }}/{{ current_week }}/prepare{{ owner_query }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <button class="btn ghost" type="submit">预备本周草稿</button>
+      <button class="btn ghost" type="submit">打开本周复盘过程</button>
     </form>
   </div>
   {% endif %}
@@ -47,7 +42,7 @@
 
 <section class="panel">
   <div class="panel-head"><h2>补课列表（最近 {{ entries|length }} 周）</h2>
-    <span class="muted small">一周一卡 · 可单周确认/跳过或批量处理</span></div>
+    <span class="muted small">一周一卡 · 打开复盘过程/跳过；总结在复盘页保存</span></div>
   {% if entries %}
   <div class="card-grid">
     {% for entry in entries %}
@@ -60,19 +55,14 @@
       <div class="muted small">{{ entry.rhythm.start_date }} ~ {{ entry.rhythm.end_date }} · 宽限止 {{ entry.rhythm.grace_until }}</div>
       <div class="row">
         <a class="btn small" href="/periods/week/{{ entry.week }}{% if owner_id %}?owner_id={{ owner_id }}{% endif %}">打开</a>
-        {% if can_write and entry.status not in ['confirmed', 'skipped'] %}
+        {% if can_write and entry.status not in ['saved', 'skipped'] %}
         <form method="post" action="/periods/week/{{ entry.week }}/prepare{{ owner_query }}">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-          <button class="btn small ghost" type="submit">预备草稿</button>
+          <button class="btn small ghost" type="submit">打开复盘过程</button>
         </form>
         {% endif %}
         {% if can_write %}
-        <form method="post" action="/periods/catchup/confirm{{ owner_query }}">
-          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-          <input type="hidden" name="weeks" value="{{ entry.week }}">
-          <button class="btn small" type="submit">确认</button>
-        </form>
-        {% if entry.status != 'skipped' %}
+        {% if entry.status != 'skipped' and entry.status != 'saved' %}
         <form method="post" action="/periods/catchup/skip{{ owner_query }}">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           <input type="hidden" name="weeks" value="{{ entry.week }}">

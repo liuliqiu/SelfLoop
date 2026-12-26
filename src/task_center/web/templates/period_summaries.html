@@ -13,7 +13,7 @@
 <section class="panel">
   <div class="panel-head">
     <h2>选择周期</h2>
-    <span class="muted small">总结页显示所选周期已确认复盘的 Markdown 定稿（渲染视图 + 源文）</span>
+    <span class="muted small">总结页显示所选周期已保存的静态总结 Markdown（渲染视图 + 源文）</span>
   </div>
   <form method="get" action="/periods/summaries" class="filter-bar">
     {% if owner_id %}<input type="hidden" name="owner_id" value="{{ owner_id }}">{% endif %}
@@ -40,7 +40,7 @@
         {% if period %}<span class="muted small">{{ period.start_date }} ~ {{ period.end_date }}</span>{% endif %}
       </h2>
       <div class="muted small">
-        {% if review %}复盘状态：{{ {'confirmed': '已确认', 'draft': '草稿', 'skipped': '已跳过'}.get(review.status, review.status) }}{% if review.confirmed_at %} · 确认于 {{ review.confirmed_at }}{% endif %}{% else %}该周期尚未复盘{% endif %}
+        {% if review %}已有静态总结{% else %}尚未保存总结{% endif %}
       </div>
     </div>
     <div class="row">
@@ -49,16 +49,14 @@
       {% endif %}
     </div>
   </div>
-  {% if period and review and review.status == 'confirmed' and markdown %}
+  {% if period and review and markdown %}
     <div class="markdown-body" data-summary-markdown>{{ markdown_html|safe }}</div>
     <details class="review-markdown-source" data-summary-source>
       <summary>查看源文</summary>
       <pre class="code-block">{{ markdown }}</pre>
     </details>
-  {% elif period and review and review.status == 'confirmed' %}
-    <p class="muted">该周期已确认，但没有可展示的 Markdown 内容。</p>
   {% elif period %}
-    <p class="muted">该周期复盘尚未确认，暂不显示总结。去 <a href="{{ review_page_href }}">复盘页</a> 继续讨论并确认。</p>
+    <p class="muted">该周期尚未保存总结。去 <a href="{{ review_page_href }}">复盘页</a> 查看未确认草稿或开始复盘。</p>
   {% else %}
     <p class="muted">请选择或输入一个周期 key。</p>
   {% endif %}

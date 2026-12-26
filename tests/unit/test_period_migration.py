@@ -13,6 +13,8 @@ from task_center.services import (
     periods,
     planner,
     planner_summaries,
+    review_chat,
+    review_process,
     reviews,
 )
 from task_center.storage.db import SCHEMA_VERSION, Database
@@ -30,7 +32,6 @@ async def database(config):
 
 async def test_legacy_planner_adapt_dry_run_and_apply(database, config) -> None:
     admin = await access.ensure_default_admin(database)
-    # Legacy planner data: week cards + a weekly summary + a parent summary.
     await planner.create_entry(
         database,
         entry_date="2026-12-15",
@@ -57,7 +58,7 @@ async def test_legacy_planner_adapt_dry_run_and_apply(database, config) -> None:
         title="12 月总结",
         period_start="2026-12-01",
         period_end="2026-12-31",
-        content="手动月总结",
+        content="## 手动月总结\n\n正文",
         actor=admin,
     )
     custom = await planner_summaries.create_standalone_summary(
@@ -75,51 +76,58 @@ async def test_legacy_planner_adapt_dry_run_and_apply(database, config) -> None:
     assert report["summaries_mappable"] == 2
     assert report["entries_total"] == 2
     assert [item["id"] for item in report["summaries_skipped"]] == [custom["id"]]
-    # Dry run writes nothing.
     assert await periods.list_periods(database, actor=admin) == []
 
     result = await period_migration.adapt_legacy(database, actor=admin, apply=True)
     assert result["dry_run"] is False
+    assert result["summaries_created"] == 2
     assert result["reviews_created"] == 2
     assert result["plan_items_created"] == 2
-    assert result["periods_created"] == 2  # week + month
+    assert result["periods_created"] == 4  # week + month + quarter + year chain
 
     week_period = await periods.get_period_by_key(database, "week", "2026-W51", actor=admin)
     assert week_period is not None
     month_period = await periods.get_period_by_key(database, "month", "2026-12", actor=admin)
     assert month_period is not None
 
-    week_review = await reviews.get_review_for_period(database, week_period.id, actor=admin)
-    assert week_review is not None
-    assert week_review["ai_meta"]["legacy"]["legacy_title"]
-    assert "完成接口" in week_review["ai_meta"]["legacy"]["legacy_content"]
-    assert week_review["ai_meta"]["legacy"]["legacy_generated"] is True
-    # Generated legacy content is preserved in ai_meta, not copied into human fields.
-    assert week_review["output_text"] == ""
+    week_summary = await reviews.get_review_for_period(database, week_period.id, actor=admin)
+    assert week_summary is not None
+    assert "完成接口" in week_summary["markdown"]
+    assert week_summary["has_summary"] is True
+    assert "status" not in week_summary and "confirmed_at" not in week_summary
+    assert week_summary["ai_meta"]["legacy"]["legacy_title"]
+    assert week_summary["ai_meta"]["legacy"]["legacy_generated"] is True
+    assert week_summary["ai_meta"]["legacy"]["legacy_source"] != "manual"
+    # Migration creates static summaries only; no draft process is needed.
+    assert (
+        await review_chat.build_review_view(
+            database,
+            period=periods.period_dict(week_period),
+            owner_id=admin.id,
+            config=None,
+            can_write=False,
+            actor=admin,
+        )
+    )["view_state"] == "saved"
 
-    month_review = await reviews.get_review_for_period(database, month_period.id, actor=admin)
-    assert month_review is not None
-    # Manual legacy summary maps to the human output_text/intent fields.
-    assert month_review["output_text"] == "手动月总结"
-    assert month_review["intent"] == "12 月总结"
-    assert month_review["ai_meta"]["legacy"]["legacy_source"] == "manual"
+    month_summary = await reviews.get_review_for_period(database, month_period.id, actor=admin)
+    assert month_summary is not None
+    assert month_summary["markdown"] == parent["content"]
+    assert month_summary["ai_meta"]["legacy"]["legacy_source"] == "manual"
 
-    # Entries became plan items linked to the ISO week period.
     items = await captures.list_plan_items(database, actor=admin, period_id=week_period.id)
     assert len(items) == 2
     assert {item["title"] for item in items} == {"完成接口", "跑步 5 公里"}
     assert all(item["status"] == "done" for item in items)
 
-    # Re-running apply is idempotent.
     again = await period_migration.adapt_legacy(database, actor=admin, apply=True)
-    assert again["reviews_created"] == 0
-    assert again["reviews_existing"] == 2
+    assert again["summaries_created"] == 0
+    assert again["summaries_existing"] == 2
     assert again["plan_items_created"] == 0
     assert again["plan_items_existing"] == 2
 
-    # Legacy tables are untouched (old rows still readable).
     legacy_parent = await planner_summaries.get_summary(database, parent["id"], actor=admin)
-    assert legacy_parent.content == "手动月总结"
+    assert legacy_parent.content == parent["content"]
 
 
 async def test_v9_database_migrates_to_current_and_creates_period_tables(config) -> None:
@@ -146,7 +154,7 @@ async def test_v9_database_migrates_to_current_and_creates_period_tables(config)
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "12"
+            assert version.value == SCHEMA_VERSION == "13"
             for table in (
                 "periods",
                 "reviews",
@@ -176,8 +184,9 @@ async def test_v9_database_migrates_to_current_and_creates_period_tables(config)
         # Period tables are usable after migration.
         actor = auth.auth_user(await auth.get_user(migrated, admin["id"]))
         period = await periods.ensure_period(migrated, "week", "2026-W51", actor=actor)
-        review = await reviews.get_or_create_review(migrated, period["id"], actor=actor)
-        assert review["status"] == "draft"
+        assert await reviews.get_review_for_period(migrated, period["id"], actor=actor) is None
+        summary = await reviews.save_summary(migrated, period["id"], "## 输出\n内容", actor=actor)
+        assert summary["has_summary"] is True
     finally:
         await migrated.close()
 
@@ -195,7 +204,7 @@ async def test_v10_database_migrates_to_current_and_creates_tool_audit_table(con
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "12"
+            assert version.value == SCHEMA_VERSION == "13"
             name = await session.scalar(
                 text(
                     "SELECT name FROM sqlite_master WHERE type='table' "
@@ -230,5 +239,164 @@ async def test_v10_database_migrates_to_current_and_creates_tool_audit_table(con
         await migrated.close()
 
 
-def test_schema_version_bumped_for_review_chat_domain() -> None:
-    assert SCHEMA_VERSION == "12"
+def test_schema_version_bumped_for_static_summary_domain() -> None:
+    assert SCHEMA_VERSION == "13"
+
+
+async def test_v12_reviews_migrate_to_static_summaries_and_processes(config) -> None:
+    import json
+    import sqlite3
+
+    db = await Database.open(config)
+    admin = await access.ensure_default_admin(db)
+    periods_by_key = {}
+    for kind, key in (
+        ("week", "2026-W47"),
+        ("week", "2026-W48"),
+        ("week", "2026-W49"),
+        ("week", "2026-W50"),
+        ("week", "2026-W51"),
+    ):
+        row = await periods.ensure_period(db, kind, key, actor=admin)
+        periods_by_key[key] = row["id"]
+    await db.close()
+
+    conn = sqlite3.connect(config.database_path)
+    try:
+        conn.executescript(
+            """
+            DROP TABLE review_summary_revisions;
+            DROP TABLE review_processes;
+            DROP TABLE reviews;
+            CREATE TABLE reviews (
+                id VARCHAR(40) NOT NULL,
+                owner_id VARCHAR(40) NOT NULL,
+                actor_id VARCHAR(40) NOT NULL,
+                period_id VARCHAR(40) NOT NULL,
+                intent TEXT NOT NULL,
+                input_summary TEXT NOT NULL,
+                output_text TEXT NOT NULL,
+                change_did TEXT NOT NULL,
+                change_self TEXT NOT NULL,
+                next_steps TEXT NOT NULL,
+                markdown TEXT NOT NULL,
+                status VARCHAR(16) NOT NULL,
+                ai_meta JSON NOT NULL,
+                generated_at VARCHAR(40),
+                confirmed_at VARCHAR(40),
+                edited_at VARCHAR(40),
+                created_at VARCHAR(40) NOT NULL,
+                updated_at VARCHAR(40) NOT NULL,
+                PRIMARY KEY (id),
+                CONSTRAINT uq_reviews_period UNIQUE (period_id)
+            );
+            UPDATE schema_meta SET value='12' WHERE key='schema_version';
+            """
+        )
+        rows = [
+            (
+                "rev_confirmed",
+                periods_by_key["2026-W47"],
+                "confirmed",
+                "## 输出\n已确认输出",
+                json.dumps({}),
+            ),
+            (
+                "rev_fields",
+                periods_by_key["2026-W48"],
+                "confirmed",
+                "",
+                json.dumps({}),
+            ),
+            (
+                "rev_legacy_adapter",
+                periods_by_key["2026-W49"],
+                "draft",
+                "",
+                json.dumps({"legacy": {"legacy_content": "# 旧适配器总结\n\n内容"}}),
+            ),
+            (
+                "rev_draft",
+                periods_by_key["2026-W50"],
+                "draft",
+                "草稿 Markdown 不应成为总结",
+                json.dumps(
+                    {
+                        "review_chat": {
+                            "messages": [{"role": "user", "content": "过程消息"}],
+                            "draft": {"sections": [], "gaps": [], "next_steps": []},
+                        }
+                    }
+                ),
+            ),
+            (
+                "rev_skipped",
+                periods_by_key["2026-W51"],
+                "skipped",
+                "",
+                json.dumps({}),
+            ),
+        ]
+        for rid, pid, status, markdown, meta in rows:
+            conn.execute(
+                "INSERT INTO reviews (id, owner_id, actor_id, period_id, intent, input_summary, "
+                "output_text, change_did, change_self, next_steps, markdown, status, ai_meta, "
+                "generated_at, confirmed_at, edited_at, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    rid,
+                    admin.id,
+                    admin.id,
+                    pid,
+                    "旧意图" if rid == "rev_fields" else "",
+                    "旧输入" if rid == "rev_fields" else "",
+                    "旧输出字段" if rid == "rev_fields" else "",
+                    "",
+                    "",
+                    "旧下一步" if rid == "rev_fields" else "",
+                    markdown,
+                    status,
+                    meta,
+                    None,
+                    "2026-12-01T00:00:00+00:00" if status == "confirmed" else None,
+                    None,
+                    "2026-12-01T00:00:00+00:00",
+                    "2026-12-02T00:00:00+00:00",
+                ),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+    migrated = await Database.open(config)
+    try:
+        async with migrated.session() as session:
+            version = await session.get(SchemaMeta, "schema_version")
+            assert version is not None and version.value == "13"
+            columns = {
+                row[1] for row in (await session.execute(text("PRAGMA table_info(reviews)"))).all()
+            }
+            assert "status" not in columns and "confirmed_at" not in columns
+        # Confirmed, fields-fallback, and legacy-adapter drafts become static summaries.
+        p47 = await periods.get_period(migrated, periods_by_key["2026-W47"], actor=admin)
+        s47 = await reviews.get_review_for_period(migrated, p47.id, actor=admin)
+        assert s47 is not None and s47["markdown"] == "## 输出\n已确认输出"
+        p48 = await periods.get_period(migrated, periods_by_key["2026-W48"], actor=admin)
+        s48 = await reviews.get_review_for_period(migrated, p48.id, actor=admin)
+        assert s48 is not None and "## 输出" in s48["markdown"]
+        assert "旧输出字段" in s48["markdown"]
+        p49 = await periods.get_period(migrated, periods_by_key["2026-W49"], actor=admin)
+        s49 = await reviews.get_review_for_period(migrated, p49.id, actor=admin)
+        assert s49 is not None and s49["markdown"] == "# 旧适配器总结\n\n内容"
+        # Plain draft becomes process state only; skipped becomes skip marker; no summary.
+        p50 = await periods.get_period(migrated, periods_by_key["2026-W50"], actor=admin)
+        assert await reviews.get_review_for_period(migrated, p50.id, actor=admin) is None
+        process50 = await review_process.get_process_for_period(migrated, p50.id, actor=admin)
+        assert process50 is not None
+        assert process50["state"]["messages"][0]["content"] == "过程消息"
+        p51 = await periods.get_period(migrated, periods_by_key["2026-W51"], actor=admin)
+        assert await reviews.get_review_for_period(migrated, p51.id, actor=admin) is None
+        process51 = await review_process.get_process_for_period(migrated, p51.id, actor=admin)
+        assert process51 is not None and process51["skipped_at"] is not None
+    finally:
+        await migrated.close()

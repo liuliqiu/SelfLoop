@@ -3,10 +3,10 @@
 * Week review: raw materials that actually exist in the current week —
   planner cards, captures, uploaded files, runs and per-click link events.
   Only categories with at least one item are returned (no empty/zero rows).
-* Month / quarter / year / multi_year review: read ONLY the confirmed
+* Month / quarter / year / multi_year review: read ONLY the saved static
   summaries of direct child periods (never child raw cards/captures/files/
-  runs).  Unconfirmed children never enter materials; missing or unconfirmed
-  children are listed as gaps with a ``去补这一期复盘`` link.
+  runs).  Unfinished children never enter materials; missing/skipped children
+  are listed as gaps with a ``去补这一期复盘`` link.
 
 Every item carries time, source label, title/summary and a link back to the
 original object.  All queries are owner scoped.
@@ -118,7 +118,8 @@ async def _week_cards(
 async def _week_captures(
     db: Database, *, owner_id: str, period_id: str, start: date, end: date, tz: ZoneInfo
 ) -> list[dict[str, Any]]:
-    rows = await captures.list_captures(db, owner_id=owner_id, limit=1000)
+    actor = await access.owner_actor(db, owner_id)
+    rows = await captures.list_captures(db, actor=actor, owner_id=owner_id, limit=1000)
     items: list[dict[str, Any]] = []
     for row in rows:
         meta_period = str((row.get("meta") or {}).get("period_id") or "")
@@ -318,40 +319,26 @@ async def week_materials(
     }
 
 
-async def _confirmed_child_summary(db: Database, review_id: str | None) -> dict[str, Any] | None:
-    if not review_id:
-        return None
-    from task_center.services import reviews
-
-    try:
-        review = await reviews.get_review(db, review_id, owner_id=None)
-    except Exception:
-        return None
-    return review
-
-
 async def long_period_materials(
     db: Database,
     *,
     owner_id: str,
     period: dict[str, Any],
 ) -> dict[str, Any]:
-    """Materials for month/quarter/year/multi_year: confirmed direct children only."""
-    from task_center.services import reviews, rollup
+    """Materials for month/quarter/year/multi_year: saved child summaries only."""
+    from task_center.services import review_chat, reviews, rollup
 
     plan = await rollup.rollup_plan(db, str(period["id"]), actor=None, owner_id=owner_id)
     categories_items: list[dict[str, Any]] = []
     gaps: list[dict[str, Any]] = []
     children_summary: list[dict[str, Any]] = []
-    confirmed_markdowns: dict[str, dict[str, Any]] = {}
-    confirmed_ids = [
+    summary_rows: dict[str, dict[str, Any]] = {}
+    summary_ids = [
         str(child["review_id"])
         for child in plan["children"]
-        if child.get("exists")
-        and child.get("review_status") == "confirmed"
-        and child.get("review_id")
+        if child.get("has_summary") and child.get("review_id")
     ]
-    if confirmed_ids:
+    if summary_ids:
         async with db.session() as session:
             from sqlalchemy import select
 
@@ -361,36 +348,33 @@ async def long_period_materials(
                 (
                     await session.execute(
                         select(Review).where(
-                            Review.owner_id == owner_id, Review.id.in_(confirmed_ids)
+                            Review.owner_id == owner_id, Review.id.in_(summary_ids)
                         )
                     )
                 )
                 .scalars()
                 .all()
             )
-        for row in rows:
-            confirmed_markdowns[row.id] = reviews.review_dict(row)
-
-    from task_center.services.review_chat import effective_review_markdown
+        summary_rows = {row.id: reviews.review_dict(row) for row in rows}
 
     for child in plan["children"]:
         kind = str(child.get("kind") or "")
         key = str(child.get("key") or "")
         label = f"{CHILD_KIND_LABELS.get(kind, kind)} {key}"
-        review_id = child.get("review_id")
-        confirmed = child.get("exists") and child.get("review_status") == "confirmed"
-        review_data = confirmed_markdowns.get(str(review_id)) if confirmed else None
-        if confirmed and review_data is not None:
-            markdown = effective_review_markdown(review_data)
+        summary_id = child.get("review_id")
+        saved = bool(child.get("has_summary") and summary_rows.get(str(summary_id)))
+        review_data = summary_rows.get(str(summary_id)) if saved else None
+        if saved and review_data is not None:
+            markdown = review_chat.effective_review_markdown(review_data)
             excerpt = _excerpt(markdown.replace("#", " "), 240)
             categories_items.append(
                 {
                     "source_id": f"child_{kind}_{key}",
                     "category": "children",
                     "time": str(
-                        review_data.get("confirmed_at") or review_data.get("updated_at") or ""
+                        review_data.get("updated_at") or review_data.get("created_at") or ""
                     )[:19],
-                    "source": f"{label} 已确认总结",
+                    "source": f"{label} 已保存总结",
                     "title": f"{label} 总结",
                     "summary": excerpt,
                     "href": f"/periods/summaries?kind={quote(kind)}&key={quote(key)}"
@@ -399,7 +383,7 @@ async def long_period_materials(
                         if review_data.get("owner_id")
                         else ""
                     ),
-                    "object_id": str(review_id or ""),
+                    "object_id": str(summary_id or ""),
                 }
             )
             children_summary.append(
@@ -407,18 +391,18 @@ async def long_period_materials(
                     "kind": kind,
                     "key": key,
                     "label": label,
-                    "status": "confirmed",
+                    "status": "saved",
                     "markdown": markdown,
-                    "review_id": review_id,
+                    "review_id": summary_id,
                 }
             )
             continue
-        review_status = str(child.get("review_status") or "")
-        reason = (
-            "missing_period"
-            if not child.get("exists") or not review_status or review_status == "missing"
-            else review_status
-        )
+        if not child.get("exists"):
+            reason = "missing_period"
+        elif child.get("skipped"):
+            reason = "skipped"
+        else:
+            reason = "missing_review"
         gaps.append(
             {
                 "kind": kind,
@@ -427,11 +411,9 @@ async def long_period_materials(
                 "reason": reason,
                 "reason_label": {
                     "missing_period": "缺这一期",
-                    "missing": "未复盘",
-                    "unconfirmed": "未确认",
-                    "draft": "草稿未确认",
+                    "missing_review": "尚未保存总结",
                     "skipped": "已跳过",
-                }.get(reason, "未确认"),
+                }.get(reason, "尚未保存总结"),
                 "href": f"/periods/{quote(kind)}/{quote(key)}",
             }
         )
@@ -440,7 +422,7 @@ async def long_period_materials(
         categories.append(
             {
                 "key": "children",
-                "label": "直接子周期已确认总结",
+                "label": "直接子周期已保存总结",
                 "items": categories_items,
                 "count": len(categories_items),
             }
@@ -450,7 +432,7 @@ async def long_period_materials(
         "categories": categories,
         "gaps": gaps,
         "children": children_summary,
-        "notes": [f"仅读取直接子周期已确认总结（{len(categories_items)} 份）；未确认/缺期见下。"]
+        "notes": [f"仅读取直接子周期已保存总结（{len(categories_items)} 份）；未保存/缺期见下。"]
         if plan["children"]
         else [],
         "total": len(categories_items),

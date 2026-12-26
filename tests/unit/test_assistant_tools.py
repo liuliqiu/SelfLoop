@@ -277,7 +277,7 @@ async def test_write_tools_require_confirmation_and_validate(database, actors, c
 
     # Update review intent via review_id; other human fields untouched.
     week = await periods.ensure_period(database, "week", "2026-W51", actor=admin)
-    review = await reviews.get_or_create_review(database, week["id"], actor=admin)
+    review = await reviews.save_summary(database, week["id"], "## 输出\n内容", actor=admin)
     await reviews.save_review(
         database,
         review["id"],

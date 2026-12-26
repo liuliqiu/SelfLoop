@@ -107,7 +107,7 @@ async def test_period_center_tabs_and_legacy_urls(client: httpx.AsyncClient) -> 
     week = await client.get("/periods/week/2026-W51")
     assert week.status_code == 200
     assert "当前周期材料" in week.text
-    assert "当前复盘草稿" in week.text
+    assert "尚未保存总结" in week.text
 
 
 async def test_timeline_no_longer_has_multi_year_or_boundary_forms(
@@ -205,6 +205,10 @@ async def test_philosophy_settings_controls_and_effect_boundary(
     assert workbench.status_code == 200
     assert "本次复盘理念（只读）" in workbench.text
     assert "调整理念" not in workbench.text
+    started = await client.post(
+        f"/periods/week/{current_week}/review/start", follow_redirects=False
+    )
+    assert started.status_code == 303
 
     # Save reordered/renamed list: order is preserved by POST order.
     saved = await client.post(
@@ -267,10 +271,10 @@ async def _period_dict(app, kind: str, key: str) -> dict:
     return periods.period_dict(row)  # type: ignore[arg-type]
 
 
-async def test_review_workbench_flows_markdown_only_candidates_and_links(
+async def test_review_workbench_flows_unconfirmed_draft_save_and_edit(
     client: httpx.AsyncClient, app
 ) -> None:
-    from task_center.services import planner
+    from task_center.services import planner, review_process
 
     state = app.state.tc
     admin = await access.ensure_default_admin(state.database)
@@ -285,35 +289,61 @@ async def test_review_workbench_flows_markdown_only_candidates_and_links(
         content="本周完成的卡片",
         actor=admin,
     )
+    # Empty state: GET is read-only (no process created), shows 尚未保存总结 + start.
     page = await client.get(f"/periods/week/{current_week}")
     assert page.status_code == 200
-    assert "data-draft-card-view" in page.text
-    assert 'data-view-switch="card"' in page.text
-    assert 'data-view-switch="markdown"' in page.text
+    assert "尚未保存总结" in page.text
+    assert "data-start-review" in page.text
+    assert "data-draft-card-view" not in page.text
     assert "本周完成的卡片" in page.text
     assert 'data-material-category="cards"' in page.text
-    # Empty categories are omitted (no 0 rows).
     assert 'data-material-category="files"' not in page.text
     assert 'data-material-category="links"' not in page.text
-    assert 'data-material-category="runs"' not in page.text
-    assert "调整理念" not in page.text
+    period = await _period_dict(app, "week", current_week)
+    assert (
+        await review_process.get_process_for_period(
+            state.database, period["id"], actor=admin, owner_id=admin.id
+        )
+        is None
+    )
 
+    # Explicit start creates dynamic process and unconfirmed draft.
+    started = await client.post(
+        f"/periods/week/{current_week}/review/start", follow_redirects=False
+    )
+    assert started.status_code == 303
+    page = await client.get(started.headers["location"])
+    assert page.status_code == 200
+    assert "data-unconfirmed-draft" in page.text
+    assert "data-draft-card-view" in page.text
+    assert 'data-view-switch="markdown"' in page.text
+    assert "data-save-summary-form" in page.text
     md_page = await client.get(f"/periods/week/{current_week}?view=markdown")
     assert md_page.status_code == 200
     assert "data-draft-markdown-view" in md_page.text
     assert "data-draft-markdown-source" in md_page.text
-    period = await _period_dict(app, "week", current_week)
-    review = await reviews.get_review_for_period(
+    process = await review_process.get_process_for_period(
         state.database, period["id"], actor=admin, owner_id=admin.id
     )
-    draft = review["ai_meta"]["review_chat"]["draft"]
+    assert process is not None
+    draft = process["state"]["draft"]
     expected_md = review_chat.render_draft_markdown(draft)
     assert expected_md.splitlines()[0] in md_page.text
-    for section in draft["sections"]:
-        if section.get("title"):
-            assert f'data-section-title="{section["title"]}"' in page.text
+    # No static summary exists yet.
+    assert (
+        await reviews.get_review_for_period(
+            state.database, period["id"], actor=admin, owner_id=admin.id
+        )
+        is None
+    )
 
-    # Add supplement via web form: enters materials and draft without AI call.
+    # Summary page never shows the unconfirmed process draft as a formal summary.
+    draft_summary_page = await client.get(f"/periods/summaries?kind=week&key={current_week}")
+    assert draft_summary_page.status_code == 200
+    assert "尚未保存总结" in draft_summary_page.text
+    assert "data-summary-markdown" not in draft_summary_page.text
+
+    # Supplement enters dynamic materials + unconfirmed draft without AI call.
     supp = await client.post(
         f"/periods/week/{current_week}/review/supplements",
         data={"title": "补充项目", "text": "刚想起来的事实"},
@@ -324,23 +354,13 @@ async def test_review_workbench_flows_markdown_only_candidates_and_links(
     assert 'data-material-category="supplements"' in after.text
     assert "补充项目" in after.text.split("data-draft-card-view")[1]
 
-    # End review: Markdown-only final copy, no view toggle, same Markdown.
-    ended = await client.post(f"/periods/week/{current_week}/review/end", follow_redirects=False)
-    assert ended.status_code == 303
-    end_page = await client.get(ended.headers["location"])
-    assert "已结束复盘" in end_page.text
-    assert "data-final-markdown" in end_page.text
-    assert "data-final-markdown-preview" in end_page.text
-    assert "data-draft-view-toggle" not in end_page.text
-    assert "data-view-switch" not in end_page.text
-    assert "继续讨论" in end_page.text
-
-    # Ensure at least one next candidate exists, then end again.
-    review2 = await reviews.get_review_for_period(
+    # Ensure a next-step candidate exists, then save summary in one step.
+    process = await review_process.get_process_for_period(
         state.database, period["id"], actor=admin, owner_id=admin.id
     )
-    draft2 = review2["ai_meta"]["review_chat"]["draft"]
-    candidates = review_chat.build_candidates(review2["id"], draft2)
+    assert process is not None
+    draft = process["state"]["draft"]
+    candidates = review_chat.build_candidates(period["id"], draft)
     if not candidates:
         appended = await client.post(
             f"/periods/week/{current_week}/review/draft",
@@ -348,37 +368,49 @@ async def test_review_workbench_flows_markdown_only_candidates_and_links(
             follow_redirects=False,
         )
         assert appended.status_code == 303
-        ended2 = await client.post(
-            f"/periods/week/{current_week}/review/end", follow_redirects=False
-        )
-        assert ended2.status_code == 303
-        ended2_page = await client.get(ended2.headers["location"])
-        assert "data-next-candidates" in ended2_page.text
-        review2 = await reviews.get_review_for_period(
+        process = await review_process.get_process_for_period(
             state.database, period["id"], actor=admin, owner_id=admin.id
         )
-        draft2 = review2["ai_meta"]["review_chat"]["draft"]
-        candidates = review_chat.build_candidates(review2["id"], draft2)
+        assert process is not None
+        draft = process["state"]["draft"]
+        candidates = review_chat.build_candidates(period["id"], draft)
     assert candidates
     selected = candidates[:1]
-    final_md = review_chat.render_draft_markdown(draft2)
-    confirm = await client.post(
-        f"/periods/week/{current_week}/review/confirm",
+    final_md = review_chat.render_draft_markdown(draft)
+    saved = await client.post(
+        f"/periods/week/{current_week}/review/save",
         data={"keys": [selected[0]["key"]]},
         follow_redirects=False,
     )
-    assert confirm.status_code == 303
-    confirmed = await reviews.get_review_for_period(
+    assert saved.status_code == 303
+    saved_page = await client.get(saved.headers["location"])
+    assert saved_page.status_code == 200
+    assert "data-summary-panel" in saved_page.text
+    assert "data-summary-edit-form" in saved_page.text
+    assert "data-unconfirmed-draft" not in saved_page.text
+    assert "data-save-summary-form" not in saved_page.text
+    summary = await reviews.get_review_for_period(
         state.database, period["id"], actor=admin, owner_id=admin.id
     )
-    assert confirmed["status"] == "confirmed"
-    assert confirmed["markdown"] == final_md
+    assert summary is not None
+    assert summary["markdown"] == final_md
+    assert summary["has_summary"] is True
+    assert "status" not in summary
     summary_page = await client.get(f"/periods/summaries?kind=week&key={current_week}")
     assert summary_page.status_code == 200
     assert "data-summary-markdown" in summary_page.text
     assert "data-summary-source" in summary_page.text
 
-    # Re-posting confirm does not duplicate cards.
+    # Existing static summary blocks further process writes.
+    blocked = await client.post(
+        f"/periods/week/{current_week}/review/messages",
+        data={"message": "保存后不能再复盘"},
+        follow_redirects=False,
+    )
+    assert blocked.status_code == 303
+    assert "error=" in blocked.headers["location"]
+
+    # Saving again does not overwrite or duplicate cards.
     next_start = parse_week_label(current_week) + timedelta(days=7)
     entries_before = await planner.list_entries_between(
         state.database,
@@ -387,11 +419,12 @@ async def test_review_workbench_flows_markdown_only_candidates_and_links(
         end_date=next_start + timedelta(days=6),
     )
     again = await client.post(
-        f"/periods/week/{current_week}/review/confirm",
+        f"/periods/week/{current_week}/review/save",
         data={"keys": [c["key"] for c in candidates]},
         follow_redirects=False,
     )
     assert again.status_code == 303
+    assert "error=" in again.headers["location"]
     entries_after = await planner.list_entries_between(
         state.database,
         owner_id=admin.id,
@@ -400,12 +433,35 @@ async def test_review_workbench_flows_markdown_only_candidates_and_links(
     )
     assert len(entries_after) == len(entries_before) == len(selected)
 
-    # CSRF required on new review POST routes.
+    # Explicit Markdown edit records old version as revision; no process started.
+    edited = await client.post(
+        f"/periods/week/{current_week}/summary/edit",
+        data={"markdown": "# 微调后的总结\n\n正文", "note": "措辞调整"},
+        follow_redirects=False,
+    )
+    assert edited.status_code == 303
+    edited_page = await client.get(edited.headers["location"])
+    assert "微调后的总结" in edited_page.text
+    assert "措辞调整" in edited_page.text
+    assert "data-summary-revision" in edited_page.text
+    updated = await reviews.get_review_for_period(
+        state.database, period["id"], actor=admin, owner_id=admin.id
+    )
+    assert updated is not None and "微调后的总结" in updated["markdown"]
+    assert (
+        await review_process.get_process_for_period(
+            state.database, period["id"], actor=admin, owner_id=admin.id
+        )
+        is not None
+    )
+
+    # CSRF required on review POST routes.
     csrf = client.headers.pop("X-CSRF-Token", None)
     assert csrf
     try:
         no_csrf = await client.post(
-            f"/periods/week/{current_week}/review/messages", data={"message": "hi"}
+            f"/periods/week/{current_week}/summary/edit",
+            data={"markdown": "x"},
         )
         assert no_csrf.status_code == 403
     finally:

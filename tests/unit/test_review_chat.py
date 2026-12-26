@@ -26,6 +26,7 @@ from task_center.services import (
     review_chat,
     review_materials,
     review_philosophy,
+    review_process,
     reviews,
 )
 from task_center.storage.db import Database
@@ -182,14 +183,12 @@ async def test_week_links_use_per_click_events_not_last_clicked(database) -> Non
     assert len(events) == 2
 
 
-async def test_long_period_reads_only_confirmed_direct_children(database) -> None:
+async def test_long_period_reads_only_saved_direct_child_summaries(database) -> None:
     admin, _bob = await _actors(database)
     month = await _period(database, admin, "month", "2026-12")
-    # Direct child weeks W49, W50, W51 exist; only W50 confirmed.
     w49 = await _period(database, admin, "week", "2026-W49")
     w50 = await _period(database, admin, "week", "2026-W50")
     await _period(database, admin, "week", "2026-W51")
-    # Raw child material that must NEVER leak into the month materials.
     await planner.create_entry(
         database,
         entry_date="2026-12-08",
@@ -199,19 +198,17 @@ async def test_long_period_reads_only_confirmed_direct_children(database) -> Non
         content="W50 原始卡片机密",
         actor=admin,
     )
-    r50 = await reviews.get_or_create_review(database, w50["id"], actor=admin)
-    await reviews.save_review(
-        database,
-        r50["id"],
-        actor=admin,
-        fields={"intent": "W50 意图", "output_text": "W50 确认输出内容"},
+    await reviews.save_summary(database, w50["id"], "# W50 总结\n\nW50 已保存输出内容", actor=admin)
+    # W49 has an unconfirmed process draft only; its content must not leak.
+    started = await review_chat.start_or_resume(
+        database, w49["id"], gateway=None, config=None, actor=admin
     )
-    await reviews.confirm_review(database, r50["id"], actor=admin)
-    # W49 and W51 remain drafts/unconfirmed.
-    r49 = await reviews.get_or_create_review(database, w49["id"], actor=admin)
-    await reviews.save_review(
-        database, r49["id"], actor=admin, fields={"output_text": "W49 草稿内容"}
-    )
+    state = dict(started["state"])
+    draft = dict(state.get("draft") or {})
+    draft["sections"] = [{"title": "输出", "content": "W49 未确认草稿内容", "sources": []}]
+    state["draft"] = draft
+    process = started["process"]
+    await review_process.save_process_state(database, str(process["id"]), state, actor=admin)
     materials = await review_materials.collect_materials(
         database, owner_id=admin.id, period=month, config=None
     )
@@ -219,18 +216,16 @@ async def test_long_period_reads_only_confirmed_direct_children(database) -> Non
     titles = [item["source_id"] for cat in materials["categories"] for item in cat["items"]]
     assert titles == ["child_week_2026-W50"]
     gap_keys = {gap["key"] for gap in materials["gaps"]}
-    # W51 (unconfirmed) listed as gap; W50 excluded; W49 belongs to November.
     assert "2026-W51" in gap_keys
     assert "2026-W50" not in gap_keys
     assert "2026-W49" not in gap_keys
     gap = next(g for g in materials["gaps"] if g["key"] == "2026-W51")
     assert gap["href"] == "/periods/week/2026-W51"
-    assert gap["reason"] == "missing_period"
-    # Unconfirmed markdown and raw cards never appear.
+    assert gap["reason"] == "missing_review"
     blob = json.dumps(materials, ensure_ascii=False)
     assert "W50 原始卡片机密" not in blob
-    assert "W49 草稿内容" not in blob
-    assert "W50 确认输出内容" in blob
+    assert "W49 未确认草稿内容" not in blob
+    assert "W50 已保存输出内容" in blob
 
 
 async def test_multiturn_same_draft_and_material_supplement(database) -> None:
@@ -297,15 +292,20 @@ async def test_multiturn_same_draft_and_material_supplement(database) -> None:
     assert draft["gaps"][0]["question"] == "缺少运行结果，有本周运行吗？"
     # Explicit user statement preserved, and never silently rewritten by a later turn.
     assert any("我做了接口也补了测试" in s for s in draft["statements"])
-    markdown = result["review"]["markdown"]
+    markdown = result["working_markdown"]
     assert "## 意图" in markdown and "交付接口并补测试" in markdown
     assert "## 下一步" in markdown and "补测试用例" in markdown
-    # Same review id / single draft state.
-    review = await reviews.get_review_for_period(
+    # Same process row; no summary exists until explicitly saved.
+    assert result["process"]["id"] == started["process"]["id"]
+    assert (
+        await reviews.get_review_for_period(database, period["id"], actor=admin, owner_id=admin.id)
+        is None
+    )
+    process_row = await review_process.get_process_for_period(
         database, period["id"], actor=admin, owner_id=admin.id
     )
-    assert review["id"] == started["review"]["id"]
-    assert len((review["ai_meta"] or {})["review_chat"]["messages"]) >= 3
+    assert process_row is not None
+    assert len(process_row["state"]["messages"]) >= 3
 
     # Supplement material enters materials + AI context immediately (no AI call).
     calls_before = len(provider.calls)
@@ -361,12 +361,13 @@ async def test_custom_philosophy_titles_and_boundary(database, config) -> None:
         config, [{"title": "回顾"}, {"title": "成果"}, {"title": "下一步"}]
     )
     assert [item["title"] for item in saved] == ["回顾", "成果", "下一步"]
-    # Current in-progress review keeps its original philosophy; save inserts no message.
-    review = await reviews.get_review_for_period(
+    # Current in-progress process keeps its original philosophy; save inserts no message.
+    process = await review_process.get_process_for_period(
         database, period["id"], actor=admin, owner_id=admin.id
     )
-    messages_before = list(review["ai_meta"]["review_chat"]["messages"])
-    state_before = review["ai_meta"]["review_chat"]["draft"]["sections"]
+    assert process is not None
+    messages_before = list(process["state"]["messages"])
+    state_before = process["state"]["draft"]["sections"]
     assert [s["title"] for s in state_before] == list(review_philosophy.DEFAULT_PHILOSOPHY)
     assert len(messages_before) == 1
     # Next week's review uses the new philosophy, and custom titles in AI output
@@ -380,8 +381,9 @@ async def test_custom_philosophy_titles_and_boundary(database, config) -> None:
         "成果",
         "下一步",
     ]
-    assert "自定义内容" in started["review"]["markdown"]
-    assert "## 回顾" in started["review"]["markdown"]
+    working = review_chat.render_draft_markdown(started["state"]["draft"])
+    assert "自定义内容" in working
+    assert "## 回顾" in working
 
 
 async def test_view_switch_no_ai_and_markdown_only_end(database) -> None:
@@ -427,22 +429,28 @@ async def test_view_switch_no_ai_and_markdown_only_end(database) -> None:
     assert "## 意图" in card_view["draft_markdown"]
     assert card_view["draft"]["sections"] == md_view["draft"]["sections"]
 
-    # End review keeps the exact same Markdown (no view switch in final state).
-    ended = await review_chat.end_review(
-        database, period["id"], config=None, gateway=gateway, actor=admin
-    )
-    assert ended["markdown"] == card_view["draft_markdown"]
-    assert ended["state"]["ended"] is True
-    # Continue returns to draft still using the same Markdown.
-    continued = await review_chat.continue_review(database, period["id"], actor=admin)
-    assert continued["state"]["ended"] is False
-    # End again then confirm: review.markdown is the authoritative single result.
-    await review_chat.end_review(database, period["id"], config=None, gateway=gateway, actor=admin)
-    confirmed = await review_chat.confirm_review_with_candidates(
+    # Save process draft as static summary in one step; exact same Markdown.
+    saved = await review_chat.save_process_as_summary(
         database, period["id"], selected_keys=[], actor=admin
     )
-    assert confirmed["review"]["status"] == "confirmed"
-    assert confirmed["review"]["markdown"] == card_view["draft_markdown"]
+    assert saved["summary"]["markdown"] == card_view["draft_markdown"]
+    assert saved["summary"]["has_summary"] is True
+    assert "status" not in saved["summary"]
+    saved_view = await review_chat.build_review_view(
+        database,
+        period=period,
+        owner_id=admin.id,
+        config=None,
+        can_write=True,
+        gateway=gateway,
+        actor=admin,
+    )
+    assert saved_view["view_state"] == "saved"
+    assert saved_view["summary_markdown"] == card_view["draft_markdown"]
+    with pytest.raises(ValidationError):
+        await review_chat.send_message(
+            database, period["id"], "保存后不能再复盘", gateway=gateway, config=None, actor=admin
+        )
     assert len(provider.calls) == calls
 
 
@@ -468,18 +476,25 @@ async def test_confirm_candidates_idempotent_source_and_strengthen(database) -> 
         database, period["id"], gateway=gateway, config=None, actor=admin
     )
     # Gap marked next_cycle is preserved into candidates.
-    state = (
-        await reviews.get_review_for_period(database, period["id"], actor=admin, owner_id=admin.id)
-    )["ai_meta"]["review_chat"]
+    process = await review_process.get_process_for_period(
+        database, period["id"], actor=admin, owner_id=admin.id
+    )
+    assert process is not None
+    state = process["state"]
     assert state["draft"]["gaps"]
     resolved = await review_chat.resolve_gap(
         database, period["id"], index=0, action="next_cycle", actor=admin
     )
     assert "缺运行记录？" in resolved["draft"]["strengthen"]
-    ended = await review_chat.end_review(
-        database, period["id"], config=None, gateway=gateway, actor=admin
+    view = await review_chat.build_review_view(
+        database,
+        period=period,
+        owner_id=admin.id,
+        config=None,
+        can_write=True,
+        actor=admin,
     )
-    candidates = ended["state"]["next_candidates"]
+    candidates = view["candidates"]
     kinds = {c["kind"] for c in candidates}
     assert "strengthen" in kinds and "next" in kinds
     next_keys = [
@@ -487,12 +502,13 @@ async def test_confirm_candidates_idempotent_source_and_strengthen(database) -> 
     ]
     assert len(next_keys) == 2
 
-    # Confirm selecting only one next-step candidate (+ the strengthen item).
+    # Save selecting only one next-step candidate (+ the strengthen item).
     selected = next_keys[:1] + [c["key"] for c in candidates if c["kind"] == "strengthen"]
-    first = await review_chat.confirm_review_with_candidates(
+    first = await review_chat.save_process_as_summary(
         database, period["id"], selected_keys=selected, actor=admin
     )
-    assert first["review"]["status"] == "confirmed"
+    assert first["summary"]["has_summary"] is True
+    assert first["review"]["id"] == first["summary"]["id"]
     created = first["created_entries"]
     assert [entry["text"] for entry in created] == ["写周报", "缺运行记录？"]
     entries = await planner.list_entries_between(
@@ -505,7 +521,7 @@ async def test_confirm_candidates_idempotent_source_and_strengthen(database) -> 
     for entry in entries:
         source = entry["source"]
         assert source["type"] == "review"
-        assert source["review_id"] == first["review"]["id"]
+        assert source["review_id"] == first["summary"]["id"]
         assert source["review_kind"] == "week"
         assert source["review_key"] == "2026-W51"
         assert source["section"] == "下一步"
@@ -523,11 +539,11 @@ async def test_confirm_candidates_idempotent_source_and_strengthen(database) -> 
     )
     assert moved["tag"] == "life" and moved["content"] == "修改后的下一步"
 
-    # Repeated confirm does not duplicate cards.
-    again = await review_chat.confirm_review_with_candidates(
-        database, period["id"], selected_keys=selected, actor=admin
-    )
-    assert again["created_entries"] == []
+    # Saving again is rejected because the static summary already exists.
+    with pytest.raises(ValidationError):
+        await review_chat.save_process_as_summary(
+            database, period["id"], selected_keys=next_keys, actor=admin
+        )
     entries_after = await planner.list_entries_between(
         database,
         owner_id=admin.id,
@@ -535,12 +551,6 @@ async def test_confirm_candidates_idempotent_source_and_strengthen(database) -> 
         end_date=date(2026, 12, 27),
     )
     assert len(entries_after) == 2
-
-    # Even if a card is moved out of next week, idempotent lookup by source keeps it unique.
-    other = await review_chat.confirm_review_with_candidates(
-        database, period["id"], selected_keys=next_keys, actor=admin
-    )
-    assert other["created_entries"] == []
     all_entries = [
         entry
         for entry in await planner.list_entries_between(
@@ -569,14 +579,14 @@ async def test_permissions_owner_isolation_readonly_and_ai_space(database) -> No
     )
     agent_actor = auth.auth_user(await auth.get_user(database, agent["id"]))
     agent_period = await _period(database, agent_actor, "week", "2026-W51")
-    agent_review = await reviews.get_or_create_review(
-        database, agent_period["id"], actor=agent_actor
+    agent_started = await review_chat.start_or_resume(
+        database, agent_period["id"], gateway=None, config=None, actor=agent_actor
     )
-    await reviews.save_review(
-        database, agent_review["id"], actor=agent_actor, fields={"output_text": "AI 空间旧内容"}
+    await review_chat.save_process_as_summary(
+        database, agent_period["id"], selected_keys=[], actor=agent_actor
     )
-    # Human creator can read but not write into the AI space review.
-    await review_chat.build_review_view(
+    # Human creator can read but not write into the AI space summary/process.
+    view = await review_chat.build_review_view(
         database,
         period=agent_period,
         owner_id=agent_actor.id,
@@ -584,6 +594,8 @@ async def test_permissions_owner_isolation_readonly_and_ai_space(database) -> No
         can_write=False,
         actor=database_admin,
     )
+    assert view["view_state"] == "saved"
+    assert agent_started["started"] is True
     with pytest.raises(ForbiddenError):
         await review_chat.start_or_resume(
             database,
@@ -605,27 +617,15 @@ async def test_permissions_owner_isolation_readonly_and_ai_space(database) -> No
         )
 
 
-async def test_legacy_confirmed_review_markdown_readable(database) -> None:
+async def test_saved_summary_markdown_and_edit_revisions(database) -> None:
     admin, _bob = await _actors(database)
     period = await _period(database, admin, "week", "2026-W48")
-    review = await reviews.get_or_create_review(database, period["id"], actor=admin)
-    await reviews.save_review(
+    summary = await reviews.save_summary(
         database,
-        review["id"],
+        period["id"],
+        "# 旧总结\n\n## 意图\n旧意图\n\n## 输出\n旧输出内容",
         actor=admin,
-        fields={
-            "intent": "旧意图",
-            "input_summary": "旧输入",
-            "output_text": "旧输出内容",
-            "change_did": "旧做了",
-            "change_self": "旧反思",
-            "next_steps": "旧下一步",
-        },
     )
-    confirmed = await reviews.confirm_review(database, review["id"], actor=admin)
-    assert confirmed["markdown"] == ""
-    md = review_chat.effective_review_markdown(confirmed)
-    assert "## 意图" in md and "旧输出内容" in md and "## 下一步" in md
     view = await review_chat.build_review_view(
         database,
         period=period,
@@ -634,7 +634,22 @@ async def test_legacy_confirmed_review_markdown_readable(database) -> None:
         can_write=False,
         actor=admin,
     )
-    assert "旧输出内容" in view["draft_markdown"]
+    assert view["view_state"] == "saved"
+    assert "旧输出内容" in view["summary_markdown"]
+    edited = await reviews.edit_summary_markdown(
+        database, summary["id"], "# 旧总结\n\n## 输出\n微调后的输出", note="措辞调整", actor=admin
+    )
+    assert "微调后的输出" in edited["markdown"]
+    revisions = await reviews.list_summary_revisions(
+        database, summary["id"], actor=admin, owner_id=admin.id
+    )
+    assert len(revisions) == 1
+    assert revisions[0]["markdown"] == summary["markdown"]
+    assert revisions[0]["note"] == "措辞调整"
+    process = await review_process.get_process_for_period(
+        database, period["id"], actor=admin, owner_id=admin.id
+    )
+    assert process is None
 
 
 async def test_rule_fallback_and_empty_message_validation(database) -> None:

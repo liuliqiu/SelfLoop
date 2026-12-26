@@ -1,14 +1,10 @@
-"""Review + Evidence services (P3A).
+"""Static period summary + revision history + evidence services.
 
-A ``Review`` belongs to exactly one ``Period`` (unique ``period_id``) and holds
-human-written fields (intent / input_summary / output_text / change_did /
-change_self / next_steps) plus a separate ``ai_meta`` JSON.  AI-generated
-content is recorded in ``ai_meta`` and never silently overwrites human fields.
-
-Evidence rows point at a review with a role (``input`` / ``output`` /
-``change``), a source type and a stable ``text_snapshot``.  Confirming a review
-freezes snapshots for capture-backed evidence so later edits to the source
-capture do not distort history.
+A ``Review`` row is the period's saved static summary: one per period, with
+``markdown`` as the authoritative content.  There is no ``draft``/``confirmed``
+``status`` state machine: the row exists only after a summary is saved (by the
+review process, explicit Markdown edit or legacy migration).  Mutable review
+conversation state lives separately in ``ReviewProcess``.
 """
 
 from __future__ import annotations
@@ -18,11 +14,11 @@ from typing import Any
 
 from sqlalchemy import select
 
-from task_center.errors import NotFoundError, ValidationError
+from task_center.errors import ConflictError, NotFoundError, ValidationError
 from task_center.services import access
 from task_center.services.auth import AuthUser
 from task_center.storage.db import Database
-from task_center.storage.models import Capture, Evidence, Period, Review, Run
+from task_center.storage.models import Capture, Evidence, Period, Review, ReviewSummaryRevision, Run
 from task_center.timeutil import now_iso
 
 HUMAN_FIELDS = (
@@ -33,9 +29,12 @@ HUMAN_FIELDS = (
     "change_self",
     "next_steps",
 )
-REVIEW_STATUSES = ("draft", "confirmed", "skipped")
 EVIDENCE_ROLES = ("input", "output", "change")
 EVIDENCE_SOURCE_TYPES = ("capture", "artifact", "run", "link", "upload", "health", "other")
+
+
+def has_summary(review: dict[str, Any] | None) -> bool:
+    return bool(review and str(review.get("markdown") or "").strip())
 
 
 def review_dict(review: Review, *, period: Period | None = None) -> dict[str, Any]:
@@ -51,7 +50,7 @@ def review_dict(review: Review, *, period: Period | None = None) -> dict[str, An
         "change_self": review.change_self,
         "next_steps": review.next_steps,
         "markdown": review.markdown,
-        "status": review.status,
+        "has_summary": bool(str(review.markdown or "").strip()),
         "ai_meta": dict(review.ai_meta or {}),
         "ai_draft": (
             dict(review.ai_meta["ai_draft"])
@@ -60,7 +59,6 @@ def review_dict(review: Review, *, period: Period | None = None) -> dict[str, An
         ),
         "ai_generated": bool((review.ai_meta or {}).get("ai_generated", False)),
         "generated_at": review.generated_at,
-        "confirmed_at": review.confirmed_at,
         "edited_at": review.edited_at,
         "created_at": review.created_at,
         "updated_at": review.updated_at,
@@ -75,6 +73,18 @@ def review_dict(review: Review, *, period: Period | None = None) -> dict[str, An
             "status": period.status,
         }
     return data
+
+
+def revision_dict(row: ReviewSummaryRevision) -> dict[str, Any]:
+    return {
+        "id": row.id,
+        "owner_id": row.owner_id,
+        "actor_id": row.actor_id,
+        "summary_id": row.summary_id,
+        "markdown": row.markdown,
+        "note": row.note,
+        "created_at": row.created_at,
+    }
 
 
 def evidence_dict(row: Evidence) -> dict[str, Any]:
@@ -125,14 +135,18 @@ async def get_review_for_period(
     actor: AuthUser | None = None,
     owner_id: str | None = None,
 ) -> dict[str, Any] | None:
-    """Return the review for a period or ``None`` when not created yet."""
+    """Return the saved static summary for a period, or ``None``."""
     _acting, target = await _owner_read(db, actor, owner_id)
     period = await _period_for_owner(db, period_id, target)
     async with db.session() as session:
         review = await session.scalar(select(Review).where(Review.period_id == period.id))
-    if review is None:
+    if review is None or not str(review.markdown or "").strip():
         return None
     return review_dict(review, period=period)
+
+
+# New explicit name; keep get_review_for_period as compatibility alias.
+get_summary_for_period = get_review_for_period
 
 
 async def get_or_create_review(
@@ -142,27 +156,11 @@ async def get_or_create_review(
     actor: AuthUser | None = None,
     owner_id: str | None = None,
 ) -> dict[str, Any]:
-    """Idempotently return (or create as ``draft``) the review for a period."""
-    acting, target = await _owner_write(db, actor, owner_id)
-    period = await _period_for_owner(db, period_id, target)
-    async with db.write_lock, db.session() as session:
-        review = await session.scalar(select(Review).where(Review.period_id == period.id))
-        if review is not None:
-            return review_dict(review, period=period)
-        now = now_iso()
-        review = Review(
-            id=f"rev_{secrets.token_hex(8)}",
-            owner_id=target,
-            actor_id=acting.id,
-            period_id=period.id,
-            status="draft",
-            ai_meta={},
-            created_at=now,
-            updated_at=now,
-        )
-        session.add(review)
-        await session.commit()
-        return review_dict(review, period=period)
+    """Deprecated: reviews are static summaries, not drafts.
+
+    Kept as a guard for old callers; use ``save_summary`` or a review process.
+    """
+    raise ValidationError("周期总结是静态产物，请通过保存总结创建", code="summary_required")
 
 
 async def get_review(
@@ -176,7 +174,7 @@ async def get_review(
     async with db.session() as session:
         review = await session.get(Review, review_id)
     if review is None or review.owner_id != target:
-        raise NotFoundError("复盘不存在", code="review_not_found")
+        raise NotFoundError("总结不存在", code="review_not_found")
     period = await _period_for_owner(db, review.period_id, target)
     return review_dict(review, period=period)
 
@@ -189,16 +187,13 @@ async def list_reviews(
     period_ids: list[str] | None = None,
     status: str | None = None,
 ) -> list[dict[str, Any]]:
+    """List saved static summaries (``status`` only accepted for compatibility)."""
     _acting, target = await _owner_read(db, actor, owner_id)
-    if status is not None and status not in REVIEW_STATUSES:
-        raise ValidationError(f"无效复盘状态: {status!r}", code="invalid_review")
     statement = select(Review).where(Review.owner_id == target)
     if period_ids is not None:
         if not period_ids:
             return []
         statement = statement.where(Review.period_id.in_(period_ids))
-    if status is not None:
-        statement = statement.where(Review.status == status)
     async with db.session() as session:
         rows = (await session.execute(statement)).scalars().all()
         periods = {
@@ -207,10 +202,62 @@ async def list_reviews(
             .scalars()
             .all()
         }
-    return [
+    items = [
         review_dict(row, period=periods.get(row.period_id))
-        for row in sorted(rows, key=lambda item: item.created_at)
+        for row in rows
+        if str(row.markdown or "").strip()
     ]
+    return sorted(items, key=lambda item: item["created_at"])
+
+
+list_summaries = list_reviews
+
+
+async def save_summary(
+    db: Database,
+    period_id: str,
+    markdown: str,
+    *,
+    actor: AuthUser | None = None,
+    owner_id: str | None = None,
+    metadata: dict[str, Any] | None = None,
+    generated: bool = False,
+) -> dict[str, Any]:
+    """Create the static summary for a period (fails if one already exists)."""
+    acting, target = await _owner_write(db, actor, owner_id)
+    period = await _period_for_owner(db, period_id, target)
+    text = str(markdown or "")
+    if not text.strip():
+        raise ValidationError("总结 Markdown 不能为空", code="invalid_summary")
+    now = now_iso()
+    async with db.write_lock, db.session() as session:
+        existing = await session.scalar(select(Review).where(Review.period_id == period.id))
+        if existing is not None and str(existing.markdown or "").strip():
+            raise ConflictError("该周期已有静态总结", code="summary_exists")
+        if existing is not None:
+            existing.markdown = text
+            existing.actor_id = acting.id
+            existing.ai_meta = {**dict(existing.ai_meta or {}), **dict(metadata or {})}
+            existing.generated_at = now if generated else existing.generated_at
+            existing.edited_at = None
+            existing.updated_at = now
+            await session.commit()
+            return review_dict(existing, period=period)
+        row = Review(
+            id=f"rev_{secrets.token_hex(8)}",
+            owner_id=target,
+            actor_id=acting.id,
+            period_id=period.id,
+            markdown=text,
+            ai_meta=dict(metadata or {}),
+            generated_at=now if generated else None,
+            edited_at=None,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(row)
+        await session.commit()
+        return review_dict(row, period=period)
 
 
 async def save_review(
@@ -221,18 +268,13 @@ async def save_review(
     owner_id: str | None = None,
     fields: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Save human-edited review fields.
-
-    Only the provided human fields are updated.  ``ai_meta`` is never touched
-    here.  Editing a confirmed review keeps it confirmed, bumps ``updated_at``
-    and sets ``edited_at`` so parent rollups can detect staleness.
-    """
+    """Legacy human-field update (kept for old API rows; never derives summary)."""
     acting, target = await _owner_write(db, actor, owner_id)
     updates = {key: value for key, value in (fields or {}).items() if key in HUMAN_FIELDS}
     async with db.write_lock, db.session() as session:
         review = await session.get(Review, review_id)
         if review is None or review.owner_id != target:
-            raise NotFoundError("复盘不存在", code="review_not_found")
+            raise NotFoundError("总结不存在", code="review_not_found")
         changed = False
         for key, value in updates.items():
             text = str(value) if value is not None else ""
@@ -250,276 +292,103 @@ async def save_review(
         return review_dict(review, period=period)
 
 
-async def apply_ai_draft(
+async def edit_summary_markdown(
     db: Database,
-    review_id: str,
+    summary_id: str,
+    markdown: str,
     *,
-    generated: dict[str, str],
-    source: str,
-    model: str | None = None,
-    metadata: dict[str, Any] | None = None,
+    note: str = "",
     actor: AuthUser | None = None,
     owner_id: str | None = None,
 ) -> dict[str, Any]:
-    """Record AI-generated draft content without clobbering human fields.
-
-    * Only empty human fields are filled (unless ``review.edited_at`` is unset
-      and the review is still a draft).
-    * AI output is always recorded in ``ai_meta["ai_fields"]`` with its source
-      and model, independent of human fields.
-    """
+    """Explicitly edit a static summary; saves the old Markdown as a revision."""
     acting, target = await _owner_write(db, actor, owner_id)
+    text = str(markdown or "")
+    if not text.strip():
+        raise ValidationError("总结 Markdown 不能为空", code="invalid_summary")
+    now = now_iso()
     async with db.write_lock, db.session() as session:
-        review = await session.get(Review, review_id)
+        review = await session.get(Review, summary_id)
         if review is None or review.owner_id != target:
-            raise NotFoundError("复盘不存在", code="review_not_found")
-        now = now_iso()
-        ai_meta = dict(review.ai_meta or {})
-        ai_fields: dict[str, str] = {}
-        for key in HUMAN_FIELDS:
-            if key not in generated:
-                continue
-            text = str(generated[key] or "")
-            if not text:
-                continue
-            ai_fields[key] = text
-            current = getattr(review, key)
-            if current:
-                continue
-            if review.status == "confirmed" or review.edited_at is not None:
-                continue
-            setattr(review, key, text)
-        ai_meta["ai_fields"] = ai_fields
-        ai_meta["ai_generated"] = bool(ai_fields)
-        ai_meta["ai_source"] = source
-        ai_meta["ai_model"] = model
-        ai_meta["ai_generated_at"] = now
-        if metadata:
-            ai_meta.update(metadata)
-        review.ai_meta = ai_meta
-        review.generated_at = now
+            raise NotFoundError("总结不存在", code="review_not_found")
+        old = str(review.markdown or "")
+        if old.strip() == text:
+            period = await session.get(Period, review.period_id)
+            return review_dict(review, period=period)
+        session.add(
+            ReviewSummaryRevision(
+                id=f"rsr_{secrets.token_hex(8)}",
+                owner_id=target,
+                actor_id=acting.id,
+                summary_id=review.id,
+                markdown=old,
+                note=str(note or "").strip(),
+                created_at=now,
+            )
+        )
+        review.markdown = text
         review.actor_id = acting.id
+        review.edited_at = now
         review.updated_at = now
         await session.commit()
         period = await session.get(Period, review.period_id)
         return review_dict(review, period=period)
 
 
-async def save_ai_draft(
+async def list_summary_revisions(
     db: Database,
-    review_id: str,
-    *,
-    draft: dict[str, Any],
-    meta: dict[str, Any] | None = None,
-    actor: AuthUser | None = None,
-    owner_id: str | None = None,
-) -> dict[str, Any]:
-    """Store a standalone AI draft on ``review.ai_meta['ai_draft']``.
-
-    Human fields (intent/input_summary/output_text/change_did/change_self/
-    next_steps) are never touched.  ``draft`` is stored verbatim (status,
-    fields, ai_generated metadata, source_ids, coverage, etc.).  ``meta`` is
-    merged into ``review.ai_meta`` alongside the draft (e.g. rollup plan data).
-    """
-    acting, target = await _owner_write(db, actor, owner_id)
-    async with db.write_lock, db.session() as session:
-        review = await session.get(Review, review_id)
-        if review is None or review.owner_id != target:
-            raise NotFoundError("复盘不存在", code="review_not_found")
-        now = now_iso()
-        ai_meta = dict(review.ai_meta or {})
-        if meta:
-            ai_meta.update(meta)
-        stored = dict(draft)
-        stored.setdefault("created_at", now)
-        ai_meta["ai_draft"] = stored
-        fields = stored.get("fields")
-        if isinstance(fields, dict):
-            ai_fields = {str(k): str(v) for k, v in fields.items() if v}
-            ai_meta["ai_fields"] = ai_fields
-            ai_meta["ai_generated"] = bool(ai_fields)
-        elif "ai_generated" in stored:
-            ai_meta["ai_generated"] = bool(stored.get("ai_generated"))
-        meta_info = stored.get("ai_meta") if isinstance(stored.get("ai_meta"), dict) else None
-        if meta_info is not None:
-            ai_meta["ai_generated_meta"] = meta_info
-        ai_meta["ai_source"] = str(stored.get("source") or ai_meta.get("ai_source") or "")
-        if stored.get("model"):
-            ai_meta["ai_model"] = str(stored["model"])
-        ai_meta["ai_generated_at"] = str(stored.get("ai_generated_at") or now)
-        extra_meta = stored.get("meta")
-        if isinstance(extra_meta, dict):
-            ai_meta.update(extra_meta)
-        review.ai_meta = ai_meta
-        review.generated_at = now
-        review.actor_id = acting.id
-        review.updated_at = now
-        await session.commit()
-        period = await session.get(Period, review.period_id)
-        return review_dict(review, period=period)
-
-
-async def decide_ai_draft(
-    db: Database,
-    review_id: str,
-    *,
-    action: str,
-    fields: list[str] | None = None,
-    actor: AuthUser | None = None,
-    owner_id: str | None = None,
-) -> dict[str, Any]:
-    """Human decision on the stored AI draft: ``adopt`` or ``ignore``.
-
-    Adopting copies selected draft fields into the human fields (explicit human
-    action).  Ignoring only marks the draft ignored.  Both keep the draft in
-    ``ai_meta['ai_draft']`` for audit.
-    """
-    if action not in ("adopt", "ignore"):
-        raise ValidationError(f"无效 AI 草稿操作: {action!r}", code="invalid_ai_draft")
-    acting, target = await _owner_write(db, actor, owner_id)
-    async with db.write_lock, db.session() as session:
-        review = await session.get(Review, review_id)
-        if review is None or review.owner_id != target:
-            raise NotFoundError("复盘不存在", code="review_not_found")
-        ai_meta = dict(review.ai_meta or {})
-        draft = ai_meta.get("ai_draft")
-        if not isinstance(draft, dict):
-            raise NotFoundError("没有可处理的 AI 草稿", code="ai_draft_missing")
-        now = now_iso()
-        draft = dict(draft)
-        if action == "ignore":
-            draft["status"] = "ignored"
-            draft["decided_at"] = now
-            draft["decided_by"] = acting.id
-        else:
-            raw_fields = draft.get("fields")
-            draft_fields: dict[str, Any] = raw_fields if isinstance(raw_fields, dict) else {}
-            allowed = set(HUMAN_FIELDS)
-            requested = fields if fields is not None else list(draft_fields)
-            adopted: list[str] = []
-            for key in requested:
-                if key not in allowed or key not in draft_fields:
-                    continue
-                text = str(draft_fields.get(key) or "")
-                if not text:
-                    continue
-                setattr(review, key, text)
-                adopted.append(key)
-            draft["status"] = "accepted"
-            draft["adopted_fields"] = adopted
-            draft["decided_at"] = now
-            draft["decided_by"] = acting.id
-            review.edited_at = now
-        ai_meta["ai_draft"] = draft
-        ai_meta["ai_fields"] = dict(draft.get("fields") or {})
-        review.ai_meta = ai_meta
-        review.actor_id = acting.id
-        review.updated_at = now
-        await session.commit()
-        period = await session.get(Period, review.period_id)
-        return review_dict(review, period=period)
-
-
-async def update_ai_meta(
-    db: Database,
-    review_id: str,
-    *,
-    updates: dict[str, Any],
-    actor: AuthUser | None = None,
-    owner_id: str | None = None,
-) -> dict[str, Any]:
-    """Merge ``updates`` into ``review.ai_meta`` without touching human fields."""
-    acting, target = await _owner_write(db, actor, owner_id)
-    async with db.write_lock, db.session() as session:
-        review = await session.get(Review, review_id)
-        if review is None or review.owner_id != target:
-            raise NotFoundError("复盘不存在", code="review_not_found")
-        ai_meta = dict(review.ai_meta or {})
-        ai_meta.update(updates)
-        review.ai_meta = ai_meta
-        review.actor_id = acting.id
-        review.updated_at = now_iso()
-        await session.commit()
-        period = await session.get(Period, review.period_id)
-        return review_dict(review, period=period)
-
-
-async def confirm_review(
-    db: Database,
-    review_id: str,
+    summary_id: str,
     *,
     actor: AuthUser | None = None,
     owner_id: str | None = None,
-) -> dict[str, Any]:
-    """Confirm a review (idempotent) and freeze capture evidence snapshots."""
-    acting, target = await _owner_write(db, actor, owner_id)
-    async with db.write_lock, db.session() as session:
-        review = await session.get(Review, review_id)
+) -> list[dict[str, Any]]:
+    _acting, target = await _owner_read(db, actor, owner_id)
+    async with db.session() as session:
+        review = await session.get(Review, summary_id)
         if review is None or review.owner_id != target:
-            raise NotFoundError("复盘不存在", code="review_not_found")
-        evidence_rows = (
-            (await session.execute(select(Evidence).where(Evidence.review_id == review.id)))
+            raise NotFoundError("总结不存在", code="review_not_found")
+        rows = (
+            (
+                await session.execute(
+                    select(ReviewSummaryRevision)
+                    .where(
+                        ReviewSummaryRevision.owner_id == target,
+                        ReviewSummaryRevision.summary_id == summary_id,
+                    )
+                    .order_by(
+                        ReviewSummaryRevision.created_at.desc(),
+                        ReviewSummaryRevision.id.desc(),
+                    )
+                )
+            )
             .scalars()
             .all()
         )
-        # Freeze the latest capture text into evidence snapshots at confirm time.
-        frozen_at = now_iso()
-        for row in evidence_rows:
-            if row.source_type == "capture" and row.capture_id:
-                capture = await session.get(Capture, row.capture_id)
-                if capture is not None and capture.owner_id == target:
-                    row.text_snapshot = _capture_snapshot(capture)
-        already = review.status == "confirmed"
-        now = frozen_at
-        ai_meta = dict(review.ai_meta or {})
-        ai_meta["confirmed_snapshot_at"] = now
-        ai_meta["evidence_count"] = len(evidence_rows)
-        review.ai_meta = ai_meta
-        if not already:
-            review.status = "confirmed"
-            review.confirmed_at = now
-            review.actor_id = acting.id
-            review.updated_at = now
-        await session.commit()
-        period = await session.get(Period, review.period_id)
-        return review_dict(review, period=period)
+    return [revision_dict(row) for row in rows]
 
 
-async def skip_review(
+async def get_summary_revision(
     db: Database,
-    review_id: str,
+    revision_id: str,
     *,
     actor: AuthUser | None = None,
     owner_id: str | None = None,
 ) -> dict[str, Any]:
-    acting, target = await _owner_write(db, actor, owner_id)
-    async with db.write_lock, db.session() as session:
-        review = await session.get(Review, review_id)
-        if review is None or review.owner_id != target:
-            raise NotFoundError("复盘不存在", code="review_not_found")
-        now = now_iso()
-        review.status = "skipped"
-        review.confirmed_at = None
-        review.actor_id = acting.id
-        review.updated_at = now
-        await session.commit()
-        period = await session.get(Period, review.period_id)
-        return review_dict(review, period=period)
+    _acting, target = await _owner_read(db, actor, owner_id)
+    async with db.session() as session:
+        row = await session.get(ReviewSummaryRevision, revision_id)
+    if row is None or row.owner_id != target:
+        raise NotFoundError("修改记录不存在", code="revision_not_found")
+    return revision_dict(row)
 
 
 # ---------------------------------------------------------------------------
-# Evidence
-
-
-def _capture_snapshot(capture: Capture) -> str:
-    parts = [part for part in (capture.title, capture.body) if part]
-    return "\n\n".join(parts)
+# Legacy Evidence API (kept for compatibility; not used to freeze materials)
 
 
 async def _auto_snapshot(
     session: Any, *, owner_id: str, source_type: str, source_ref: str, capture_id: str | None
 ) -> tuple[str, str | None]:
-    """Best-effort snapshot for capture/run sources; returns (text, capture_id)."""
     if source_type == "capture":
         ref = capture_id or source_ref
         if ref:
@@ -537,6 +406,11 @@ async def _auto_snapshot(
                 pieces.append(run.command_preview)
             return "\n\n".join(pieces), None
     return "", capture_id
+
+
+def _capture_snapshot(capture: Capture) -> str:
+    parts = [part for part in (capture.title, capture.body) if part]
+    return "\n\n".join(parts)
 
 
 async def add_evidence(
@@ -559,7 +433,7 @@ async def add_evidence(
     async with db.write_lock, db.session() as session:
         review = await session.get(Review, review_id)
         if review is None or review.owner_id != target:
-            raise NotFoundError("复盘不存在", code="review_not_found")
+            raise NotFoundError("总结不存在", code="review_not_found")
         snapshot = text_snapshot.strip()
         resolved_capture = capture_id
         if source_type == "capture" or capture_id:
@@ -620,7 +494,7 @@ async def list_evidence(
     async with db.session() as session:
         review = await session.get(Review, review_id)
         if review is None or review.owner_id != target:
-            raise NotFoundError("复盘不存在", code="review_not_found")
+            raise NotFoundError("总结不存在", code="review_not_found")
         statement = select(Evidence).where(
             Evidence.owner_id == target, Evidence.review_id == review_id
         )

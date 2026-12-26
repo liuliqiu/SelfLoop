@@ -33,7 +33,7 @@ from task_center.errors import ConflictError, NotFoundError, ValidationError
 from task_center.services import access
 from task_center.services.auth import AuthUser
 from task_center.storage.db import Database
-from task_center.storage.models import BoundaryDecision, Period, PlanItem, Review
+from task_center.storage.models import BoundaryDecision, Period, PlanItem, Review, ReviewProcess
 from task_center.timeutil import now_iso
 from task_center.weekutil import parse_date, parse_week_label, week_end, week_label
 
@@ -510,12 +510,17 @@ async def delete_multi_year_period(
             .where(Review.owner_id == target, Review.period_id == period_id)
             .limit(1)
         )
+        process_exists = await session.scalar(
+            select(ReviewProcess.id)
+            .where(ReviewProcess.owner_id == target, ReviewProcess.period_id == period_id)
+            .limit(1)
+        )
         plan_exists = await session.scalar(
             select(PlanItem.id)
             .where(PlanItem.owner_id == target, PlanItem.period_id == period_id)
             .limit(1)
         )
-        if review_exists is not None or plan_exists is not None:
+        if review_exists is not None or process_exists is not None or plan_exists is not None:
             raise ConflictError(
                 "该多年块已有复盘/上卷数据，无法删除；请先清理相关复盘。",
                 code="period_has_data",

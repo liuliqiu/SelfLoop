@@ -29,28 +29,23 @@
     </div>
     <div class="row">
       <span class="badge {{ status_class }}" data-review-status="{{ status }}">{{ review_status_label }}</span>
-      {% if review and review.status == 'confirmed' and review.confirmed_at %}
-      <span class="muted small">确认于 {{ review.confirmed_at }}</span>
-      {% endif %}
+
     </div>
   </div>
   {% if can_write %}
   <div class="row">
     {% if review %}
-    <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/confirm{{ owner_query }}">
+    <a class="btn primary" href="/periods/{{ period.kind }}/{{ period.key }}{{ owner_query }}">查看静态总结</a>
+    {% else %}
+    <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/start{{ owner_query }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <button class="btn primary" type="submit">确认复盘</button>
+      <button class="btn primary" type="submit">开始复盘</button>
     </form>
+    {% endif %}
     <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/skip{{ owner_query }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
       <button class="btn ghost" type="submit">跳过</button>
     </form>
-    {% else %}
-    <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/prepare{{ owner_query }}">
-      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <button class="btn primary" type="submit">开始复盘（创建草稿）</button>
-    </form>
-    {% endif %}
     {% if parent %}
     <form method="post" action="/periods/{{ parent.kind }}/{{ parent.key }}/rollup{{ owner_query }}">
       <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -133,7 +128,7 @@
       <div class="muted small" data-ai-sources>来源：{% for sid in ai_draft.source_ids %}<code>{{ sid }}</code>{{ '、' if not loop.last else '' }}{% endfor %}</div>
       {% endif %}
       {% if ai_draft.coverage %}
-      <div class="muted small">上卷覆盖率 {{ ai_draft.coverage.confirmed }}/{{ ai_draft.coverage.denominator }}（{{ ai_draft.coverage.percent }}%）
+      <div class="muted small">上卷覆盖率 {{ ai_draft.coverage.summarized }}/{{ ai_draft.coverage.denominator }}（{{ ai_draft.coverage.percent }}%）
         {% if rollup and rollup.stale %}<span class="badge status-warn">可能过期</span>{% endif %}</div>
       {% endif %}
       {% if ai_draft.gaps %}
@@ -385,7 +380,7 @@
   <div class="panel-head"><h2>上卷覆盖率</h2>
     <span class="muted small">子周期已确认/应存在 · 仅统计已确认</span></div>
   {% if rollup %}
-  <p>覆盖率 {{ rollup.coverage.confirmed }}/{{ rollup.coverage.denominator }}（{{ rollup.coverage.percent }}%）
+  <p>覆盖率 {{ rollup.coverage.summarized }}/{{ rollup.coverage.denominator }}（{{ rollup.coverage.percent }}%）
     {% if rollup.stale %}<span class="badge status-warn">可能过期</span>{% endif %}</p>
   {% if rollup.gaps %}
   <p class="muted small">缺口：{% for gap in rollup.gaps %}{{ gap.key }}（{{ gap.reason }}）{{ '、' if not loop.last else '' }}{% endfor %}</p>
@@ -397,7 +392,7 @@
     <thead><tr><th>子周期</th><th>状态</th><th>归属</th></tr></thead>
     <tbody>
     {% for child in rollup.children %}
-      <tr><td>{{ child.key }}</td><td>{{ child.review_status }}</td><td>{{ child.assignment }}</td></tr>
+      <tr><td>{{ child.key }}</td><td>{{ '已有总结' if child.has_summary else ('已跳过' if child.skipped else '尚未保存总结') }}</td><td>{{ child.assignment }}</td></tr>
     {% endfor %}
     </tbody>
   </table>

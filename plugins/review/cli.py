@@ -2,8 +2,7 @@
 
 Command names, arguments and behavior match the legacy kernel CLI; they are
 now mounted only while the ``review`` plugin is enabled.  ``review`` provides
-the P3B weekly rhythm commands (``prepare`` / ``status`` / ``catchup`` /
-``confirm`` / ``skip``).
+the review rhythm commands (``prepare`` / ``status`` / ``save`` / ``skip``).
 """
 
 from __future__ import annotations
@@ -225,13 +224,9 @@ def build_review_cli() -> typer.Typer:
 
         results = _run_db(run)
         for item in results:
-            review = item["review"]
             status = item.get("status") or "ok"
             extra = "fallback=rules" if item.get("fallback") else f"ai={status}"
-            typer.echo(
-                f"{item['week']}: {item['action']} status={review['status']} "
-                f"rhythm={item['rhythm']['stage']} {extra}"
-            )
+            typer.echo(f"{item['week']}: {item['action']} rhythm={item['rhythm']['stage']} {extra}")
 
     @review_app.command("status")
     def review_status(
@@ -264,24 +259,34 @@ def build_review_cli() -> typer.Typer:
                 f"due={row['rhythm']['due_date']} grace_until={row['rhythm']['grace_until']}"
             )
 
-    @review_app.command("confirm")
-    def review_confirm(
+    @review_app.command("save")
+    def review_save(
         week: Annotated[str | None, typer.Option("--week", help="ISO 周")] = None,
         weeks: Annotated[
             list[str] | None, typer.Option("--weeks", help="多个周（可重复或逗号分隔）")
         ] = None,
     ) -> None:
-        """Prepare (when needed) and confirm one or more weeks."""
+        """Save current process draft as static summary for one or more weeks."""
         if not week and not weeks:
             typer.echo("错误: 请提供 --week 或 --weeks", err=True)
             raise typer.Exit(2)
         keys = _week_list(week, weeks, 1)
 
         async def run(db: Any, _config: Any) -> list[dict[str, Any]]:
-            return await review_cadence.confirm_weeks(db, keys)
+            from task_center.services import access, periods, review_chat
+
+            actor = await access.ensure_default_admin(db)
+            results: list[dict[str, Any]] = []
+            for key in keys:
+                period = await periods.ensure_period(db, "week", key, actor=actor)
+                result = await review_chat.save_process_as_summary(
+                    db, str(period["id"]), selected_keys=[], actor=actor, owner_id=actor.id
+                )
+                results.append({"week": key, **result})
+            return results
 
         for item in _run_db(run):
-            typer.echo(f"{item['week']}: confirmed status={item['review']['status']}")
+            typer.echo(f"{item['week']}: saved summary={item['summary']['id']}")
 
     @review_app.command("skip")
     def review_skip(
@@ -300,7 +305,7 @@ def build_review_cli() -> typer.Typer:
             return await review_cadence.skip_weeks(db, keys)
 
         for item in _run_db(run):
-            typer.echo(f"{item['week']}: skipped status={item['review']['status']}")
+            typer.echo(f"{item['week']}: skipped")
 
     return review_app
 

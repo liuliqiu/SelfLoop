@@ -31,6 +31,7 @@ from task_center.services import (
     review_cadence,
     review_chat,
     review_materials,
+    review_process,
     reviews,
     rollup,
 )
@@ -236,10 +237,25 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             item["period_id"]: item
             for item in await reviews.list_reviews(state.database, actor=acting, owner_id=target)
         }
+        process_map = await review_process.list_processes_for_periods(
+            state.database,
+            [str(row.get("id") or "") for row in rows if row.get("id")],
+            actor=acting,
+            owner_id=target,
+        )
         period_rows: list[dict[str, Any]] = []
         rollup_rows: list[dict[str, Any]] = []
         for row in rows:
             review = review_map.get(str(row.get("id") or ""))
+            process = process_map.get(str(row.get("id") or ""))
+            if review is not None:
+                derived_status = "saved"
+            elif process is not None and process.get("skipped_at"):
+                derived_status = "skipped"
+            elif process is not None:
+                derived_status = "in_progress"
+            else:
+                derived_status = "missing"
             cov = None
             stale = False
             if row.get("id") and row["kind"] in CALENDAR_ROLLUP_KINDS:
@@ -264,9 +280,8 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                     if row.get("status") == "open"
                     else "status-muted",
                     "review_id": review["id"] if review else None,
-                    "review_status_label": review_cadence.review_status_label(
-                        str(review["status"]) if review else None
-                    ),
+                    "review_status": derived_status,
+                    "review_status_label": review_cadence.review_status_label(derived_status),
                     "coverage": cov,
                     "stale": stale,
                 }
@@ -443,7 +458,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         pending_weeks = [
             entry["week"]
             for entry in entries
-            if entry["status"] in ("missing", "draft") and entry["week"] != current_week
+            if entry["status"] in ("missing", "in_progress") and entry["week"] != current_week
         ]
         context = {
             "entries": entries,
@@ -491,10 +506,6 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 results = await review_cadence.prepare_weeks(
                     state.database, week_keys, actor=actor, owner_id=owner_id, today=today
                 )
-            elif action == "confirm":
-                results = await review_cadence.confirm_weeks(
-                    state.database, week_keys, actor=actor, owner_id=owner_id, today=today
-                )
             else:
                 results = await review_cadence.skip_weeks(
                     state.database, week_keys, actor=actor, owner_id=owner_id, today=today
@@ -502,7 +513,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         except AppError as exc:
             query = urlencode({"rhythm_error": exc.message, "owner_id": owner_id or ""})
             return RedirectResponse(f"/periods/catchup?{query}", status_code=303)
-        labels = {"prepare": "已预备", "confirm": "已确认", "skip": "已跳过"}
+        labels = {"prepare": "已打开复盘过程", "skip": "已跳过"}
         names = ", ".join(str(item["week"]) for item in results)
         query = urlencode(
             {"notice": f"{labels.get(action, action)}: {names}", "owner_id": owner_id or ""}
@@ -512,10 +523,6 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
     @router.post("/periods/catchup/prepare")
     async def periods_catchup_prepare(request: Request) -> Response:
         return await _catchup_action(request, templates, "prepare")
-
-    @router.post("/periods/catchup/confirm")
-    async def periods_catchup_confirm(request: Request) -> Response:
-        return await _catchup_action(request, templates, "confirm")
 
     @router.post("/periods/catchup/skip")
     async def periods_catchup_skip(request: Request) -> Response:
@@ -575,7 +582,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         parent_info = None
         if period.get("parent_kind") and period.get("parent_key"):
             parent_info = {"kind": period["parent_kind"], "key": period["parent_key"]}
-        status = str(review["status"]) if review else "missing"
+        status = "saved" if review else "missing"
         context = period_actions.period_review_context(
             period=period,
             review=review,
@@ -676,20 +683,42 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             else None
         )
         review = data["review"]
-        status = str(review["status"]) if review else "missing"
+        summary = data["summary"]
+        view_state = data["view_state"]
         markdown_html = ""
         if data["draft_markdown"]:
             from task_center.markdown import render_markdown
 
             markdown_html = render_markdown(data["draft_markdown"])
+        summary_html = ""
+        if data["summary_markdown"]:
+            from task_center.markdown import render_markdown
+
+            summary_html = render_markdown(data["summary_markdown"])
+        revisions: list[dict[str, Any]] = []
+        if summary is not None:
+            revisions = await reviews.list_summary_revisions(
+                state.database, str(summary["id"]), actor=actor, owner_id=target
+            )
         active_view = "markdown" if view == "markdown" else "card"
         workbench = {
             "period": period,
             "kind_label": period_home.kind_label(kind),
             "review": review,
-            "status": status,
-            "review_status_label": review_cadence.review_status_label(status),
-            "status_class": period_home.REVIEW_STATUS_CLASSES.get(status, ""),
+            "summary": summary,
+            "view_state": view_state,
+            "status": view_state,
+            "review_status_label": review_cadence.review_status_label(
+                {"saved": "saved", "draft": "in_progress", "skipped": "skipped"}.get(
+                    view_state, "missing"
+                )
+            ),
+            "status_class": period_home.REVIEW_STATUS_CLASSES.get(
+                {"saved": "saved", "draft": "in_progress", "skipped": "skipped"}.get(
+                    view_state, "missing"
+                ),
+                "",
+            ),
             "period_status_label": period_home.PERIOD_STATUS_LABELS.get(
                 str(period.get("status")), str(period.get("status"))
             ),
@@ -714,10 +743,13 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             "draft": data["draft"],
             "draft_markdown": data["draft_markdown"],
             "draft_markdown_html": markdown_html,
+            "summary_markdown": data["summary_markdown"],
+            "summary_html": summary_html,
+            "revisions": revisions,
             "messages": data["messages"],
             "source_map": data["source_map"],
             "supplements": data["supplements"],
-            "ended": data["ended"],
+            "skipped": data["skipped"],
             "candidates": data["candidates"],
             "created_candidates": data["created_candidates"],
             "draft_view": active_view,
@@ -789,7 +821,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 review = await reviews.get_review_for_period(
                     state.database, str(period["id"]), actor=acting, owner_id=target
                 )
-                if review is not None and review.get("status") == "confirmed":
+                if review is not None:
                     markdown = review_chat.effective_review_markdown(review)
         markdown_html = ""
         if markdown:
@@ -907,15 +939,14 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             )
         view = "markdown" if request.query_params.get("view") == "markdown" else "card"
         done_map = {
-            "started": "已开始复盘：AI 已根据当前材料给出草稿",
-            "ended": "已结束复盘：当前为 Markdown 定稿，可继续讨论或确认",
-            "confirmed": "复盘已确认：总结页已展示这份 Markdown",
-            "continued": "已回到草稿继续讨论",
-            "sent": "已发送并更新当前草稿",
+            "started": "已开始复盘：AI 已根据当前材料给出未确认草稿",
+            "saved": "已保存静态总结：总结页已展示这份 Markdown",
+            "summary_edited": "已更新总结 Markdown，旧版本已记入修改历史",
+            "sent": "已发送并更新未确认草稿",
             "supplement": "已补充材料并加入当前周期材料列表",
-            "draft_added": "已写入当前草稿",
+            "draft_added": "已写入未确认草稿",
             "gap_now": "已标记为现在补充：请在对话中补充具体内容",
-            "gap_next": "已标记为下周期加强，结束复盘时会进入候选",
+            "gap_next": "已标记为下周期加强，保存总结时会进入候选",
         }
         request_notice = request.query_params.get("notice", "") or done_map.get(
             request.query_params.get("done", ""), ""
@@ -986,12 +1017,14 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 error="",
                 ai_error="",
             )
-        if request.query_params.get("confirmed"):
-            context["notice"] = "复盘已确认：总结页已展示这份 Markdown"
+        if request.query_params.get("saved"):
+            context["notice"] = "已保存静态总结：总结页已展示这份 Markdown"
+        elif request.query_params.get("summary_edited"):
+            context["notice"] = "已更新总结 Markdown，旧版本已记入修改历史"
         elif request.query_params.get("skipped"):
             context["notice"] = "已跳过本周期复盘（无惩罚，下周期继续）"
         elif request.query_params.get("prepared"):
-            context["notice"] = "已预备复盘草稿"
+            context["notice"] = "已打开复盘过程，可继续讨论并保存总结"
         return templates.TemplateResponse(
             request, "review_workbench.html", _context(request, "periods", **context)
         )
@@ -1096,8 +1129,8 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         done = "gap_next" if action == "next_cycle" else "gap_now"
         return _redirect_to_review(kind, key, owner_id, done=done, view="card")
 
-    @router.post("/periods/{kind}/{key}/review/end")
-    async def period_review_end(request: Request, kind: str, key: str) -> Response:
+    @router.post("/periods/{kind}/{key}/review/start")
+    async def period_review_start(request: Request, kind: str, key: str) -> Response:
         state = _state(request)
         actor = get_current_user(request)
         owner_id = request.query_params.get("owner_id")
@@ -1106,37 +1139,20 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             period, target, _cw = await period_home.resolve_period_view(
                 state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
             )
-            await review_chat.end_review(
+            await review_chat.start_or_resume(
                 state.database,
                 str(period["id"]),
-                config=state.config,
                 gateway=_gateway(state),
+                config=state.config,
                 actor=actor,
                 owner_id=target,
             )
         except AppError as exc:
             return _redirect_to_review(kind, key, owner_id, error=exc.message)
-        return _redirect_to_review(kind, key, owner_id, done="ended")
+        return _redirect_to_review(kind, key, owner_id, done="started")
 
-    @router.post("/periods/{kind}/{key}/review/continue")
-    async def period_review_continue(request: Request, kind: str, key: str) -> Response:
-        state = _state(request)
-        actor = get_current_user(request)
-        owner_id = request.query_params.get("owner_id")
-        try:
-            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
-            period, target, _cw = await period_home.resolve_period_view(
-                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
-            )
-            await review_chat.continue_review(
-                state.database, str(period["id"]), actor=actor, owner_id=target
-            )
-        except AppError as exc:
-            return _redirect_to_review(kind, key, owner_id, error=exc.message)
-        return _redirect_to_review(kind, key, owner_id, done="continued", view="card")
-
-    @router.post("/periods/{kind}/{key}/review/confirm")
-    async def period_review_confirm_new(request: Request, kind: str, key: str) -> Response:
+    @router.post("/periods/{kind}/{key}/review/save")
+    async def period_review_save_summary(request: Request, kind: str, key: str) -> Response:
         state = _state(request)
         actor = get_current_user(request)
         owner_id = request.query_params.get("owner_id")
@@ -1147,12 +1163,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             period, target, _cw = await period_home.resolve_period_view(
                 state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
             )
-            existing = await reviews.get_review_for_period(
-                state.database, str(period["id"]), actor=actor, owner_id=target
-            )
-            if existing is not None and existing["status"] == "confirmed":
-                return _redirect_to_review(kind, key, owner_id, confirmed=1)
-            await review_chat.confirm_review_with_candidates(
+            await review_chat.save_process_as_summary(
                 state.database,
                 str(period["id"]),
                 selected_keys=raw_keys,
@@ -1161,7 +1172,41 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             )
         except AppError as exc:
             return _redirect_to_review(kind, key, owner_id, error=exc.message)
-        return _redirect_to_review(kind, key, owner_id, confirmed=1)
+        return _redirect_to_review(kind, key, owner_id, saved=1)
+
+    @router.post("/periods/{kind}/{key}/review/confirm")
+    async def period_review_confirm_new(request: Request, kind: str, key: str) -> Response:
+        return await period_review_save_summary(request, kind, key)
+
+    @router.post("/periods/{kind}/{key}/summary/edit")
+    async def period_summary_edit(request: Request, kind: str, key: str) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        form = await request.form()
+        markdown = _form_text(form, "markdown")
+        note = _form_text(form, "note")
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            period, target, _cw = await period_home.resolve_period_view(
+                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
+            )
+            summary = await reviews.get_review_for_period(
+                state.database, str(period["id"]), actor=actor, owner_id=target
+            )
+            if summary is None:
+                raise ValidationError("该周期还没有静态总结", code="summary_missing")
+            await reviews.edit_summary_markdown(
+                state.database,
+                str(summary["id"]),
+                markdown,
+                note=note,
+                actor=actor,
+                owner_id=target,
+            )
+        except AppError as exc:
+            return _redirect_to_review(kind, key, owner_id, error=exc.message)
+        return _redirect_to_review(kind, key, owner_id, done="summary_edited")
 
     @router.post("/periods/{kind}/{key}/prepare")
     async def period_prepare(request: Request, kind: str, key: str) -> Response:
@@ -1182,92 +1227,17 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 period, target, _can_write = await period_home.resolve_period_view(
                     state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
                 )
-                await reviews.get_or_create_review(
-                    state.database, str(period["id"]), actor=actor, owner_id=target
+                await review_chat.start_or_resume(
+                    state.database,
+                    str(period["id"]),
+                    gateway=_gateway(state),
+                    config=state.config,
+                    actor=actor,
+                    owner_id=target,
                 )
         except AppError as exc:
-            context = await _build_review_context(
-                state, actor=actor, kind=kind, key=key, owner_id=owner_id, ensure=False
-            )
-            context["error"] = exc.message
-            return templates.TemplateResponse(
-                request,
-                "period_review.html",
-                _context(request, "periods", **context),
-                status_code=exc.status_code,
-            )
-        return RedirectResponse(_review_url(kind, key, owner_id, prepared=1), status_code=303)
-
-    @router.post("/periods/{kind}/{key}/review/save")
-    async def period_review_save(request: Request, kind: str, key: str) -> Response:
-        state = _state(request)
-        actor = get_current_user(request)
-        owner_id = request.query_params.get("owner_id")
-        form = await request.form()
-        fields = {
-            name: _form_text(form, name)
-            for name in (
-                "intent",
-                "input_summary",
-                "output_text",
-                "change_did",
-                "change_self",
-                "next_steps",
-            )
-        }
-        try:
-            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
-            period, target, _can_write = await period_home.resolve_period_view(
-                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
-            )
-            review = await reviews.get_or_create_review(
-                state.database, str(period["id"]), actor=actor, owner_id=target
-            )
-            await reviews.save_review(
-                state.database, str(review["id"]), actor=actor, owner_id=target, fields=fields
-            )
-        except AppError as exc:
-            context = await _build_review_context(
-                state, actor=actor, kind=kind, key=key, owner_id=owner_id, ensure=False
-            )
-            context["form"] = {**context.get("form", {}), **fields}
-            context["error"] = exc.message
-            return templates.TemplateResponse(
-                request,
-                "period_review.html",
-                _context(request, "periods", **context),
-                status_code=exc.status_code,
-            )
-        return RedirectResponse(_review_url(kind, key, owner_id, saved=1), status_code=303)
-
-    @router.post("/periods/{kind}/{key}/confirm")
-    async def period_review_confirm(request: Request, kind: str, key: str) -> Response:
-        state = _state(request)
-        actor = get_current_user(request)
-        owner_id = request.query_params.get("owner_id")
-        try:
-            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
-            period, target, _can_write = await period_home.resolve_period_view(
-                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
-            )
-            review = await reviews.get_or_create_review(
-                state.database, str(period["id"]), actor=actor, owner_id=target
-            )
-            await reviews.confirm_review(
-                state.database, str(review["id"]), actor=actor, owner_id=target
-            )
-        except AppError as exc:
-            context = await _build_review_context(
-                state, actor=actor, kind=kind, key=key, owner_id=owner_id, ensure=False
-            )
-            context["error"] = exc.message
-            return templates.TemplateResponse(
-                request,
-                "period_review.html",
-                _context(request, "periods", **context),
-                status_code=exc.status_code,
-            )
-        return RedirectResponse(_review_url(kind, key, owner_id, confirmed=1), status_code=303)
+            return _redirect_to_review(kind, key, owner_id, error=exc.message)
+        return _redirect_to_review(kind, key, owner_id, prepared=1)
 
     @router.post("/periods/{kind}/{key}/skip")
     async def period_review_skip(request: Request, kind: str, key: str) -> Response:
@@ -1279,24 +1249,12 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             period, target, _can_write = await period_home.resolve_period_view(
                 state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
             )
-            review = await reviews.get_or_create_review(
+            await review_chat.skip_period_review(
                 state.database, str(period["id"]), actor=actor, owner_id=target
             )
-            await reviews.skip_review(
-                state.database, str(review["id"]), actor=actor, owner_id=target
-            )
         except AppError as exc:
-            context = await _build_review_context(
-                state, actor=actor, kind=kind, key=key, owner_id=owner_id, ensure=False
-            )
-            context["error"] = exc.message
-            return templates.TemplateResponse(
-                request,
-                "period_review.html",
-                _context(request, "periods", **context),
-                status_code=exc.status_code,
-            )
-        return RedirectResponse(_review_url(kind, key, owner_id, skipped=1), status_code=303)
+            return _redirect_to_review(kind, key, owner_id, error=exc.message)
+        return _redirect_to_review(kind, key, owner_id, skipped=1)
 
     @router.post("/periods/{kind}/{key}/ai/prepare")
     async def period_ai_prepare(request: Request, kind: str, key: str) -> Response:
@@ -1333,11 +1291,11 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             )
         status = str(result.get("status") or "")
         if status == "ok":
-            notice = "AI 草稿已生成（未采纳，不会覆盖人工内容）"
+            notice = "AI 未确认草稿已生成（只写入复盘过程，不写静态总结）"
         elif status == "disabled":
             notice = "AI 已关闭：已生成规则降级草稿"
         elif status == "unchanged":
-            notice = "复盘已确认/跳过，未修改"
+            notice = "周期已有静态总结或已跳过，未修改"
         else:
             notice = f"AI 不可用（{result.get('error') or status}）：已生成规则降级草稿"
         return RedirectResponse(_review_url(kind, key, owner_id, ai_notice=notice), status_code=303)
@@ -1355,13 +1313,10 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             period, target, _can_write = await period_home.resolve_period_view(
                 state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
             )
-            review = await reviews.get_or_create_review(
-                state.database, str(period["id"]), actor=actor, owner_id=target
-            )
             chosen = [str(value) for value in form.getlist("fields") if str(value)]
-            await reviews.decide_ai_draft(
+            await review_chat.decide_process_ai_draft(
                 state.database,
-                str(review["id"]),
+                str(period["id"]),
                 action=action,
                 fields=chosen or None,
                 actor=actor,
@@ -1386,9 +1341,11 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             period, target, _can_write = await period_home.resolve_period_view(
                 state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
             )
-            review = await reviews.get_or_create_review(
+            review = await reviews.get_review_for_period(
                 state.database, str(period["id"]), actor=actor, owner_id=target
             )
+            if review is None:
+                raise ValidationError("该周期还没有静态总结", code="summary_missing")
             result = await ai_workflows.coach(
                 state.database,
                 str(review["id"]),
@@ -1514,8 +1471,8 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             )
         if result.get("generated"):
             notice = f"已生成上卷草稿：{parent_kind} {parent_key}"
-        elif result.get("reason") == "parent_confirmed":
-            notice = f"父周期 {parent_kind} {parent_key} 已确认，未覆盖人工内容（可能过期）"
+        elif result.get("reason") == "summary_exists":
+            notice = f"父周期 {parent_kind} {parent_key} 已有静态总结，未覆盖（可能过期）"
         else:
             notice = f"上卷已刷新：{parent_kind} {parent_key}"
         return RedirectResponse(_review_url(kind, key, owner_id, rollup=notice), status_code=303)
@@ -1531,9 +1488,11 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             period, target, _can_write = await period_home.resolve_period_view(
                 state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
             )
-            review = await reviews.get_or_create_review(
+            review = await reviews.get_review_for_period(
                 state.database, str(period["id"]), actor=actor, owner_id=target
             )
+            if review is None:
+                raise ValidationError("该周期还没有静态总结", code="summary_missing")
             await reviews.add_evidence(
                 state.database,
                 review_id=str(review["id"]),
@@ -1572,9 +1531,11 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             period, target, _can_write = await period_home.resolve_period_view(
                 state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
             )
-            review = await reviews.get_or_create_review(
+            review = await reviews.get_review_for_period(
                 state.database, str(period["id"]), actor=actor, owner_id=target
             )
+            if review is None:
+                raise ValidationError("该周期还没有静态总结", code="summary_missing")
             await reviews.add_evidence(
                 state.database,
                 review_id=str(review["id"]),

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 import pytest_asyncio
 
-from task_center.services import access, auth, periods, reviews, rollup
+from task_center.services import access, auth, periods, review_chat, reviews, rollup
 from task_center.storage.db import Database
 
 
@@ -27,24 +29,12 @@ async def _actors(database):
     return admin, bob
 
 
-async def _confirm_week(database, actor, label: str, text: str) -> dict:
+async def _save_week(database, actor, label: str, text: str) -> dict:
     period = await periods.ensure_period(database, "week", label, actor=actor)
-    review = await reviews.get_or_create_review(database, period["id"], actor=actor)
-    await reviews.save_review(
-        database,
-        review["id"],
-        actor=actor,
-        fields={
-            "intent": f"{label} 意图",
-            "input_summary": f"{label} 输入",
-            "output_text": text,
-            "change_did": f"{label} 做了",
-            "change_self": f"{label} 反思",
-            "next_steps": f"{label} 下一步",
-        },
+    summary = await reviews.save_summary(
+        database, period["id"], f"# {label} 总结\n\n{text}", actor=actor
     )
-    confirmed = await reviews.confirm_review(database, review["id"], actor=actor)
-    return {"period": period, "review": confirmed}
+    return {"period": period, "review": summary}
 
 
 async def test_week_to_month_default_cross_month_assignment(database) -> None:
@@ -137,81 +127,67 @@ async def test_week_to_month_default_cross_month_assignment(database) -> None:
     assert await periods.list_boundary_decisions(database, actor=bob[1]) == []
 
 
-async def test_rollup_coverage_confirmed_only_gaps_and_staleness(database) -> None:
+async def test_rollup_coverage_summaries_only_gaps_and_staleness(database) -> None:
     admin, _bob = await _actors(database)
     dec = await periods.ensure_period(database, "month", "2026-12", actor=admin)
-    # Existing weeks: W50 confirmed, W51 draft, W52 skipped; W49/W53 missing.
-    await _confirm_week(database, admin, "2026-W50", "W50 输出")
+    # Existing weeks: W50 has static summary, W51 process draft only, W52 skipped; W49/W53 missing.
+    await _save_week(database, admin, "2026-W50", "W50 输出")
     w51 = await periods.ensure_period(database, "week", "2026-W51", actor=admin)
-    w51_review = await reviews.get_or_create_review(database, w51["id"], actor=admin)
-    await reviews.save_review(
-        database, w51_review["id"], actor=admin, fields={"output_text": "W51 草稿"}
-    )
+    await review_chat.start_or_resume(database, w51["id"], gateway=None, config=None, actor=admin)
     w52 = await periods.ensure_period(database, "week", "2026-W52", actor=admin)
-    w52_review = await reviews.get_or_create_review(database, w52["id"], actor=admin)
-    await reviews.skip_review(database, w52_review["id"], actor=admin)
+    await review_chat.skip_period_review(database, w52["id"], actor=admin)
 
     plan = await rollup.rollup_plan(database, dec["id"], actor=admin)
     # W49 belongs to November by default; December expects W50..W53 (4 weeks).
     assert plan["expected_total"] == 4
     assert plan["existing_total"] == 3
-    assert plan["confirmed_total"] == 1
+    assert plan["summary_total"] == 1
     assert plan["coverage"]["denominator"] == 3
-    assert plan["coverage"]["confirmed"] == 1
+    assert plan["coverage"]["summarized"] == 1
     assert plan["coverage"]["ratio"] == pytest.approx(1 / 3)
     reasons = {gap["key"]: gap["reason"] for gap in plan["gaps"]}
     assert "2026-W49" not in reasons
-    assert reasons["2026-W51"] == "unconfirmed"
+    assert reasons["2026-W51"] == "missing_review"
     assert reasons["2026-W52"] == "skipped"
     assert reasons["2026-W53"] == "missing_period"
 
-    # Rollup draft only aggregates confirmed child reviews (W50), not draft/skipped.
+    # Rollup draft writes parent process state only; only W50 summary is aggregated.
     generated = await rollup.regenerate_rollup(database, dec["id"], actor=admin)
     assert generated["generated"] is True
-    parent_review = generated["review"]
-    assert "W50 输入" in parent_review["input_summary"]
-    assert "W50 输出" in parent_review["output_text"]
-    assert "W51" not in parent_review["output_text"]
-    assert parent_review["ai_meta"]["ai_generated"] is True
-    assert parent_review["ai_meta"]["ai_source"] == "rollup_rules"
-    assert "W50 输出" in parent_review["ai_meta"]["ai_fields"]["output_text"]
+    assert generated["review"] is None
+    parent_process = generated["process"]
+    state = parent_process["state"]
+    assert "W50 输出" in json.dumps(state["draft"], ensure_ascii=False)
+    assert "W51" not in json.dumps(state["draft"], ensure_ascii=False)
+    assert state["rollup"]["coverage"]["summarized"] == 1
     assert generated["stale"] is False
+    # Rollup does not create a static summary.
+    assert await reviews.get_review_for_period(database, dec["id"], actor=admin) is None
 
-    # Human edits are never overwritten by regeneration.
-    await reviews.save_review(
-        database,
-        parent_review["id"],
-        actor=admin,
-        fields={"output_text": "人工总结", "change_self": "人工反思"},
+    # Child summary edit marks parent saved summary stale after it is saved.
+    parent_summary = await review_chat.save_process_as_summary(
+        database, dec["id"], selected_keys=[], actor=admin
     )
-    again = await rollup.regenerate_rollup(database, dec["id"], actor=admin)
-    assert again["review"]["output_text"] == "人工总结"
-    assert again["review"]["change_self"] == "人工反思"
-    assert "W50 输出" in again["review"]["ai_meta"]["ai_fields"]["output_text"]
-
-    # Child review change marks the parent draft stale; regenerate refreshes it.
+    assert parent_summary["summary"]["markdown"]
+    stored = await reviews.get_review_for_period(database, dec["id"], actor=admin)
+    assert stored is not None and stored["ai_meta"]["rollup"]["coverage"]["summarized"] == 1
     w50 = await periods.get_period_by_key(database, "week", "2026-W50", actor=admin)
     assert w50 is not None
-    w50_review = await reviews.get_review_for_period(database, w50.id, actor=admin)
-    assert w50_review is not None
-    await reviews.save_review(
-        database, w50_review["id"], actor=admin, fields={"next_steps": "W50 新下一步"}
+    w50_summary = await reviews.get_review_for_period(database, w50.id, actor=admin)
+    assert w50_summary is not None
+    await reviews.edit_summary_markdown(
+        database, w50_summary["id"], "# 2026-W50 总结\n\nW50 微调输出", actor=admin
     )
     stale_plan = await rollup.rollup_plan(database, dec["id"], actor=admin)
     assert stale_plan["stale"] is True
-    refreshed = await rollup.regenerate_rollup(database, dec["id"], actor=admin)
-    assert refreshed["stale"] is False
-    assert refreshed["review"]["output_text"] == "人工总结"
-    assert "W50 新下一步" in refreshed["review"]["ai_meta"]["ai_fields"]["next_steps"]
-    # Already-filled draft fields are not overwritten on regeneration.
-    assert refreshed["review"]["next_steps"] == "[2026-W50] 2026-W50 下一步"
 
-    # A confirmed parent is never auto-modified by regenerate.
-    await reviews.confirm_review(database, parent_review["id"], actor=admin)
+    # A saved parent summary is never auto-modified by regeneration.
     locked = await rollup.regenerate_rollup(database, dec["id"], actor=admin)
     assert locked["generated"] is False
-    assert locked["reason"] == "parent_confirmed"
-    assert locked["review"]["next_steps"] == refreshed["review"]["next_steps"]
+    assert locked["reason"] == "summary_exists"
+    protected = await reviews.get_review_for_period(database, dec["id"], actor=admin)
+    assert protected is not None
+    assert protected["markdown"] == stored["markdown"]
 
 
 async def test_month_quarter_year_chain_and_multi_year_incomplete_coverage(database) -> None:
