@@ -17,7 +17,10 @@ rendered into the summary Markdown.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+import secrets
 from datetime import date
 from typing import Any
 from urllib.parse import quote
@@ -37,8 +40,11 @@ from task_center.material_sources import (
 )
 from task_center.services import periods
 from task_center.storage.db import Database
+from task_center.timeutil import now_iso
 from task_center.weekutil import parse_date
 
+DIGEST_SCHEMA = "material_digest.v1"
+DIGEST_SUMMARY_LIMIT = 160
 LONG_KINDS = ("month", "quarter", "year", "multi_year")
 KIND_LABELS = {
     "week": "周",
@@ -91,6 +97,10 @@ GROUP_ORDER = [
     "supplement",
     "other",
 ]
+_SOURCE_REF_RE = re.compile(
+    r"\b(?:card|cap|file|run|link|child|supp|ctx|health|metrics)_[A-Za-z0-9_\-]+\b"
+)
+_URL_RE = re.compile(r"https?://\S+|www\.\S+")
 _STOP_WORDS = {
     "本周",
     "计划",
@@ -168,6 +178,8 @@ def _item_dict(spec: MaterialSpec, item: MaterialItem) -> dict[str, Any]:
         "stage_label": stage_label(stage),
         "detail": item.detail or item.summary,
         "metadata": dict(item.metadata),
+        "content_hash": "",
+        "snapshot_revision": "",
     }
 
 
@@ -456,103 +468,572 @@ def _group_materials(
 
 
 def material_summary_text(materials: dict[str, Any]) -> str:
-    """Deterministic plain-language material summary used as first AI message."""
+    """Minimal deterministic fallback used only when AI is unavailable.
+
+    Keeps category counts and a one-line overview only: no card title list and
+    no questions (questions belong to the review gap set, not the summary).
+    """
 
     categories = materials.get("categories") or []
     total = int(materials.get("total") or 0)
-    notes = [str(note).strip() for note in (materials.get("notes") or []) if str(note).strip()]
     if total == 0:
-        lines = ["本周材料汇总：当前周期还没有可用材料。"]
-        empty_coverage = materials.get("coverage_notes") or []
-        if empty_coverage:
-            lines.append(
-                "- 覆盖提示："
-                + "；".join(
-                    str(note.get("label") or note.get("title") or "外部数据源缺失")
-                    if isinstance(note, dict)
-                    else str(note)
-                    for note in empty_coverage[:5]
-                )
-            )
-        if notes:
-            lines.append("- 数据源覆盖说明：" + "；".join(notes[:5]))
-        if materials.get("gaps"):
-            lines.append(
-                "缺口："
-                + "；".join(
-                    str(gap.get("label") or gap.get("key") or "") for gap in materials["gaps"][:5]
-                )
-            )
-        return "\n".join(lines)
-    lines = ["本周材料汇总（先做简单整理，可在对话中继续补充）："]
+        return "本周材料汇总：当前周期还没有可用材料。"
     cat_parts = [
         f"{category.get('label', '')} {category.get('count', 0)} 条" for category in categories
     ]
-    if cat_parts:
-        lines.append("- 材料：" + "、".join(cat_parts))
     cards = materials.get("cards") or []
     unlinked = materials.get("unlinked") or []
     linked_count = sum(int(card.get("material_count") or 0) for card in cards)
+    counts = "、".join(cat_parts)
+    head = f"本周材料汇总：共 {total} 条材料"
+    if counts:
+        head += f"（{counts}）"
     if cards:
-        lines.append(
-            f"- 周计划卡片 {len(cards)} 张，已自动关联材料 {linked_count} 条；"
+        overview = (
+            f"周计划卡片 {len(cards)} 张，已关联 {linked_count} 条材料，"
             f"未关联材料 {len(unlinked)} 条。"
         )
-        for card in cards[:8]:
-            rel = card.get("materials") or []
-            suffix = f"（关联 {len(rel)} 条）" if rel else "（暂无关联材料）"
-            lines.append(f"  · {card.get('title', '')}{suffix}")
-        if len(cards) > 8:
-            lines.append(f"  · 其余 {len(cards) - 8} 张卡片见材料区。")
-    if unlinked:
-        lines.append(
-            "- 未关联到卡片的材料："
-            + "、".join(f"{item.get('title', '')}" for item in unlinked[:8])
-            + ("等" if len(unlinked) > 8 else "")
-        )
-    groups = materials.get("groups") or []
-    if groups:
-        group_parts = [
-            f"{group['label']} {len(group['cards']) + len(group['materials'])} 项"
-            for group in groups
-        ]
-        lines.append("- 按标签分组：" + "、".join(group_parts))
-    context_items = [
-        item
-        for category in categories
-        if category.get("key") == "context"
-        for item in category.get("items") or []
-    ]
-    if context_items:
-        lines.append(
-            "- 周期上下文："
-            + "；".join(
-                f"{item.get('title', '')}：{item.get('summary', '')}" for item in context_items[:3]
-            )
-        )
     else:
-        lines.append("- 周期上下文：未找到本周期意图。")
-    coverage_notes = materials.get("coverage_notes") or []
-    if coverage_notes:
-        lines.append(
-            "- 覆盖提示："
-            + "；".join(
-                str(note.get("label") or note.get("title") or "外部数据源缺失")
-                if isinstance(note, dict)
-                else str(note)
-                for note in coverage_notes[:5]
+        overview = f"未关联材料 {len(unlinked)} 条。"
+    return f"{head}。{overview}"
+
+
+def _digest_text(text: Any, limit: int = DIGEST_SUMMARY_LIMIT) -> str:
+    """Collapse and truncate digest text, stripping source IDs and URLs."""
+
+    cleaned = " ".join(str(text or "").split())
+    cleaned = _SOURCE_REF_RE.sub("", cleaned)
+    cleaned = _URL_RE.sub("", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    if len(cleaned) <= limit:
+        return cleaned
+    return cleaned[: max(1, limit - 1)] + "…"
+
+
+def material_content_hash(item: dict[str, Any]) -> str:
+    """Stable content hash for one material item (includes card association)."""
+
+    payload = {
+        "source_id": str(item.get("source_id") or ""),
+        "category": str(item.get("category") or ""),
+        "time": str(item.get("time") or ""),
+        "source": str(item.get("source") or ""),
+        "title": str(item.get("title") or ""),
+        "summary": str(item.get("summary") or ""),
+        "detail": str(item.get("detail") or ""),
+        "tags": list(item.get("tags") or []),
+        "stage": str(item.get("stage") or ""),
+        "related_card_ids": list(item.get("related_card_ids") or []),
+        "linked_by": str(item.get("linked_by") or ""),
+    }
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:20]
+
+
+def _annotate_materials(result: dict[str, Any]) -> dict[str, Any]:
+    for category in result.get("categories") or []:
+        for item in category.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            item["content_hash"] = material_content_hash(item)
+            item["snapshot_revision"] = str(item.get("snapshot_revision") or "")
+    for card in result.get("cards") or []:
+        if isinstance(card, dict):
+            card["content_hash"] = material_content_hash(card)
+            card["snapshot_revision"] = str(card.get("snapshot_revision") or "")
+            for linked in card.get("materials") or []:
+                if isinstance(linked, dict):
+                    linked["content_hash"] = material_content_hash(linked)
+                    linked["snapshot_revision"] = str(linked.get("snapshot_revision") or "")
+    for item in result.get("unlinked") or []:
+        if isinstance(item, dict):
+            item["content_hash"] = material_content_hash(item)
+            item["snapshot_revision"] = str(item.get("snapshot_revision") or "")
+    return result
+
+
+def material_markers(materials: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return versioned markers for every material item in ``materials``."""
+
+    markers: list[dict[str, Any]] = []
+    for category in materials.get("categories") or []:
+        category_key = str(category.get("key") or "")
+        for item in category.get("items") or []:
+            if not isinstance(item, dict):
+                continue
+            content_hash = str(item.get("content_hash") or "") or material_content_hash(item)
+            markers.append(
+                {
+                    "source_id": str(item.get("source_id") or ""),
+                    "title": str(item.get("title") or ""),
+                    "source": str(item.get("source") or ""),
+                    "category": str(item.get("category") or category_key),
+                    "tags": list(item.get("tags") or []),
+                    "stage": str(item.get("stage") or ""),
+                    "time": str(item.get("time") or ""),
+                    "related_card_ids": list(item.get("related_card_ids") or []),
+                    "content_hash": content_hash,
+                }
+            )
+    markers.sort(key=lambda marker: (marker["source_id"], marker["content_hash"]))
+    return markers
+
+
+def _markers_fingerprint(markers: list[dict[str, Any]]) -> list[list[str]]:
+    return [[str(m.get("source_id") or ""), str(m.get("content_hash") or "")] for m in markers]
+
+
+def _markers_digest(markers: list[dict[str, Any]]) -> str:
+    encoded = json.dumps(_markers_fingerprint(markers), ensure_ascii=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:12]
+
+
+def _attach_snapshot_revision(materials: dict[str, Any], revision_id: str) -> None:
+    for category in materials.get("categories") or []:
+        for item in category.get("items") or []:
+            if isinstance(item, dict):
+                item["snapshot_revision"] = revision_id
+                item.setdefault("content_hash", material_content_hash(item))
+    for card in materials.get("cards") or []:
+        if not isinstance(card, dict):
+            continue
+        card["snapshot_revision"] = revision_id
+        card.setdefault("content_hash", material_content_hash(card))
+        for linked in card.get("materials") or []:
+            if isinstance(linked, dict):
+                linked["snapshot_revision"] = revision_id
+                linked.setdefault("content_hash", material_content_hash(linked))
+    for item in materials.get("unlinked") or []:
+        if isinstance(item, dict):
+            item["snapshot_revision"] = revision_id
+            item.setdefault("content_hash", material_content_hash(item))
+    materials["material_revision"] = revision_id
+
+
+def _diff_item(marker: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    row = {
+        "source_id": str(marker.get("source_id") or ""),
+        "title": str(marker.get("title") or ""),
+        "source": str(marker.get("source") or ""),
+        "category": str(marker.get("category") or ""),
+        "tags": list(marker.get("tags") or []),
+        "stage": str(marker.get("stage") or ""),
+        "time": str(marker.get("time") or ""),
+        "content_hash": str(marker.get("content_hash") or ""),
+    }
+    row.update(extra)
+    return row
+
+
+def _diff_side(items: list[dict[str, Any]]) -> dict[str, Any]:
+    sources = sorted({str(item.get("source") or item.get("source_id") or "") for item in items})
+    return {
+        "count": len(items),
+        "sources": [source for source in sources if source],
+        "items": items,
+    }
+
+
+def _empty_diff() -> dict[str, Any]:
+    return {
+        "added": {"count": 0, "sources": [], "items": []},
+        "changed": {"count": 0, "sources": [], "items": []},
+        "removed": {"count": 0, "sources": [], "items": []},
+        "counts": {"added": 0, "changed": 0, "removed": 0},
+        "has_changes": False,
+    }
+
+
+def _diff_markers(previous: list[dict[str, Any]], current: list[dict[str, Any]]) -> dict[str, Any]:
+    prev_map = {str(marker.get("source_id") or ""): marker for marker in previous}
+    curr_map = {str(marker.get("source_id") or ""): marker for marker in current}
+    added = [
+        _diff_item(marker)
+        for source_id, marker in sorted(curr_map.items())
+        if source_id not in prev_map
+    ]
+    removed = [
+        _diff_item(marker)
+        for source_id, marker in sorted(prev_map.items())
+        if source_id not in curr_map
+    ]
+    changed: list[dict[str, Any]] = []
+    compare_fields = ("title", "source", "stage", "time", "tags", "related_card_ids")
+    for source_id in sorted(set(prev_map) & set(curr_map)):
+        old = prev_map[source_id]
+        new = curr_map[source_id]
+        if str(old.get("content_hash") or "") == str(new.get("content_hash") or ""):
+            continue
+        fields = [field for field in compare_fields if old.get(field) != new.get(field)]
+        if not fields:
+            fields = ["content"]
+        changed.append(
+            _diff_item(
+                new,
+                changed_fields=fields,
+                previous=_diff_item(old),
             )
         )
-    if notes:
-        lines.append("- 数据源覆盖说明：" + "；".join(notes[:5]))
-    if materials.get("gaps"):
-        lines.append(
-            "- 缺口："
-            + "；".join(
-                str(gap.get("label") or gap.get("key") or "") for gap in materials["gaps"][:5]
+    diff: dict[str, Any] = {
+        "added": _diff_side(added),
+        "changed": _diff_side(changed),
+        "removed": _diff_side(removed),
+        "counts": {
+            "added": len(added),
+            "changed": len(changed),
+            "removed": len(removed),
+        },
+        "has_changes": bool(added or changed or removed),
+    }
+    return diff
+
+
+def _state_has_outputs(state: dict[str, Any]) -> bool:
+    for message in state.get("messages") or []:
+        if (
+            isinstance(message, dict)
+            and message.get("role") == "assistant"
+            and str(message.get("content") or "").strip()
+        ):
+            return True
+    draft = state.get("draft")
+    if isinstance(draft, dict):
+        if draft.get("generated_by") or draft.get("based_on_revision") or draft.get("gaps"):
+            return True
+        for section in draft.get("sections") or []:
+            if isinstance(section, dict) and str(section.get("content") or "").strip():
+                return True
+    return False
+
+
+def mark_outputs_stale(state: dict[str, Any], revision_id: str, *, force: bool = False) -> None:
+    """Mark existing AI/rule outputs stale when the material revision changes."""
+
+    revision_id = str(revision_id or "")
+    messages = state.get("messages")
+    if isinstance(messages, list):
+        for message in messages:
+            if not isinstance(message, dict) or message.get("role") != "assistant":
+                continue
+            has_meta = bool(
+                message.get("kind")
+                or message.get("generated_by")
+                or message.get("based_on_revision")
             )
+            if not has_meta:
+                if "材料汇总" in str(message.get("content") or ""):
+                    message["is_stale"] = True
+                continue
+            if force or str(message.get("based_on_revision") or "") != revision_id:
+                message["is_stale"] = True
+    draft = state.get("draft")
+    if isinstance(draft, dict):
+        has_draft_output = bool(
+            draft.get("generated_by") or draft.get("based_on_revision") or draft.get("gaps")
         )
-    return "\n".join(lines)
+        if not has_draft_output:
+            for section in draft.get("sections") or []:
+                if isinstance(section, dict) and str(section.get("content") or "").strip():
+                    has_draft_output = True
+                    break
+        if has_draft_output and (force or str(draft.get("based_on_revision") or "") != revision_id):
+            draft["is_stale"] = True
+        gaps_meta = draft.get("gaps_meta")
+        if isinstance(gaps_meta, dict) and (
+            force or str(gaps_meta.get("based_on_revision") or "") != revision_id
+        ):
+            gaps_meta["is_stale"] = True
+
+
+def latest_material_revision(state: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not state:
+        return None
+    revisions = state.get("material_revisions")
+    if isinstance(revisions, list) and revisions:
+        latest = revisions[-1]
+        if isinstance(latest, dict):
+            return latest
+    return None
+
+
+def sync_material_revision(
+    state: dict[str, Any], materials: dict[str, Any]
+) -> tuple[dict[str, Any], bool]:
+    """Persist a new material snapshot revision when materials changed.
+
+    Returns ``(revision, changed)``.  Unchanged materials reuse the latest
+    revision; a change appends a new revision with ``material_diff`` and marks
+    existing summary/gap/draft outputs stale without overwriting history.
+    """
+
+    markers = material_markers(materials)
+    revisions = state.get("material_revisions")
+    history: list[dict[str, Any]] = (
+        [dict(item) for item in revisions if isinstance(item, dict)]
+        if isinstance(revisions, list)
+        else []
+    )
+    latest = history[-1] if history else None
+    if latest is not None and _markers_fingerprint(
+        latest.get("snapshot") or []
+    ) == _markers_fingerprint(markers):
+        revision_id = str(latest.get("id") or "")
+        _attach_snapshot_revision(materials, revision_id)
+        state["material_revisions"] = history
+        state["material_revision"] = revision_id
+        return latest, False
+    revision_id = f"mrev_{secrets.token_hex(6)}"
+    diff = _diff_markers(latest.get("snapshot") or [] if latest else [], markers)
+    snapshot = [{**marker, "snapshot_revision": revision_id} for marker in markers]
+    revision = {
+        "id": revision_id,
+        "created_at": now_iso(),
+        "material_diff": diff,
+        "source_count": len(markers),
+        "snapshot": snapshot,
+    }
+    history.append(revision)
+    state["material_revisions"] = history
+    state["material_revision"] = revision_id
+    mark_outputs_stale(state, revision_id)
+    _attach_snapshot_revision(materials, revision_id)
+    return revision, True
+
+
+def material_state_status(
+    state: dict[str, Any] | None, materials: dict[str, Any]
+) -> dict[str, Any]:
+    """Compare live materials against the persisted revision (read-only)."""
+
+    markers = material_markers(materials)
+    latest = latest_material_revision(state)
+    pending_id = f"mrev_pending_{_markers_digest(markers)}"
+    if latest is not None:
+        changed = _markers_fingerprint(latest.get("snapshot") or []) != _markers_fingerprint(
+            markers
+        )
+        revision_id = pending_id if changed else str(latest.get("id") or "")
+        pending_diff = _diff_markers(latest.get("snapshot") or [], markers) if changed else None
+    else:
+        changed = True
+        revision_id = pending_id
+        pending_diff = _diff_markers([], markers)
+    _attach_snapshot_revision(materials, revision_id)
+    return {
+        "revision": latest,
+        "latest_revision_id": str(latest.get("id") or "") if latest else "",
+        "revision_id": revision_id,
+        "changed": changed,
+        "pending_diff": pending_diff,
+        "markers": markers,
+        "has_outputs": _state_has_outputs(state or {}),
+    }
+
+
+def _digest_item(item: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "source_id": str(item.get("source_id") or ""),
+        "title": _digest_text(item.get("title"), 100),
+        "source": str(item.get("source") or ""),
+        "summary": _digest_text(item.get("summary"), DIGEST_SUMMARY_LIMIT),
+        "tags": [str(tag) for tag in (item.get("tags") or []) if str(tag)],
+        "stage": str(item.get("stage") or ""),
+        "time": str(item.get("time") or ""),
+        "href": str(item.get("href") or ""),
+    }
+
+
+def build_material_digest(
+    materials: dict[str, Any],
+    *,
+    period: dict[str, Any] | None = None,
+    revision: dict[str, Any] | str | None = None,
+    context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build the structured ``material_digest.v1`` passed to the review AI."""
+
+    period_source = period if isinstance(period, dict) else (materials.get("period") or {})
+    start_value = (
+        period_source.get("start_date")
+        or period_source.get("start")
+        or period_source.get("startDate")
+        or ""
+    )
+    end_value = (
+        period_source.get("end_date")
+        or period_source.get("end")
+        or period_source.get("endDate")
+        or ""
+    )
+    period_info = {
+        "kind": str(period_source.get("kind") or "week"),
+        "key": str(period_source.get("key") or ""),
+        "start": str(start_value),
+        "end": str(end_value),
+    }
+    if isinstance(revision, dict):
+        revision_id = str(revision.get("id") or "")
+        generated_at = str(revision.get("created_at") or now_iso())
+    elif isinstance(revision, str):
+        revision_id = revision
+        generated_at = now_iso()
+    else:
+        revision_id = str(materials.get("material_revision") or "")
+        generated_at = now_iso()
+
+    cards: list[dict[str, Any]] = []
+    for card in materials.get("cards") or []:
+        if not isinstance(card, dict):
+            continue
+        raw_metadata = card.get("metadata")
+        metadata: dict[str, Any] = raw_metadata if isinstance(raw_metadata, dict) else {}
+        raw_date = str(metadata.get("entry_date") or card.get("time") or "")
+        cards.append(
+            {
+                "card_id": str(card.get("source_id") or card.get("object_id") or ""),
+                "title": _digest_text(card.get("title"), 100),
+                "date": raw_date[:10],
+                "tags": [str(tag) for tag in (card.get("tags") or []) if str(tag)],
+                "stage": str(card.get("stage") or ""),
+                "summary": _digest_text(card.get("summary"), DIGEST_SUMMARY_LIMIT),
+                "linked_materials": [
+                    _digest_item(item)
+                    for item in (card.get("materials") or [])
+                    if isinstance(item, dict)
+                ],
+            }
+        )
+    unlinked = [
+        _digest_item(item) for item in (materials.get("unlinked") or []) if isinstance(item, dict)
+    ]
+
+    categories: dict[str, list[dict[str, Any]]] = {}
+    for category in materials.get("categories") or []:
+        key = str(category.get("key") or "")
+        categories[key] = [item for item in (category.get("items") or []) if isinstance(item, dict)]
+
+    runs_items = categories.get("runs", [])
+    run_success = 0
+    for item in runs_items:
+        source = str(item.get("source") or "")
+        status = source.rsplit("·", 1)[-1].strip() if "·" in source else source
+        if status == "success":
+            run_success += 1
+    if runs_items:
+        run_summary = f"共 {len(runs_items)} 次运行，成功 {run_success} 次"
+        if run_success < len(runs_items):
+            run_summary += f"，其他 {len(runs_items) - run_success} 次"
+        runs_point: dict[str, Any] = {
+            "count": len(runs_items),
+            "success": run_success,
+            "summary": run_summary,
+        }
+    else:
+        runs_point = {"count": 0, "success": 0, "summary": "无运行记录"}
+
+    health_items = categories.get("health", [])
+    if health_items:
+        health_parts = [
+            f"{_digest_text(item.get('title'), 40)}：{_digest_text(item.get('summary'), 120)}"
+            for item in health_items
+        ]
+        health_point: dict[str, Any] = {
+            "status": "已采集",
+            "count": len(health_items),
+            "summary": _digest_text("；".join(health_parts), 320),
+        }
+    else:
+        health_point = {
+            "status": "未采集",
+            "reason": "本周期没有健康/运动数据（Garmin 未采集或未配置）",
+        }
+
+    metrics_point: dict[str, Any] = {}
+    for item in categories.get("metrics", []):
+        raw_metadata = item.get("metadata")
+        metrics_meta: dict[str, Any] = raw_metadata if isinstance(raw_metadata, dict) else {}
+        raw_metrics = metrics_meta.get("metrics")
+        if isinstance(raw_metrics, dict):
+            for key, value in raw_metrics.items():
+                if isinstance(value, (int, float)) and not isinstance(value, bool):
+                    metrics_point[str(key)] = value
+    if not metrics_point:
+        for item in categories.get("metrics", []):
+            summary = _digest_text(item.get("summary"), DIGEST_SUMMARY_LIMIT)
+            if summary:
+                metrics_point = {"summary": summary}
+                break
+
+    context_items = categories.get("context", [])
+    intent_item: dict[str, Any] | None = None
+    for item in context_items:
+        tags = [str(tag) for tag in (item.get("tags") or [])]
+        if "intent" in tags or "本周期意图" in str(item.get("title") or ""):
+            intent_item = item
+            break
+    current_intent = (
+        _digest_text(intent_item.get("summary"), DIGEST_SUMMARY_LIMIT) if intent_item else None
+    )
+    previous_next_focus = current_intent
+    if isinstance(context, dict):
+        if "current_intent" in context:
+            current_intent = context.get("current_intent")
+        if "previous_next_focus" in context:
+            previous_next_focus = context.get("previous_next_focus")
+    context_info = {
+        "current_intent": current_intent or None,
+        "previous_next_focus": previous_next_focus or None,
+    }
+
+    card_count = len(cards)
+    linked_count = sum(
+        len([item for item in (card.get("materials") or []) if isinstance(item, dict)])
+        for card in (materials.get("cards") or [])
+        if isinstance(card, dict)
+    )
+    gaps = [
+        {
+            "kind": str(gap.get("kind") or ""),
+            "key": str(gap.get("key") or ""),
+            "label": str(gap.get("label") or ""),
+            "reason_label": str(gap.get("reason_label") or gap.get("reason") or ""),
+        }
+        for gap in (materials.get("gaps") or [])
+        if isinstance(gap, dict)
+    ]
+    coverage = {
+        "cards": card_count,
+        "files": len(categories.get("files", [])),
+        "runs": len(categories.get("runs", [])),
+        "linked": linked_count,
+        "unlinked": len(unlinked),
+        "health": len(categories.get("health", [])),
+        "captures": len(categories.get("captures", [])),
+        "links": len(categories.get("links", [])),
+        "supplements": len(categories.get("supplements", [])),
+        "metrics": len(categories.get("metrics", [])),
+        "context": len(categories.get("context", [])),
+        "total": int(materials.get("total") or 0),
+        "gaps": gaps,
+    }
+    return {
+        "schema": DIGEST_SCHEMA,
+        "period": period_info,
+        "meta": {
+            "revision_id": revision_id,
+            "generated_at": generated_at,
+            "source_count": int(materials.get("total") or 0),
+        },
+        "cards": cards,
+        "unlinked": unlinked,
+        "data_points": {
+            "runs": runs_point,
+            "health": health_point,
+            "metrics": metrics_point,
+        },
+        "context": context_info,
+        "coverage": coverage,
+    }
 
 
 async def _week_materials(
@@ -625,6 +1106,12 @@ async def _collect_from_sources(
         )
     result: dict[str, Any] = {
         "level": str(query.period.get("kind") or "week"),
+        "period": {
+            "kind": str(query.period.get("kind") or "week"),
+            "key": str(query.period.get("key") or ""),
+            "start": str(query.period.get("start_date") or ""),
+            "end": str(query.period.get("end_date") or ""),
+        },
         "categories": categories,
         "groups": groups,
         "cards": cards,
@@ -645,6 +1132,7 @@ async def _collect_from_sources(
             for spec, _items in results
         ],
     }
+    _annotate_materials(result)
     result["summary_text"] = material_summary_text(result)
     return result
 
@@ -800,10 +1288,23 @@ async def long_period_materials(
             result["children"] = children_summary
             result["notes"] = notes
             result["total"] = sum(cat["count"] for cat in categories)
+            result["period"] = {
+                "kind": str(period.get("kind") or ""),
+                "key": str(period.get("key") or ""),
+                "start": str(period.get("start_date") or ""),
+                "end": str(period.get("end_date") or ""),
+            }
+            _annotate_materials(result)
             result["summary_text"] = material_summary_text(result)
             return result
     result = {
         "level": str(period.get("kind") or ""),
+        "period": {
+            "kind": str(period.get("kind") or ""),
+            "key": str(period.get("key") or ""),
+            "start": str(period.get("start_date") or ""),
+            "end": str(period.get("end_date") or ""),
+        },
         "categories": categories,
         "groups": _group_materials(
             [],
@@ -826,6 +1327,7 @@ async def long_period_materials(
             }
         ],
     }
+    _annotate_materials(result)
     result["summary_text"] = material_summary_text(result)
     return result
 
@@ -881,6 +1383,12 @@ async def collect_materials(
         )
     return {
         "level": kind,
+        "period": {
+            "kind": kind,
+            "key": str(period.get("key") or ""),
+            "start": str(period.get("start_date") or ""),
+            "end": str(period.get("end_date") or ""),
+        },
         "categories": [],
         "groups": [],
         "cards": [],
@@ -891,7 +1399,7 @@ async def collect_materials(
         "coverage_notes": [],
         "total": 0,
         "source_specs": [],
-        "summary_text": "当前周期还没有可用材料。",
+        "summary_text": "本周材料汇总：当前周期还没有可用材料。",
     }
 
 
@@ -902,10 +1410,19 @@ def group_label(key: str) -> str:
 __all__ = [
     "CATEGORY_LABELS",
     "CHILD_KIND_LABELS",
+    "DIGEST_SCHEMA",
+    "DIGEST_SUMMARY_LIMIT",
     "KIND_LABELS",
     "LONG_KINDS",
+    "build_material_digest",
     "collect_materials",
     "group_label",
+    "latest_material_revision",
     "long_period_materials",
+    "mark_outputs_stale",
+    "material_content_hash",
+    "material_markers",
+    "material_state_status",
     "material_summary_text",
+    "sync_material_revision",
 ]

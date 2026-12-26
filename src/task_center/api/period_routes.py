@@ -663,7 +663,18 @@ async def get_period_materials(
             for key, value in ((state_data or {}).get("material_links") or {}).items()
         },
     )
-    return {"period": period, "materials": materials}
+    material_status = review_materials.material_state_status(state_data, materials)
+    digest = review_materials.build_material_digest(
+        materials, period=period, revision=material_status["revision_id"]
+    )
+    materials["digest"] = digest
+    return {
+        "period": period,
+        "materials": materials,
+        "material_digest": digest,
+        "material_revision_id": material_status["revision_id"],
+        "material_changed": bool(material_status["changed"] and material_status["has_outputs"]),
+    }
 
 
 @router.post("/periods/{period_id}/review/start")
@@ -695,6 +706,23 @@ async def post_period_review_message(
         app.database,
         period_id,
         payload.message,
+        gateway=_gateway_for(request),
+        config=app.config,
+        actor=actor_of(request),
+        owner_id=_optional_owner(request),
+    )
+
+
+@router.post("/periods/{period_id}/review/summary/regenerate")
+async def post_period_review_material_summary_regenerate(
+    request: Request, period_id: str
+) -> dict[str, object]:
+    """Regenerate only the marked material summary; preserve chat history (issue #38)."""
+
+    app = state(request)
+    return await review_chat.regenerate_material_summary(
+        app.database,
+        period_id,
         gateway=_gateway_for(request),
         config=app.config,
         actor=actor_of(request),

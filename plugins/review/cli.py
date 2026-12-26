@@ -288,6 +288,94 @@ def build_review_cli() -> typer.Typer:
         for item in _run_db(run):
             typer.echo(f"{item['week']}: saved summary={item['summary']['id']}")
 
+    @review_app.command("regenerate-summary")
+    def review_regenerate_summary(
+        week: Annotated[str | None, typer.Option("--week", help="ISO 周，例如 2026-W52")] = None,
+        weeks: Annotated[
+            list[str] | None,
+            typer.Option("--weeks", help="多个周（可重复或逗号分隔）"),
+        ] = None,
+        owner_id: Annotated[
+            str | None,
+            typer.Option("--owner-id", help="空间 owner（默认默认管理员；需有写权限）"),
+        ] = None,
+        dry_run: Annotated[
+            bool,
+            typer.Option("--dry-run", help="只检查材料/版本，不调用 AI、不写库"),
+        ] = False,
+    ) -> None:
+        """Regenerate the AI material summary only (preserve chat history and draft)."""
+        if not week and not weeks:
+            typer.echo("错误: 请提供 --week 或 --weeks", err=True)
+            raise typer.Exit(2)
+        keys = _week_list(week, weeks, 1)
+
+        async def run(db: Any, config: Any) -> list[dict[str, Any]]:
+            from task_center.ai_gateway import AIGateway
+            from task_center.services import access, periods, review_chat
+
+            actor = await access.ensure_default_admin(db)
+            target = owner_id or actor.id
+            results: list[dict[str, Any]] = []
+            for key in keys:
+                period_row = await periods.get_period_by_key(
+                    db, "week", key, actor=actor, owner_id=target
+                )
+                if period_row is None:
+                    if dry_run:
+                        results.append({"week": key, "error": "period_not_found"})
+                        continue
+                    period_dict = await periods.ensure_period(
+                        db, "week", key, actor=actor, owner_id=target
+                    )
+                else:
+                    period_dict = periods.period_dict(period_row)
+                gateway = None if dry_run else AIGateway(config.ai, db=db)
+                result = await review_chat.regenerate_material_summary(
+                    db,
+                    str(period_dict["id"]),
+                    gateway=gateway,
+                    config=config,
+                    actor=actor,
+                    owner_id=target,
+                    dry_run=dry_run,
+                )
+                results.append({"week": key, **result})
+            return results
+
+        from task_center.errors import AppError
+
+        try:
+            results = _run_db(run)
+        except AppError as exc:
+            typer.echo(f"错误: {exc.message}", err=True)
+            raise typer.Exit(2) from exc
+        for item in results:
+            if item.get("error") == "period_not_found":
+                typer.echo(f"{item['week']}: 周期不存在，未重新汇总", err=True)
+                continue
+            if dry_run:
+                current = item.get("current_summary") or {}
+                typer.echo(
+                    f"{item['week']}: dry-run revision={item['material_revision']} "
+                    f"latest={item.get('latest_revision') or '-'} "
+                    f"material_changed={item.get('material_changed')} "
+                    f"source_count={item.get('source_count')} "
+                    f"summary_generated_by={current.get('generated_by') or '-'} "
+                    f"summary_stale={current.get('is_stale')}"
+                )
+                continue
+            revision = item.get("material_revision") or {}
+            typer.echo(
+                f"{item['week']}: generated_by={item.get('generated_by')} "
+                f"status={item.get('status')} revision={revision.get('id')} "
+                f"archived={item.get('archived')}"
+            )
+            if item.get("fallback"):
+                typer.echo(
+                    f"  提示: {item.get('error') or 'AI 不可用'}；已用最简规则汇总，可稍后重试"
+                )
+
     @review_app.command("skip")
     def review_skip(
         week: Annotated[str | None, typer.Option("--week", help="ISO 周")] = None,
