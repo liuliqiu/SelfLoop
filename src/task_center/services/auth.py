@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import timedelta
@@ -30,6 +31,10 @@ _SCRYPT_P = 1
 _SCRYPT_DKLEN = 32
 _SCRYPT_MAXMEM = 64 * 1024 * 1024
 MAX_NAME_LENGTH = 128
+MAX_GIT_EMAILS = 20
+MAX_EMAIL_LENGTH = 254
+GITHUB_USERNAME_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$")
+EMAIL_RE = re.compile(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$")
 
 
 @dataclass(frozen=True)
@@ -121,9 +126,133 @@ def user_dict(user: User) -> dict[str, Any]:
         "role": user.role,
         "status": user.status,
         "created_by": user.created_by,
+        "github_username": str(user.github_username or ""),
+        "git_emails": _stored_git_emails(user.git_emails),
         "created_at": user.created_at,
         "updated_at": user.updated_at,
     }
+
+
+def _stored_git_emails(raw: Any) -> list[str]:
+    if isinstance(raw, list):
+        return [str(item) for item in raw if str(item or "").strip()]
+    if isinstance(raw, str) and raw.strip():
+        try:
+            import json
+
+            parsed = json.loads(raw)
+        except ValueError:
+            return []
+        if isinstance(parsed, list):
+            return [str(item) for item in parsed if str(item or "").strip()]
+    return []
+
+
+def validate_github_username(raw: str) -> str:
+    """Validate/normalize a GitHub username; empty string means unset."""
+
+    text = str(raw or "").strip()
+    if text.startswith("@"):
+        text = text[1:].strip()
+    if not text:
+        return ""
+    if len(text) > 39 or GITHUB_USERNAME_RE.fullmatch(text) is None or "--" in text:
+        raise ValidationError(
+            "GitHub 用户名格式无效（1-39 位字母/数字/连字符，不能以连字符开头或结尾，"
+            "不能连续连字符）",
+            code="invalid_github_username",
+        )
+    return text
+
+
+def parse_git_emails(raw: str | list[str] | tuple[str, ...] | None) -> list[str]:
+    """Parse/normalize a list or form text of Git commit emails."""
+
+    if raw is None:
+        return []
+    if isinstance(raw, (list, tuple)):
+        parts = [str(item) for item in raw]
+    else:
+        text = str(raw)
+        if any(ord(ch) < 32 and ch not in "\n\r\t" for ch in text):
+            raise ValidationError("Git 提交邮箱不能包含控制字符", code="invalid_git_emails")
+        parts = re.split(r"[\s,;]+", text)
+    emails: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        email = part.strip()
+        if not email:
+            continue
+        lowered = email.lower()
+        if len(email) > MAX_EMAIL_LENGTH:
+            raise ValidationError(
+                f"Git 提交邮箱过长（最多 {MAX_EMAIL_LENGTH} 字符）: {email[:64]}",
+                code="invalid_git_emails",
+            )
+        local = lowered.split("@", 1)[0]
+        if (
+            EMAIL_RE.fullmatch(lowered) is None
+            or local.startswith(".")
+            or local.endswith(".")
+            or ".." in local
+        ):
+            raise ValidationError(f"Git 提交邮箱格式无效: {email}", code="invalid_git_emails")
+        if lowered in seen:
+            continue
+        seen.add(lowered)
+        emails.append(lowered)
+        if len(emails) > MAX_GIT_EMAILS:
+            raise ValidationError(
+                f"Git 提交邮箱最多 {MAX_GIT_EMAILS} 个", code="invalid_git_emails"
+            )
+    return emails
+
+
+def user_profile_dict(user: User) -> dict[str, Any]:
+    return {
+        "id": user.id,
+        "name": user.name,
+        "type": user.type,
+        "role": user.role,
+        "github_username": str(user.github_username or ""),
+        "git_emails": _stored_git_emails(user.git_emails),
+    }
+
+
+async def get_user_profile(db: Database, user_id: str) -> dict[str, Any] | None:
+    async with db.session() as session:
+        user = await session.get(User, user_id)
+        if user is None:
+            return None
+        return user_profile_dict(user)
+
+
+async def update_user_profile(
+    db: Database,
+    user_id: str,
+    *,
+    github_username: str = "",
+    git_emails: str | list[str] | tuple[str, ...] | None = None,
+) -> dict[str, Any]:
+    """Update one account's owner-level basics (name unchanged)."""
+
+    user = await get_user(db, user_id)
+    username = validate_github_username(github_username)
+    emails = parse_git_emails(git_emails)
+    stamp = iso(utcnow()) or ""
+    async with db.write_lock, db.session() as session:
+        await session.execute(
+            update(User)
+            .where(User.id == user.id)
+            .values(
+                github_username=username,
+                git_emails=emails,
+                updated_at=stamp,
+            )
+        )
+        await session.commit()
+    updated = await get_user(db, user.id)
+    return user_profile_dict(updated)
 
 
 def auth_user(user: User) -> AuthUser:
@@ -235,6 +364,8 @@ async def create_user(
         status="active",
         created_by=creator.id if creator is not None else None,
         password_hash=password_hash,
+        github_username="",
+        git_emails=[],
         created_at=stamp,
         updated_at=stamp,
     )

@@ -385,7 +385,7 @@ async def _assert_current_legacy(config, owner_id: str) -> None:
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "15"
+            assert version.value == SCHEMA_VERSION == "16"
             for table in ("scripts", "tasks", "task_schedules", "runs"):
                 columns = {
                     row[1]
@@ -456,7 +456,7 @@ async def test_migrates_v5_database_to_current_schema_without_users(config) -> N
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "15"
+            assert version.value == SCHEMA_VERSION == "16"
             owner_row = (
                 await session.execute(
                     text("SELECT id, type, role FROM users WHERE name='admin' LIMIT 1")
@@ -555,7 +555,7 @@ async def test_migrates_v8_database_and_creates_collab_tables(config) -> None:
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "15"
+            assert version.value == SCHEMA_VERSION == "16"
             for table in ("requests", "deliverables", "deliveries", "delivery_copies"):
                 name = await session.scalar(
                     text("SELECT name FROM sqlite_master WHERE type='table' AND name=:name"),
@@ -571,5 +571,85 @@ async def test_migrates_v8_database_and_creates_collab_tables(config) -> None:
             ).first()
             assert row is not None
             assert tuple(row) == ("旧数据", "old content")
+    finally:
+        await migrated.close()
+
+
+async def test_migrates_v15_database_adds_profile_columns_without_losing_users(config) -> None:
+    from task_center.services import auth
+
+    database = await Database.open(config)
+    try:
+        admin = await auth.create_user(database, name="admin", password="pw-admin", admin=True)
+        await auth.update_user_profile(
+            database, admin["id"], github_username="octocat", git_emails="a@example.com"
+        )
+    finally:
+        await database.close()
+
+    # Simulate a v15 schema: rebuild users without the v16 profile columns.
+    conn = sqlite3.connect(str(config.database_path))
+    try:
+        conn.execute("PRAGMA foreign_keys=OFF")
+        conn.execute(
+            """
+            CREATE TABLE users_v15 (
+                id VARCHAR(40) NOT NULL,
+                name VARCHAR(128) COLLATE NOCASE NOT NULL,
+                type VARCHAR(16) NOT NULL,
+                role VARCHAR(16) NOT NULL,
+                status VARCHAR(16) NOT NULL,
+                created_by VARCHAR(40),
+                password_hash TEXT,
+                created_at VARCHAR(40) NOT NULL,
+                updated_at VARCHAR(40) NOT NULL,
+                PRIMARY KEY (id),
+                UNIQUE (name),
+                FOREIGN KEY(created_by) REFERENCES users (id) ON DELETE SET NULL
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO users_v15 (id, name, type, role, status, created_by, password_hash, "
+            "created_at, updated_at) SELECT id, name, type, role, status, created_by, "
+            "password_hash, created_at, updated_at FROM users"
+        )
+        conn.execute("DROP TABLE users")
+        conn.execute("ALTER TABLE users_v15 RENAME TO users")
+        conn.execute("UPDATE schema_meta SET value='15' WHERE key='schema_version'")
+        conn.commit()
+    finally:
+        conn.close()
+
+    migrated = await Database.open(config)
+    try:
+        async with migrated.session() as session:
+            version = await session.get(SchemaMeta, "schema_version")
+            assert version is not None
+            assert version.value == SCHEMA_VERSION == "16"
+            columns = {
+                row[1] for row in (await session.execute(text("PRAGMA table_info(users)"))).all()
+            }
+            assert {"github_username", "git_emails"} <= columns
+            row = (
+                await session.execute(
+                    text("SELECT id, name, github_username, git_emails FROM users LIMIT 1")
+                )
+            ).first()
+            assert row is not None
+            assert str(row[1]) == "admin"
+            assert str(row[2]) == ""
+            assert str(row[3]) in {"[]", ""}
+        admin = await auth.get_user_by_name(migrated, "admin")
+        assert admin is not None and admin.password_hash is not None
+        profile = await auth.get_user_profile(migrated, admin.id)
+        assert profile is not None
+        assert profile["github_username"] == ""
+        assert profile["git_emails"] == []
+        updated = await auth.update_user_profile(
+            migrated, admin.id, github_username="octocat", git_emails=["octo@example.com"]
+        )
+        assert updated["github_username"] == "octocat"
+        assert updated["git_emails"] == ["octo@example.com"]
     finally:
         await migrated.close()

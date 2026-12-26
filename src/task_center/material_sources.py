@@ -55,6 +55,8 @@ TAG_LABELS = {
     "capture": "捕获",
     "supplement": "对话补充",
     "metrics": "周指标",
+    "dev": "开发",
+    "github": "GitHub",
     "other": "其他",
 }
 
@@ -178,7 +180,20 @@ async def collect_material_sources(
             LOGGER.warning("Material source missing MaterialSpec; skipping")
             continue
         try:
-            items = await provider.collect(query)
+            collector = getattr(provider, "collect_with_notes", None)
+            if callable(collector):
+                collected = await collector(query)
+                if isinstance(collected, tuple) and len(collected) == 2:
+                    raw_items, source_notes = collected
+                    items = raw_items
+                    for note in source_notes or []:
+                        text = str(note or "").strip()
+                        if text:
+                            notes.append(text)
+                else:
+                    items = collected
+            else:
+                items = await provider.collect(query)
         except Exception:
             LOGGER.warning("Material source %s failed; skipping", spec.id, exc_info=True)
             notes.append(f"数据源 {spec.title} 读取失败，已跳过")

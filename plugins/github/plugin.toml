@@ -1,0 +1,41 @@
+# 个人/集成内置插件：GitHub 数据源（默认禁用，需显式启用）。
+# 贡献 material source `github`：按复盘周期查询配置仓库的 commits / issues / PRs，
+# 按当前复盘空间 owner 的 GitHub 用户名 / Git 提交邮箱归属“我的开发”，
+# 并为周计划卡片中的 #编号 / 仓库别名引用提供真实状态材料。
+# 仅支持 GitHub 仓库（owner/repo），不支持 Projects 看板；token 只从环境变量读取，
+# 不保存/显示 token 明文。禁用/卸载后 material source 自动注销，核心与其他数据源仍正常。
+# 进程内插件是受信任代码；capabilities 仅用于展示/审计，不是沙箱。
+[plugin]
+id = "github"
+name = "GitHub 数据源"
+version = "0.1.0"
+api_version = "1"
+description = "周期内 GitHub 仓库 commits/issues/PRs 材料与卡片 #编号 自动关联（个人集成插件，默认禁用）"
+entrypoint = "plugin.py:Plugin"
+enabled = false
+requires = []
+provides = ["material_source:github"]
+consumes = []
+conflicts_with = []
+
+[plugin.capabilities]
+storage = false
+ui = false
+ai = false
+
+[plugin.contributions]
+material_sources = ["github"]
+
+[plugin.config_schema.projects]
+label = "关注仓库"
+type = "text"
+default = ""
+placeholder = "owner/repo\n别名 = owner/repo"
+help = "每行一个 GitHub 仓库 owner/repo；可选别名映射，例如 LikeWater = liuliqiu/LikeWater。仅支持仓库，不支持 Projects 看板。"
+
+[plugin.config_schema.token_env]
+label = "GitHub Token 环境变量名"
+type = "string"
+default = "TASK_CENTER_GITHUB_TOKEN"
+placeholder = "TASK_CENTER_GITHUB_TOKEN"
+help = "只填写保存 GitHub token 的环境变量名（默认 TASK_CENTER_GITHUB_TOKEN）；不保存也不显示 token 明文。"
