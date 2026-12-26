@@ -39,7 +39,7 @@ async def _save_week(database, actor, label: str, text: str) -> dict:
 
 async def test_week_to_month_default_cross_month_assignment(database) -> None:
     admin, _bob = await _actors(database)
-    # 2026-W49 spans 2026-11-30 (Mon) .. 2026-12-06 (Sun): 4 days in Nov, 3 in Dec.
+    # 2026-W49 spans 2026-11-30 (Mon) .. 2026-12-06 (Sun): 1 day in Nov, 6 in Dec.
     week = await periods.ensure_period(database, "week", "2026-W49", actor=admin)
     assert (week["start_date"], week["end_date"]) == ("2026-11-30", "2026-12-06")
     nov = await periods.ensure_period(database, "month", "2026-11", actor=admin)
@@ -49,17 +49,19 @@ async def test_week_to_month_default_cross_month_assignment(database) -> None:
     dec_plan = await rollup.rollup_plan(database, dec["id"], actor=admin)
     nov_weeks = {item["key"] for item in nov_plan["children"]}
     dec_weeks = {item["key"] for item in dec_plan["children"]}
-    # Default: week belongs to the month containing its Monday (November).
-    assert "2026-W49" in nov_weeks
-    assert "2026-W49" not in dec_weeks
+    # Default: week belongs to the month containing the majority of its days (December).
+    assert "2026-W49" in dec_weeks
+    assert "2026-W49" not in nov_weeks
     # Each week appears in exactly one parent month (no 50/50 split).
     assert nov_weeks.isdisjoint(dec_weeks)
-    # November owns every week whose Monday falls in November (W45..W49).
-    assert nov_weeks == {"2026-W45", "2026-W46", "2026-W47", "2026-W48", "2026-W49"}
-    assert dec_weeks == {"2026-W50", "2026-W51", "2026-W52", "2026-W53"}
+    # November owns W45..W48; December owns W49..W53 (5 weeks, majority rule).
+    assert nov_weeks == {"2026-W45", "2026-W46", "2026-W47", "2026-W48"}
+    assert dec_weeks == {"2026-W49", "2026-W50", "2026-W51", "2026-W52", "2026-W53"}
+    # Stored derived parent link follows the new default (2026-12).
+    assert week["parent_key"] == "2026-12"
 
-    # A cross-month week with 3 days in the Monday month and 4 in the next
-    # (e.g. 2026-12-28 Mon .. 2027-01-03 Sun) still defaults to Monday's month.
+    # A cross-month week with 4 days in the Monday month and 3 in the next
+    # (e.g. 2026-W53 Mon 2026-12-28 .. Sun 2027-01-03) also defaults to December.
     w53 = await periods.ensure_period(database, "week", "2026-W53", actor=admin)
     assert (w53["start_date"], w53["end_date"]) == ("2026-12-28", "2027-01-03")
     jan = await periods.ensure_period(database, "month", "2027-01", actor=admin)
@@ -68,42 +70,55 @@ async def test_week_to_month_default_cross_month_assignment(database) -> None:
     assert "2026-W53" in {item["key"] for item in dec_plan["children"]}
     assert "2026-W53" not in {item["key"] for item in jan_plan["children"]}
 
-    # Decision: move W49 to next month (December) and verify assignment only.
+    # Explicit decision: move W49 to the previous month (November); verify assignment only.
     before = await periods.get_period(database, week["id"], actor=admin)
     decision = await periods.set_boundary_decision(
         database,
         child_kind="week",
         child_key="2026-W49",
-        decision="next",
-        note="按大部分工作日归 12 月",
+        decision="prev",
+        note="按周一所在月归 11 月",
         actor=admin,
     )
-    assert decision["parent_key"] == "2026-12"
+    assert decision["parent_key"] == "2026-11"
     after = await periods.get_period(database, week["id"], actor=admin)
     assert (after.start_date, after.end_date) == (before.start_date, before.end_date)
     assert after.updated_at == before.updated_at
-
+    assert after.parent_key == "2026-11"
     nov_plan = await rollup.rollup_plan(database, nov["id"], actor=admin)
     dec_plan = await rollup.rollup_plan(database, dec["id"], actor=admin)
-    assert "2026-W49" not in {item["key"] for item in nov_plan["children"]}
-    assert "2026-W49" in {item["key"] for item in dec_plan["children"]}
-    w49 = next(item for item in dec_plan["children"] if item["key"] == "2026-W49")
+    assert "2026-W49" in {item["key"] for item in nov_plan["children"]}
+    assert "2026-W49" not in {item["key"] for item in dec_plan["children"]}
+    w49 = next(item for item in nov_plan["children"] if item["key"] == "2026-W49")
     assert w49["assignment"] == "decision"
 
-    # Changing the decision to prev moves it back to November; history is kept.
+    # Changing the decision to next moves it back to December; history is kept.
     updated = await periods.set_boundary_decision(
         database,
         child_kind="week",
         child_key="2026-W49",
-        decision="prev",
+        decision="next",
         actor=admin,
     )
-    assert updated["parent_key"] == "2026-11"
-    assert updated["history"] and updated["history"][0]["decision"] == "next"
-    nov_plan = await rollup.rollup_plan(database, nov["id"], actor=admin)
-    assert "2026-W49" in {item["key"] for item in nov_plan["children"]}
+    assert updated["parent_key"] == "2026-12"
+    assert updated["history"] and updated["history"][0]["decision"] == "prev"
+    dec_plan = await rollup.rollup_plan(database, dec["id"], actor=admin)
+    assert "2026-W49" in {item["key"] for item in dec_plan["children"]}
+    assert (await periods.get_period(database, week["id"], actor=admin)).parent_key == "2026-12"
 
-    # Deleting the decision resets to the default (Monday's month = November).
+    # Resetting the decision returns to the majority-month default (December).
+    assert (
+        await periods.delete_boundary_decision(
+            database, child_kind="week", child_key="2026-W49", actor=admin
+        )
+        is True
+    )
+    assert (await periods.get_period(database, week["id"], actor=admin)).parent_key == "2026-12"
+    dec_plan = await rollup.rollup_plan(database, dec["id"], actor=admin)
+    w49 = next(item for item in dec_plan["children"] if item["key"] == "2026-W49")
+    assert w49["assignment"] == "default"
+
+    # W53: explicit next moves it to January; reset restores December default.
     assert (
         await periods.delete_boundary_decision(
             database, child_kind="week", child_key="2026-W53", actor=admin
@@ -113,14 +128,21 @@ async def test_week_to_month_default_cross_month_assignment(database) -> None:
     await periods.set_boundary_decision(
         database, child_kind="week", child_key="2026-W53", decision="next", actor=admin
     )
+    jan_plan = await rollup.rollup_plan(database, jan["id"], actor=admin)
+    assert "2026-W53" in {item["key"] for item in jan_plan["children"]}
     reset = await periods.delete_boundary_decision(
         database, child_kind="week", child_key="2026-W53", actor=admin
     )
     assert reset is True
     dec_plan = await rollup.rollup_plan(database, dec["id"], actor=admin)
     assert "2026-W53" in {item["key"] for item in dec_plan["children"]}
+    jan_plan = await rollup.rollup_plan(database, jan["id"], actor=admin)
+    assert "2026-W53" not in {item["key"] for item in jan_plan["children"]}
 
     # Audit list only shows this owner's decisions.
+    await periods.set_boundary_decision(
+        database, child_kind="week", child_key="2026-W49", decision="prev", actor=admin
+    )
     listed = await periods.list_boundary_decisions(database, actor=admin)
     assert {item["child_key"] for item in listed} == {"2026-W49"}
     bob = await _actors(database)
@@ -138,15 +160,15 @@ async def test_rollup_coverage_summaries_only_gaps_and_staleness(database) -> No
     await review_chat.skip_period_review(database, w52["id"], actor=admin)
 
     plan = await rollup.rollup_plan(database, dec["id"], actor=admin)
-    # W49 belongs to November by default; December expects W50..W53 (4 weeks).
-    assert plan["expected_total"] == 4
+    # W49 belongs to December by majority default; December expects W49..W53 (5 weeks).
+    assert plan["expected_total"] == 5
     assert plan["existing_total"] == 3
     assert plan["summary_total"] == 1
     assert plan["coverage"]["denominator"] == 3
     assert plan["coverage"]["summarized"] == 1
     assert plan["coverage"]["ratio"] == pytest.approx(1 / 3)
     reasons = {gap["key"]: gap["reason"] for gap in plan["gaps"]}
-    assert "2026-W49" not in reasons
+    assert reasons["2026-W49"] == "missing_period"
     assert reasons["2026-W51"] == "missing_review"
     assert reasons["2026-W52"] == "skipped"
     assert reasons["2026-W53"] == "missing_period"
@@ -290,26 +312,27 @@ async def test_cross_month_4_3_and_3_4_weeks_and_five_week_month(database) -> No
     next_april = await periods.ensure_period(database, "month", "2027-04", actor=admin)
     march_plan = await rollup.rollup_plan(database, march["id"], actor=admin)
     next_april_plan = await rollup.rollup_plan(database, next_april["id"], actor=admin)
-    # Default = Monday's month (March).
-    assert "2027-W13" in {item["key"] for item in march_plan["children"]}
-    assert "2027-W13" not in {item["key"] for item in next_april_plan["children"]}
+    # Default = majority month (April).
+    assert "2027-W13" in {item["key"] for item in next_april_plan["children"]}
+    assert "2027-W13" not in {item["key"] for item in march_plan["children"]}
     await periods.set_boundary_decision(
-        database, child_kind="week", child_key="2027-W13", decision="next", actor=admin
+        database, child_kind="week", child_key="2027-W13", decision="prev", actor=admin
     )
     march_plan = await rollup.rollup_plan(database, march["id"], actor=admin)
     next_april_plan = await rollup.rollup_plan(database, next_april["id"], actor=admin)
-    assert "2027-W13" not in {item["key"] for item in march_plan["children"]}
-    assert "2027-W13" in {item["key"] for item in next_april_plan["children"]}
+    assert "2027-W13" in {item["key"] for item in march_plan["children"]}
+    assert "2027-W13" not in {item["key"] for item in next_april_plan["children"]}
 
-    # A month with 5 Monday-based weeks: 2026-03 owns W10..W14 (5 weeks).
+    # 2026-03 owns W10..W13 (4 weeks; W14 has only 2 days in March).
     march_2026 = await periods.ensure_period(database, "month", "2026-03", actor=admin)
     plan = await rollup.rollup_plan(database, march_2026["id"], actor=admin)
     keys = [item["key"] for item in plan["children"]]
-    assert keys == ["2026-W10", "2026-W11", "2026-W12", "2026-W13", "2026-W14"]
-    # A month with 4 Monday-based weeks: 2026-12 owns W50..W53.
+    assert keys == ["2026-W10", "2026-W11", "2026-W12", "2026-W13"]
+    # A 5-week month under the majority rule: 2026-12 owns W49..W53.
     dec = await periods.ensure_period(database, "month", "2026-12", actor=admin)
     plan = await rollup.rollup_plan(database, dec["id"], actor=admin)
     assert [item["key"] for item in plan["children"]] == [
+        "2026-W49",
         "2026-W50",
         "2026-W51",
         "2026-W52",

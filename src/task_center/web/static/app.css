@@ -201,7 +201,7 @@ textarea { resize: vertical; min-height: 90px; }
 .modal-head { display: flex; justify-content: space-between; align-items: center; padding: 13px 16px; border-bottom: 1px solid var(--border); }
 .modal-body { padding: 14px 16px; overflow: auto; }
 .modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border); }
-dialog.entry-dialog, dialog.week-dialog, dialog.accounts-dialog {
+dialog.entry-dialog, dialog.week-dialog, dialog.accounts-dialog, dialog.summary-dialog {
   width: min(560px, calc(100vw - 32px));
   max-width: none;
   max-height: none;
@@ -212,8 +212,9 @@ dialog.entry-dialog, dialog.week-dialog, dialog.accounts-dialog {
 }
 dialog.week-dialog { width: min(420px, calc(100vw - 32px)); }
 dialog.accounts-dialog { width: min(520px, calc(100vw - 32px)); }
-dialog.entry-dialog::backdrop, dialog.week-dialog::backdrop, dialog.accounts-dialog::backdrop { background: rgba(16, 24, 40, .45); }
-dialog.entry-dialog .modal, dialog.week-dialog .modal, dialog.accounts-dialog .modal { width: 100%; max-height: 86vh; }
+dialog.entry-dialog::backdrop, dialog.week-dialog::backdrop, dialog.accounts-dialog::backdrop, dialog.summary-dialog::backdrop { background: rgba(16, 24, 40, .45); }
+dialog.entry-dialog .modal, dialog.week-dialog .modal, dialog.accounts-dialog .modal, dialog.summary-dialog .modal { width: 100%; max-height: 88vh; }
+dialog.summary-dialog { width: min(860px, calc(100vw - 32px)); }
 .breadcrumb { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; font-size: 12px; }
 .fs-list { border: 1px solid var(--border); border-radius: 8px; max-height: 360px; overflow: auto; }
 .fs-entry { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid #f0f2f5; cursor: pointer; }

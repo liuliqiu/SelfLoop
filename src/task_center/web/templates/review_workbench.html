@@ -42,6 +42,33 @@
     {% endfor %}
     <a class="tab" href="{{ review_href }}">本周期复盘</a>
   </nav>
+  {% if boundary_switch %}
+  <div class="row" data-boundary-switch>
+    <span class="muted small">
+      跨月周归属：{{ boundary_switch.current_key }} 月
+      {% if boundary_switch.explicit %}（显式决定）{% else %}（默认：多数日期所在月）{% endif %}
+    </span>
+    {% if can_write %}
+    <form method="post" action="{{ boundary_switch.save_action }}" class="filter-bar" style="margin:0">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <label class="muted small">归属月份
+        <select name="month" aria-label="跨月周归属月份">
+          {% for option in boundary_switch.options %}
+          <option value="{{ option.key }}" {{ 'selected' if option.selected else '' }}>{{ option.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="btn small primary" type="submit">保存归属</button>
+    </form>
+    {% if boundary_switch.explicit %}
+    <form method="post" action="{{ boundary_switch.reset_action }}">
+      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+      <button class="btn small ghost" type="submit">恢复默认</button>
+    </form>
+    {% endif %}
+    {% endif %}
+  </div>
+  {% endif %}
   <p class="muted small" data-philosophy-readonly>本次复盘理念（只读）：{% for item in philosophy %}{{ item.title }}{{ ' / ' if not loop.last else '' }}{% endfor %}</p>
 </section>
 
@@ -100,7 +127,10 @@
     <div class="panel-head">
       <div>
         <h2>静态总结</h2>
-        <span class="muted small">该周期已有静态总结，复盘已结束，不再进入复盘过程；可编辑 Markdown 做微小调整</span>
+        <span class="muted small">该周期已有静态总结，复盘已结束；编辑与修改历史请到总结页操作</span>
+      </div>
+      <div class="row">
+        <a class="btn small primary" href="{{ summary_href }}" data-open-summary-page>编辑总结</a>
       </div>
     </div>
     {% if summary_html %}
@@ -112,30 +142,6 @@
       <summary>查看 Markdown 源文</summary>
       <pre class="code-block" data-summary-source>{{ summary_markdown }}</pre>
     </details>
-    {% if can_write %}
-    <details class="review-summary-edit" open>
-      <summary>编辑总结 Markdown</summary>
-      <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/summary/edit{{ owner_query }}" class="stack" data-summary-edit-form>
-        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <textarea name="markdown" rows="14" data-summary-edit-markdown>{{ summary_markdown }}</textarea>
-        <input name="note" maxlength="200" placeholder="修改说明（可选）">
-        <div class="row"><button class="btn primary" type="submit">保存 Markdown 修改</button></div>
-      </form>
-    </details>
-    {% endif %}
-    <div class="review-summary-revisions" data-summary-revisions>
-      <h3>修改历史 <span class="muted small">{{ revisions|length }} 条</span></h3>
-      {% if revisions %}
-      {% for revision in revisions %}
-      <details class="review-summary-revision" data-summary-revision="{{ revision.id }}">
-        <summary>{{ revision.created_at[:19] }} · {{ revision.note or '无说明' }}</summary>
-        <pre class="code-block">{{ revision.markdown }}</pre>
-      </details>
-      {% endfor %}
-      {% else %}
-      <p class="muted small">暂无修改历史。</p>
-      {% endif %}
-    </div>
   </section>
   {% else %}
   <section class="panel review-workspace" id="review-conversation">

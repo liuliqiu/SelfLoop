@@ -117,13 +117,32 @@ async def breadcrumb_for(
     if kind not in periods.PERIOD_KINDS:
         raise ValidationError(f"无效周期类型: {kind!r}", code="invalid_period")
     start, _end = periods.key_bounds(kind, key)
-    specs: list[tuple[str, str]] = [(kind, key.strip())]
-    if kind == "week":
-        specs.append(("month", periods.month_key(start)))
-    if kind in ("week", "month"):
-        specs.append(("quarter", periods.quarter_key(start)))
-    if kind in ("week", "month", "quarter"):
-        specs.append(("year", periods.year_key(start)))
+    decisions = {
+        (item["child_kind"], item["child_key"]): item["decision"]
+        for item in await periods.list_boundary_decisions(db, actor=actor, owner_id=owner_id)
+    }
+    specs: list[tuple[str, str]] = []
+    current_kind = kind
+    current_key = key.strip()
+    seen: set[tuple[str, str]] = set()
+    while (current_kind, current_key) not in seen:
+        seen.add((current_kind, current_key))
+        specs.append((current_kind, current_key))
+        if current_kind == "year":
+            break
+        if current_kind not in periods.PARENT_KIND:
+            break
+        cur_start, cur_end = periods.key_bounds(current_kind, current_key)
+        parent_kind = periods.PARENT_KIND[current_kind]
+        parent_key = periods.resolve_rollup_parent_key(
+            current_kind,
+            cur_start,
+            cur_end,
+            decisions.get((current_kind, current_key)),
+        )
+        if parent_key is None:
+            break
+        current_kind, current_key = parent_kind, parent_key
     crumbs: list[dict[str, Any]] = []
     for index, (spec_kind, spec_key) in enumerate(specs):
         row = await periods.get_period_by_key(
@@ -139,7 +158,10 @@ async def breadcrumb_for(
                 "exists": row is not None,
             }
         )
-    multi_block = await existing_multi_year(db, owner_id=owner_id, day=start, actor=actor)
+    multi_day = start
+    if specs and specs[-1][0] == "year":
+        multi_day = periods.key_bounds("year", specs[-1][1])[0]
+    multi_block = await existing_multi_year(db, actor=actor, owner_id=owner_id, day=multi_day)
     if multi_block is not None:
         crumbs.append(
             {

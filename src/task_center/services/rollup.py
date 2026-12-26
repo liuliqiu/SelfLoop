@@ -3,7 +3,8 @@
 Rollup rules (ADR-003):
 
 * Assignment comes from ``BoundaryDecision`` when present, otherwise the
-  default (a cross-month ISO week belongs to the month containing its Monday).
+  default (a cross-month ISO week belongs to the month containing the
+  majority of its days).
   Decisions only affect assignment, never child period dates/data.
 * A child belongs to exactly one parent (no 50/50 splitting).
 * Coverage numerator = assigned children that have a saved static summary.
@@ -110,17 +111,10 @@ async def _decision_map(
 def _assigned_parent_key(
     child_kind: str, child_start: date, child_end: date, decision: str | None, parent_kind: str
 ) -> str:
-    if child_kind == "week":
-        if decision in periods.DECISIONS:
-            return periods.decision_parent_key("week", child_start, child_end, decision)
-        return periods.month_key(child_start)
-    if decision in periods.DECISIONS:
-        return periods.decision_parent_key(child_kind, child_start, child_end, decision)
-    if child_kind == "month":
-        return periods.quarter_key(child_start)
-    if child_kind == "quarter":
-        return periods.year_key(child_start)
-    raise ValidationError(f"{child_kind} 无法归属到 {parent_kind}", code="invalid_rollup")
+    resolved = periods.resolve_rollup_parent_key(child_kind, child_start, child_end, decision)
+    if resolved is None:
+        raise ValidationError(f"{child_kind} 无法归属到 {parent_kind}", code="invalid_rollup")
+    return resolved
 
 
 async def _resolve_children(

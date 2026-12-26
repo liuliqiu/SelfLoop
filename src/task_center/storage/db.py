@@ -7,6 +7,7 @@ import json
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -22,8 +23,9 @@ from task_center import __version__
 from task_center.config import Config
 from task_center.storage.models import Base, SchemaMeta
 from task_center.timeutil import now_iso
+from task_center.weekutil import majority_month
 
-SCHEMA_VERSION = "13"
+SCHEMA_VERSION = "14"
 
 _OWNED_TABLES = ("scripts", "tasks", "task_schedules", "runs")
 _REVIEW_OWNED_TABLES = ("planner_entries", "planner_summaries", "planner_meta", "links")
@@ -362,6 +364,69 @@ def _migrate_v13(conn: Any) -> None:
             ),
         )
     conn.exec_driver_sql("DROP TABLE _old_reviews")
+
+
+def _migrate_v14_parent_links(conn: Any) -> None:
+    """Recompute derived parent links for child periods (majority-month rule).
+
+    Existing rows created under the old "Monday's month" default are repaired
+    in place (e.g. 2026-W49 moves from 2026-11 to 2026-12).  Explicit boundary
+    decisions still win.  Child dates/content and timestamps are untouched.
+    """
+    if not _table_columns(conn, "periods"):
+        return
+    decision_rows = conn.exec_driver_sql(
+        "SELECT owner_id, child_kind, child_key, decision FROM boundary_decisions"
+    ).all()
+    decisions = {(str(row[0]), str(row[1]), str(row[2])): str(row[3]) for row in decision_rows}
+    period_rows = conn.exec_driver_sql(
+        "SELECT id, owner_id, kind, key, start_date, end_date, parent_kind, parent_key, "
+        "parent_id FROM periods"
+    ).all()
+    ids = {(str(row[1]), str(row[2]), str(row[3])): str(row[0]) for row in period_rows}
+    parent_kinds = {"week": "month", "month": "quarter", "quarter": "year"}
+    for row in period_rows:
+        kind = str(row[2])
+        parent_kind = parent_kinds.get(kind)
+        if parent_kind is None:
+            continue
+        owner_id = str(row[1])
+        key = str(row[3])
+        try:
+            start = date.fromisoformat(str(row[4]))
+            end = date.fromisoformat(str(row[5]))
+        except ValueError:
+            continue
+        decision = decisions.get((owner_id, kind, key))
+        if kind == "week":
+            if decision == "prev":
+                parent_key = f"{start.year}-{start.month:02d}"
+            elif decision == "next":
+                parent_key = f"{end.year}-{end.month:02d}"
+            else:
+                year, month = majority_month(start, end)
+                parent_key = f"{year}-{month:02d}"
+        elif kind == "month":
+            if decision == "prev":
+                anchor = start - timedelta(days=1)
+            elif decision == "next":
+                anchor = end + timedelta(days=1)
+            else:
+                anchor = start
+            parent_key = f"{anchor.year}-Q{(anchor.month - 1) // 3 + 1}"
+        else:
+            if decision == "prev":
+                parent_key = str(start.year - 1)
+            elif decision == "next":
+                parent_key = str(end.year + 1)
+            else:
+                parent_key = str(start.year)
+        parent_id = ids.get((owner_id, parent_kind, parent_key))
+        if row[6] != parent_kind or row[7] != parent_key or row[8] != parent_id:
+            conn.exec_driver_sql(
+                "UPDATE periods SET parent_kind = ?, parent_key = ?, parent_id = ? WHERE id = ?",
+                (parent_kind, parent_key, parent_id, str(row[0])),
+            )
 
 
 _REVIEW_DDL = {
@@ -876,6 +941,7 @@ class Database:
                 await conn.run_sync(_migrate_v8_review_ownership)
                 await conn.run_sync(_ensure_v12_columns)
                 await conn.run_sync(_migrate_v13)
+                await conn.run_sync(_migrate_v14_parent_links)
                 await conn.execute(
                     update(SchemaMeta)
                     .where(SchemaMeta.key == "schema_version")
@@ -886,18 +952,21 @@ class Database:
                     .where(SchemaMeta.key == "app_version")
                     .values(value=__version__)
                 )
-            elif version in {"4", "5", "6", "7", "8", "9", "10", "11", "12"}:
+            elif version in {"4", "5", "6", "7", "8", "9", "10", "11", "12", "13"}:
                 # v5 planner tables, v6 auth tables, v7 automation ownership,
                 # v8 review/link/uploads ownership, v9 collaboration tables,
                 # v10 period domain tables, v11 AI tool audit, v12 link click
                 # events + additive columns, v13 static summaries + dynamic
-                # review_processes/revisions. Tables are created by
+                # review_processes/revisions, v14 derived parent-link repair
+                # (majority-month default). Tables are created by
                 # metadata.create_all above; old tables/data are migrated by
-                # _migrate_v13; legacy planner_* rows remain untouched.
+                # _migrate_v13/_migrate_v14_parent_links; legacy planner_* rows
+                # remain untouched.
                 await conn.run_sync(_migrate_v7_ownership)
                 await conn.run_sync(_migrate_v8_review_ownership)
                 await conn.run_sync(_ensure_v12_columns)
                 await conn.run_sync(_migrate_v13)
+                await conn.run_sync(_migrate_v14_parent_links)
                 await conn.execute(
                     update(SchemaMeta)
                     .where(SchemaMeta.key == "schema_version")

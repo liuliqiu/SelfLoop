@@ -284,7 +284,7 @@ LIMIT :n;
 - 成功率的分子/分母使用 `status` 过滤，`skipped` 排除。
 - 每任务最近运行：`runs` 按 `(task_name, created_at DESC)` 取第一条；可接受子查询或窗口函数（SQLite 3.25+ 支持窗口函数）。
 
-## 6.6 周期复盘：动态过程 + 静态总结（schema v13，ADR-009）
+## 6.6 周期复盘：动态过程 + 静态总结（schema v13/v14，ADR-009）
 
 - `periods`：周期容器（week/month/quarter/year/multi_year），与 ADR-003 一致。
 - `reviews`（静态总结表，schema v13 重建）：每个周期至多一行，`markdown` 非空是唯一权威总结内容。存在静态总结即已确认，不再有 `status`/`confirmed_at` 列和 `draft/confirmed/skipped` 状态机；旧六字段列仅作历史兼容保留，新流程不据此推导总结。
@@ -294,11 +294,12 @@ LIMIT :n;
 - 父周期覆盖率分子 = 已有静态总结的子周期数；缺口：`missing_period` / `missing_review` / `skipped`；父周期 AI/规则上卷草稿写入父周期 `review_processes`，不自动覆盖静态总结。
 - 增量列 `planner_entries.source` 保留：下一步候选创建的周计划卡片记录来源（`type=review`、`review_id/kind/key`、`candidate_key/kind`、`section`、`text`），用于幂等去重。
 - schema v13 升级：v12 的 `confirmed` Review 保留为静态总结（`markdown` 为空时用旧字段/legacy 内容补全一次）；旧适配器产生的带 `ai_meta.legacy.legacy_content` 的 draft 提升为静态总结；其他 draft 状态迁入 `review_processes`；skipped 写入 `review_processes.skipped_at`。
+- schema v14 数据修复：跨月 ISO 周默认归属恢复为“多数日期所在月”（如 2026-W49 → 2026-12），按显式 `BoundaryDecision` 优先、否则多数月份默认，幂等重算已有 `periods.parent_kind/parent_key/parent_id` 派生字段；不修改周期起止日期、`updated_at` 或任何总结内容。显式决定保存/重置时同步更新派生字段。
 - 老数据迁移：`scripts/migrate_legacy_summaries.py`（核心 `services/period_migration.migrate_legacy_summaries`）把旧 `planner_summaries.content` 原样写入 `reviews.markdown` 静态总结，元数据保存到 `ai_meta.legacy`，不创建草稿/过程/状态；默认 dry-run，`--apply` 前 SQLite backup，幂等、冲突跳过、自定义区间跳过，可选 `--with-entries` 迁移旧周计划卡片到 `plan_items`。旧 `planner_summaries`/`/summaries` 保持不变。
 
 ## 7. 模式版本与迁移
 
-- `schema_meta.schema_version` 当前为 `13`（v0.1.0 为 1，后续版本逐级增量迁移；当前实现见 `storage/db.py` 的 `SCHEMA_VERSION` 与内联迁移 `_ensure_v12_columns` / `_migrate_v13`）。
+- `schema_meta.schema_version` 当前为 `14`（v0.1.0 为 1，后续版本逐级增量迁移；当前实现见 `storage/db.py` 的 `SCHEMA_VERSION` 与内联迁移 `_ensure_v12_columns` / `_migrate_v13` / `_migrate_v14_parent_links`）。
 - 空库：`metadata.create_all()` 建表，写入版本。
 - 已有库：读取版本；等于当前版本则继续；小于当前版本要求执行迁移；大于当前版本拒绝启动（提示升级程序）。
 - v0.x 阶段允许「破坏性 schema 变更 + 重置数据库」，但必须：

@@ -219,6 +219,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         if active_kind == "week" and selected_week not in {row["key"] for row in rows}:
             ws = parse_week_label(selected_week)
             we = ws + timedelta(days=6)
+            default_parent = periods.default_parent_key("week", ws, we)
             rows.append(
                 {
                     "id": "",
@@ -226,8 +227,8 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                     "key": selected_week,
                     "start_date": ws.isoformat(),
                     "end_date": we.isoformat(),
-                    "parent_kind": "month",
-                    "parent_key": selected_week[:4],
+                    "parent_kind": default_parent[0] if default_parent else "month",
+                    "parent_key": default_parent[1] if default_parent else None,
                     "status": "open",
                     "config": {},
                 }
@@ -700,6 +701,68 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             revisions = await reviews.list_summary_revisions(
                 state.database, str(summary["id"]), actor=actor, owner_id=target
             )
+        boundary_switch: dict[str, Any] | None = None
+        if kind == "week":
+            week_start_date, week_end_date = periods.key_bounds("week", str(period["key"]))
+            if (week_start_date.year, week_start_date.month) != (
+                week_end_date.year,
+                week_end_date.month,
+            ):
+                start_month_key = periods.month_key(week_start_date)
+                counts: dict[str, int] = {}
+                first_dates: dict[str, Any] = {}
+                last_dates: dict[str, Any] = {}
+                cursor = week_start_date
+                while cursor <= week_end_date:
+                    mk = periods.month_key(cursor)
+                    counts[mk] = counts.get(mk, 0) + 1
+                    first_dates.setdefault(mk, cursor)
+                    last_dates[mk] = cursor
+                    cursor += timedelta(days=1)
+                default_parent = periods.default_parent_key("week", week_start_date, week_end_date)
+                default_key = default_parent[1] if default_parent else start_month_key
+                decision_row = await periods.get_boundary_decision(
+                    state.database,
+                    child_kind="week",
+                    child_key=str(period["key"]),
+                    parent_kind="month",
+                    owner_id=target,
+                )
+                decision = decision_row.decision if decision_row is not None else None
+                current_key = (
+                    periods.resolve_rollup_parent_key(
+                        "week", week_start_date, week_end_date, decision
+                    )
+                    or default_key
+                )
+                options: list[dict[str, Any]] = []
+                for mk in sorted(counts):
+                    first_day = first_dates[mk].strftime("%m-%d")
+                    last_day = last_dates[mk].strftime("%m-%d")
+                    if mk == default_key:
+                        label = f"{mk} 月（默认，{first_day} ~ {last_day} 共 {counts[mk]} 天）"
+                    else:
+                        label = f"{mk} 月（{first_day} ~ {last_day} 共 {counts[mk]} 天）"
+                    options.append(
+                        {
+                            "key": mk,
+                            "decision": "prev" if mk == start_month_key else "next",
+                            "label": label,
+                            "selected": mk == current_key,
+                            "is_default": mk == default_key,
+                        }
+                    )
+                boundary_switch = {
+                    "options": options,
+                    "default_key": default_key,
+                    "current_key": current_key,
+                    "decision": decision,
+                    "explicit": decision is not None,
+                    "save_action": f"/periods/week/{quote(str(period['key']))}/boundary"
+                    + _owner_query(owner_id),
+                    "reset_action": f"/periods/week/{quote(str(period['key']))}/boundary/reset"
+                    + _owner_query(owner_id),
+                }
         active_view = "markdown" if view == "markdown" else "card"
         workbench = {
             "period": period,
@@ -724,6 +787,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             ),
             "rhythm": rhythm,
             "breadcrumb": breadcrumb,
+            "boundary_switch": boundary_switch,
             "can_write": can_write,
             "owner_id": owner_id,
             "owner_query": _owner_query(owner_id),
@@ -772,6 +836,15 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         suffix = "?" + urlencode(query) if query else ""
         return f"/periods/{quote(kind)}/{quote(key)}{suffix}"
 
+    def _summaries_url(kind: str, key: str, owner_id: str | None, **params: Any) -> str:
+        query: dict[str, Any] = {}
+        if owner_id:
+            query["owner_id"] = owner_id
+        query["kind"] = kind
+        query["key"] = key
+        query.update({name: value for name, value in params.items() if value not in (None, "")})
+        return "/periods/summaries?" + urlencode(query)
+
     def _redirect_to_review(
         kind: str, key: str, owner_id: str | None, **params: Any
     ) -> RedirectResponse:
@@ -789,40 +862,171 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         request: Request,
         kind: str | None = None,
         key: str | None = None,
+        period_ref: str | None = None,
         owner_id: str | None = None,
     ) -> Response:
         state = _state(request)
         actor = get_current_user(request)
         today = local_today(state.config)
         selected_kind = kind if kind in KINDS else "week"
-        selected_key = (key or "").strip() or (
-            week_label(week_start(today)) if selected_kind == "week" else ""
-        )
+        selected_key = (key or "").strip()
+        if period_ref and "|" in period_ref:
+            raw_kind, raw_key = period_ref.split("|", 1)
+            if raw_kind in KINDS:
+                selected_kind = raw_kind
+                selected_key = raw_key.strip()
+        if not selected_key and selected_kind == "week":
+            selected_key = week_label(week_start(today))
         acting, target, can_write = await period_actions.resolve_target(
             state.database, actor=actor, owner_id=owner_id
         )
+        all_periods = await periods.list_periods(state.database, actor=acting, owner_id=target)
+        review_map = {
+            item["period_id"]: item
+            for item in await reviews.list_reviews(state.database, actor=acting, owner_id=target)
+        }
+        process_map = await review_process.list_processes_for_periods(
+            state.database,
+            [str(item["id"]) for item in all_periods],
+            actor=acting,
+            owner_id=target,
+        )
+        if not selected_key and selected_kind != "week":
+            candidates = [row for row in all_periods if row["kind"] == selected_kind]
+            if candidates:
+                selected_key = str(candidates[-1]["key"])
+
+        def _status_for(period_id: str | None) -> tuple[str, str]:
+            if period_id and period_id in review_map:
+                return "saved", "已有总结"
+            process = process_map.get(period_id or "")
+            if process is not None and process.get("skipped_at"):
+                return "skipped", "已跳过"
+            if process is not None:
+                return "in_progress", "未确认草稿"
+            return "missing", "尚未保存总结"
+
+        option_rows: dict[str, list[dict[str, Any]]] = {item: [] for item in KINDS}
+        seen: set[tuple[str, str]] = set()
+        synthetic_keys: set[tuple[str, str]] = set()
+        for row in all_periods:
+            row_kind = str(row["kind"])
+            row_key = str(row["key"])
+            if row_kind not in option_rows:
+                continue
+            seen.add((row_kind, row_key))
+            status, status_label = _status_for(str(row.get("id") or ""))
+            option_rows[row_kind].append(
+                {
+                    "kind": row_kind,
+                    "key": row_key,
+                    "start_date": str(row.get("start_date") or ""),
+                    "end_date": str(row.get("end_date") or ""),
+                    "status": status,
+                    "status_label": status_label,
+                }
+            )
+
+        def _add_synthetic(option_kind: str, option_key: str) -> None:
+            if (option_kind, option_key) in seen:
+                return
+            try:
+                opt_start, opt_end = periods.key_bounds(option_kind, option_key)
+            except AppError:
+                return
+            seen.add((option_kind, option_key))
+            synthetic_keys.add((option_kind, option_key))
+            option_rows[option_kind].append(
+                {
+                    "kind": option_kind,
+                    "key": option_key,
+                    "start_date": opt_start.isoformat(),
+                    "end_date": opt_end.isoformat(),
+                    "status": "missing",
+                    "status_label": "尚未保存总结",
+                }
+            )
+
+        _add_synthetic("week", week_label(week_start(today)))
+        if selected_kind in option_rows:
+            _add_synthetic(selected_kind, selected_key)
+        period_groups: list[dict[str, Any]] = []
+        for option_kind in KINDS:
+            rows = sorted(
+                option_rows[option_kind],
+                key=lambda item: (str(item["start_date"]), str(item["key"])),
+                reverse=True,
+            )
+            if not rows:
+                continue
+            options: list[dict[str, Any]] = []
+            for item in rows:
+                options.append(
+                    {
+                        **item,
+                        "value": f"{item['kind']}|{item['key']}",
+                        "label": (
+                            f"{item['key']} · {item['start_date']} ~ {item['end_date']} · "
+                            f"{item['status_label']}"
+                        ),
+                        "selected": item["kind"] == selected_kind and item["key"] == selected_key,
+                    }
+                )
+            period_groups.append(
+                {
+                    "kind": option_kind,
+                    "label": period_home.kind_label(option_kind),
+                    "options": options,
+                }
+            )
+
         period: dict[str, Any] | None = None
         review: dict[str, Any] | None = None
         markdown = ""
         error = ""
         if selected_key:
-            try:
-                period, _target, _cw = await period_home.resolve_period_view(
-                    state.database,
-                    actor=acting,
-                    kind=selected_kind,
-                    key=selected_key,
-                    owner_id=owner_id,
-                    ensure=False,
-                )
-            except AppError as exc:
-                error = exc.message
-            if period is not None:
+            if (selected_kind, selected_key) in synthetic_keys:
+                try:
+                    syn_start, syn_end = periods.key_bounds(selected_kind, selected_key)
+                    period = {
+                        "id": "",
+                        "owner_id": target,
+                        "actor_id": acting.id,
+                        "kind": selected_kind,
+                        "key": selected_key,
+                        "start_date": syn_start.isoformat(),
+                        "end_date": syn_end.isoformat(),
+                        "parent_kind": None,
+                        "parent_key": None,
+                        "parent_id": None,
+                        "status": "open",
+                        "config": {},
+                    }
+                except AppError as exc:
+                    error = exc.message
+            else:
+                try:
+                    period, _target, _cw = await period_home.resolve_period_view(
+                        state.database,
+                        actor=acting,
+                        kind=selected_kind,
+                        key=selected_key,
+                        owner_id=owner_id,
+                        ensure=False,
+                    )
+                except AppError as exc:
+                    error = exc.message
+            if period is not None and str(period.get("id") or ""):
                 review = await reviews.get_review_for_period(
                     state.database, str(period["id"]), actor=acting, owner_id=target
                 )
                 if review is not None:
                     markdown = review_chat.effective_review_markdown(review)
+        revisions: list[dict[str, Any]] = []
+        if review is not None:
+            revisions = await reviews.list_summary_revisions(
+                state.database, str(review["id"]), actor=acting, owner_id=target
+            )
         markdown_html = ""
         if markdown:
             from task_center.markdown import render_markdown
@@ -840,11 +1044,27 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             if period is not None
             else []
         )
+        query_error = request.query_params.get("error", "")
+        if not error and query_error:
+            error = query_error
+        notice = request.query_params.get("notice", "")
+        if request.query_params.get("summary_edited"):
+            notice = "已更新总结 Markdown，旧版本已记入修改历史"
+        summary_edit_action = ""
+        if period is not None and review is not None:
+            summary_edit_action = (
+                f"/periods/{quote(str(period['kind']))}/{quote(str(period['key']))}/summary/edit"
+                + _owner_query(owner_id)
+            )
         context = {
             "period": period,
             "review": review,
             "markdown": markdown,
             "markdown_html": markdown_html,
+            "revisions": revisions,
+            "summary_edit_action": summary_edit_action,
+            "summary_edit_open": bool(query_error),
+            "period_groups": period_groups,
             "breadcrumb": crumbs,
             "selected_kind": selected_kind,
             "selected_key": selected_key,
@@ -866,7 +1086,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             ),
             "legacy_summaries_href": "/summaries",
             "error": error,
-            "notice": request.query_params.get("notice", ""),
+            "notice": notice,
         }
         return templates.TemplateResponse(
             request,
@@ -1205,8 +1425,84 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 owner_id=target,
             )
         except AppError as exc:
-            return _redirect_to_review(kind, key, owner_id, error=exc.message)
-        return _redirect_to_review(kind, key, owner_id, done="summary_edited")
+            return RedirectResponse(
+                _summaries_url(kind, key, owner_id, error=exc.message), status_code=303
+            )
+        return RedirectResponse(
+            _summaries_url(kind, key, owner_id, summary_edited=1), status_code=303
+        )
+
+    @router.post("/periods/week/{key}/boundary")
+    async def period_week_boundary(request: Request, key: str) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        form = await request.form()
+        month = _form_text(form, "month").strip()
+        decision = _form_text(form, "decision").strip()
+        note = _form_text(form, "note").strip()
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            period, target, _can_write = await period_home.resolve_period_view(
+                state.database, actor=actor, kind="week", key=key, owner_id=owner_id
+            )
+            week_start_date, week_end_date = periods.key_bounds("week", str(period["key"]))
+            start_month_key = periods.month_key(week_start_date)
+            end_month_key = periods.month_key(week_end_date)
+            if month:
+                if month == start_month_key:
+                    decision = "prev"
+                elif month == end_month_key:
+                    decision = "next"
+                else:
+                    raise ValidationError(
+                        "归属月份必须是本周覆盖的两个月份之一", code="invalid_boundary_decision"
+                    )
+            if decision not in periods.DECISIONS:
+                raise ValidationError(
+                    "归属决定必须为 prev 或 next", code="invalid_boundary_decision"
+                )
+            saved = await periods.set_boundary_decision(
+                state.database,
+                child_kind="week",
+                child_key=str(period["key"]),
+                decision=decision,
+                note=note,
+                actor=actor,
+                owner_id=target,
+            )
+        except AppError as exc:
+            return _redirect_to_review("week", key, owner_id, error=exc.message)
+        return _redirect_to_review(
+            "week", key, owner_id, notice=f"已更新跨月周归属：{saved['parent_key']} 月"
+        )
+
+    @router.post("/periods/week/{key}/boundary/reset")
+    async def period_week_boundary_reset(request: Request, key: str) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            period, target, _can_write = await period_home.resolve_period_view(
+                state.database, actor=actor, kind="week", key=key, owner_id=owner_id
+            )
+            await periods.delete_boundary_decision(
+                state.database,
+                child_kind="week",
+                child_key=str(period["key"]),
+                parent_kind="month",
+                actor=actor,
+                owner_id=target,
+            )
+            week_start_date, week_end_date = periods.key_bounds("week", str(period["key"]))
+            default_parent = periods.default_parent_key("week", week_start_date, week_end_date)
+            default_key = default_parent[1] if default_parent else ""
+        except AppError as exc:
+            return _redirect_to_review("week", key, owner_id, error=exc.message)
+        return _redirect_to_review(
+            "week", key, owner_id, notice=f"已恢复默认归属：{default_key} 月"
+        )
 
     @router.post("/periods/{kind}/{key}/prepare")
     async def period_prepare(request: Request, kind: str, key: str) -> Response:
