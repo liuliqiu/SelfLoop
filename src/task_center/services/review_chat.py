@@ -29,6 +29,7 @@ from task_center.services import (
     access,
     periods,
     planner,
+    review_gaps,
     review_materials,
     review_process,
     reviews,
@@ -502,27 +503,7 @@ def _apply_next_and_strengthen(
 def _normalize_gaps(
     previous: dict[str, Any], ai_gaps: list[dict[str, Any]] | None
 ) -> list[dict[str, Any]]:
-    resolutions: dict[str, str] = {}
-    for gap in previous.get("gaps") or []:
-        if isinstance(gap, dict) and gap.get("question") and gap.get("resolution"):
-            resolutions[str(gap["question"])] = str(gap["resolution"])
-    gaps: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    for gap in ai_gaps or []:
-        if not isinstance(gap, dict):
-            continue
-        question = str(gap.get("question") or "").strip()
-        if not question or question in seen:
-            continue
-        seen.add(question)
-        gaps.append(
-            {
-                "question": question,
-                "sources": [str(item) for item in (gap.get("sources") or []) if str(item)],
-                "resolution": resolutions.get(question, ""),
-            }
-        )
-    return gaps
+    return review_gaps.normalize_gaps(ai_gaps, previous=previous)
 
 
 def _supplement_source_id(supplement: dict[str, Any]) -> str:
@@ -622,6 +603,16 @@ def _materials_text(materials: dict[str, Any]) -> str:
                 f"- [{gap.get('kind')} {gap.get('key')}] {gap.get('reason_label', '')} "
                 f"({gap.get('href', '')})"
             )
+    coverage_notes = materials.get("coverage_notes") or []
+    if coverage_notes:
+        lines.append("### 材料覆盖提示（不是用户问题）")
+        for note in coverage_notes:
+            if isinstance(note, dict):
+                lines.append(
+                    f"- 覆盖提示：{note.get('label') or note.get('title') or '外部数据源缺失'}"
+                )
+            else:
+                lines.append(f"- 覆盖提示：{note}")
     if not lines:
         return "(本周没有可用材料)"
     return "\n".join(lines)
@@ -801,39 +792,7 @@ def _rule_draft(
             "sources": [],
         }
     )
-    gaps: list[dict[str, Any]] = []
-    if materials.get("total", 0) == 0:
-        gaps.append(
-            {
-                "question": "当前周期还没有可用材料，能补充具体做了什么、产出了什么吗？",
-                "sources": [],
-            }
-        )
-    has_intent = any(
-        "意图" in str(item.get("title") or "")
-        or "intent" in [str(tag) for tag in (item.get("tags") or [])]
-        for item in context_items
-    )
-    if not has_intent:
-        gaps.append(
-            {
-                "question": "本周期你最想推进什么（本周期意图）？如果没有，也可以直接跳过。",
-                "sources": [],
-            }
-        )
-    has_next_focus = bool(next_steps or strengthen) or any(
-        str(section.get("title")) in ("下周期重点", "下一步", "下一周期重点")
-        and str(section.get("content") or "").strip()
-        for section in (previous.get("sections") or [])
-        if isinstance(section, dict)
-    )
-    if not has_next_focus:
-        gaps.append(
-            {
-                "question": "下一周期（下周）的重点/意图是什么？",
-                "sources": [],
-            }
-        )
+    gaps = review_gaps.rule_gaps(materials, previous)
     summary_text = str(materials.get("summary_text") or "").strip()
     if first_turn:
         reply = summary_text or "本周材料汇总：当前没有可用材料。"
@@ -1066,6 +1025,28 @@ async def _invoke_update(
     }
 
 
+async def _collect_process_materials(
+    db: Database,
+    *,
+    owner_id: str,
+    period: dict[str, Any],
+    config: Config | None,
+    state: dict[str, Any],
+    actor: AuthUser,
+) -> dict[str, Any]:
+    return await review_materials.collect_materials(
+        db,
+        owner_id=owner_id,
+        period=period,
+        config=config,
+        extras=[item for item in (state.get("supplements") or []) if isinstance(item, dict)],
+        actor=actor,
+        overrides={
+            str(key): str(value) for key, value in (state.get("material_links") or {}).items()
+        },
+    )
+
+
 async def _period_dict(
     db: Database, period_id: str, *, actor: AuthUser, owner_id: str
 ) -> dict[str, Any]:
@@ -1101,30 +1082,30 @@ async def start_or_resume(
         raise ValidationError("该周期复盘已跳过，请先取消跳过", code="review_skipped")
     state = chat_state(process)
     if process is not None and state is not None and isinstance(state.get("draft"), dict):
+        materials = None
+        changed = False
         if is_legacy_review_state(state):
-            materials = await review_materials.collect_materials(
-                db,
-                owner_id=target,
-                period=period,
-                config=config,
-                extras=[
-                    item for item in (state.get("supplements") or []) if isinstance(item, dict)
-                ],
-                actor=acting,
-                overrides={
-                    str(key): str(value)
-                    for key, value in (state.get("material_links") or {}).items()
-                },
+            materials = await _collect_process_materials(
+                db, owner_id=target, period=period, config=config, state=state, actor=acting
             )
             if migrate_legacy_process_state(state, str(materials.get("summary_text") or "")):
-                process = await _save_state(
-                    db,
-                    process_id=str(process["id"]),
-                    state=state,
-                    actor=acting,
-                    owner_id=target,
+                changed = True
+        if review_gaps.legacy_gaps_need_cleanup(state):
+            if materials is None:
+                materials = await _collect_process_materials(
+                    db, owner_id=target, period=period, config=config, state=state, actor=acting
                 )
-                state = chat_state(process) or state
+            if review_gaps.cleanup_legacy_gaps(state, materials):
+                changed = True
+        if changed:
+            process = await _save_state(
+                db,
+                process_id=str(process["id"]),
+                state=state,
+                actor=acting,
+                owner_id=target,
+            )
+            state = chat_state(process) or state
         return {"process": process, "state": state, "started": False, "summary": None}
     philosophy = read_philosophy(config)
     state = state or _initial_state(philosophy)
@@ -1419,6 +1400,10 @@ async def resolve_gap(
     if index < 0 or index >= len(gaps):
         raise ValidationError("缺口不存在", code="invalid_review_gap")
     gap = gaps[index]
+    if not isinstance(gap, dict):
+        raise ValidationError("缺口不存在", code="invalid_review_gap")
+    if str(gap.get("kind") or "") == "coverage":
+        raise ValidationError("材料覆盖提示不需要处理", code="invalid_review_gap")
     gap["resolution"] = action
     if action == "next_cycle":
         strengthen = _dedupe([*(draft.get("strengthen") or []), str(gap.get("question") or "")])
@@ -1559,6 +1544,7 @@ async def save_process_as_summary(
     if process.get("skipped_at"):
         raise ValidationError("该周期复盘已跳过", code="review_skipped")
     migrate_legacy_process_state(state)
+    review_gaps.cleanup_legacy_gaps(state)
     draft = _as_draft(state.get("draft")) or {}
     markdown = render_draft_markdown(draft)
     if not markdown.strip():
@@ -1964,6 +1950,8 @@ async def build_review_view(
     state = copy.deepcopy(raw_state) if raw_state is not None else None
     if state is not None and is_legacy_review_state(state):
         migrate_legacy_process_state(state, str(materials.get("summary_text") or ""))
+    if state is not None:
+        review_gaps.cleanup_legacy_gaps(state, materials)
     philosophy = (
         normalize_philosophy(state.get("philosophy"))
         if state is not None

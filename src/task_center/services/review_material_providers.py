@@ -62,6 +62,25 @@ def _local_window(start: date, end: date, tz: ZoneInfo) -> tuple[datetime, datet
     return begin, finish
 
 
+def _local_stamp(stamp: str | None, tz: ZoneInfo) -> str:
+    """Format a stored UTC timestamp in the configured display timezone."""
+
+    if not stamp:
+        return ""
+    text = str(stamp).strip()
+    if not text:
+        return ""
+    if len(text) == 10:
+        return text
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text[:19]
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=ZoneInfo("UTC"))
+    return parsed.astimezone(tz).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _excerpt(text: str, limit: int = 220) -> str:
     cleaned = " ".join(str(text or "").split())
     if len(cleaned) <= limit:
@@ -135,6 +154,7 @@ class CardsMaterialProvider:
                     metadata={
                         "entry_date": entry.get("entry_date"),
                         "edit_href": f"/planner/entries/{quote(str(entry['id']))}/edit",
+                        "garmin_run": "<!-- garmin:run -->" in content,
                     },
                 )
             )
@@ -180,7 +200,9 @@ class CapturesMaterialProvider:
             items.append(
                 MaterialItem(
                     source_id=f"cap_{row['id']}",
-                    time=str(row.get("occurred_at") or row.get("created_at") or "")[:19],
+                    time=_local_stamp(
+                        str(row.get("occurred_at") or row.get("created_at") or ""), tz
+                    ),
                     source=f"捕获 · {row.get('source') or 'manual'}",
                     title=title or _excerpt(body or link or str(row["id"]), 80),
                     summary=_excerpt(body or link or title, 220),
@@ -235,7 +257,7 @@ class FilesMaterialProvider:
             items.append(
                 MaterialItem(
                     source_id=f"file_{item.get('name')}",
-                    time=str(item.get("mtime") or "")[:19],
+                    time=_local_stamp(str(item.get("mtime") or ""), tz),
                     source="文件",
                     title=str(item.get("title") or item.get("name") or ""),
                     summary=f"{relative} · {item.get('size')} bytes",
@@ -247,6 +269,56 @@ class FilesMaterialProvider:
                 )
             )
         return items
+
+
+_RUN_STDERR_COUNT_RE = re.compile(
+    r"[，,；;]?\s*(?:错误输出|标准错误|stderr)\s*[:：]?\s*\d+\s*行", re.IGNORECASE
+)
+_RUN_OUTPUT_LINES_RE = re.compile(r"输出\s*(\d+)\s*行")
+_FAILED_RUN_STATUSES = {"failed", "timed_out", "cancelled", "interrupted"}
+
+
+def _clean_run_summary(text: str) -> str:
+    """Drop ordinary successful-run stderr line-count noise (issue #37)."""
+
+    cleaned = _RUN_STDERR_COUNT_RE.sub("", str(text or ""))
+    cleaned = re.sub(r"[，,；;]\s*$", "", cleaned.strip())
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return cleaned.strip()
+
+
+def _run_output_available(item: dict[str, Any], summary_text: str) -> bool:
+    if item.get("summary") and isinstance(item.get("summary"), dict):
+        summary = item["summary"]
+        if summary.get("kind") == "rsync":
+            return True
+        metrics = summary.get("metrics") or {}
+        if isinstance(metrics, dict) and int(metrics.get("stdout_lines") or 0) > 0:
+            return True
+    lines = item.get("stdout_lines")
+    if isinstance(lines, int) and lines > 0:
+        return True
+    if isinstance(item.get("stdout_bytes"), int) and int(item.get("stdout_bytes") or 0) > 0:
+        return True
+    match = _RUN_OUTPUT_LINES_RE.search(summary_text)
+    if match:
+        return int(match.group(1)) > 0
+    if summary_text.startswith("执行失败") or summary_text.startswith("执行超时"):
+        return False
+    # Unknown legacy success runs without explicit output info are assumed normal;
+    # an explicit "输出 0 行" above still marks them as no-output.
+    return str(item.get("status") or "") == "success"
+
+
+def _run_group_key(item: dict[str, Any]) -> str:
+    return str(
+        item.get("task_id")
+        or item.get("script_id")
+        or item.get("task_name")
+        or item.get("script_name")
+        or item.get("id")
+        or "run"
+    )
 
 
 class RunsMaterialProvider:
@@ -264,24 +336,105 @@ class RunsMaterialProvider:
             return []
         tz = _tz(query)
         listing = await runs.list_runs(query.database, owner_ids=[query.owner_id], limit=200)
-        items: list[MaterialItem] = []
+        grouped: dict[str, list[dict[str, Any]]] = {}
         for item in listing.get("items") or []:
             day = _local_date(str(item.get("created_at") or ""), tz)
             if day is None or not (query.start_date <= day <= query.end_date):
                 continue
-            summary = str(item.get("summary_text") or item.get("command_preview") or "").strip()
+            grouped.setdefault(_run_group_key(item), []).append(item)
+        items: list[MaterialItem] = []
+        for group_key, group in grouped.items():
+            total = len(group)
+            success_count = sum(1 for run in group if str(run.get("status") or "") == "success")
+            failed_count = sum(
+                1 for run in group if str(run.get("status") or "") in _FAILED_RUN_STATUSES
+            )
+            cleaned_by_id: dict[str, str] = {}
+            no_output_count = 0
+            for run in group:
+                raw_summary = str(
+                    run.get("summary_text") or run.get("command_preview") or ""
+                ).strip()
+                cleaned = _clean_run_summary(raw_summary)
+                cleaned_by_id[str(run.get("id") or "")] = cleaned
+                if str(run.get("status") or "") == "success" and not _run_output_available(
+                    run, cleaned
+                ):
+                    no_output_count += 1
+            if success_count == total and no_output_count == 0:
+                headline = f"本周运行 {total} 次均成功，输出正常"
+            elif success_count == total:
+                headline = f"本周运行 {total} 次均成功，{no_output_count} 次无输出"
+            else:
+                parts = [f"本周运行 {total} 次", f"成功 {success_count} 次"]
+                if failed_count:
+                    parts.append(f"失败 {failed_count} 次")
+                if no_output_count:
+                    parts.append(f"无输出 {no_output_count} 次")
+                headline = "，".join(parts)
+            latest = group[0]
+            latest_id = str(latest.get("id") or "")
+            latest_clean = cleaned_by_id.get(latest_id) or _clean_run_summary(
+                str(latest.get("command_preview") or "")
+            )
+            summary_text = headline
+            if latest_clean and latest_clean != headline:
+                summary_text = f"{headline}；最新：{latest_clean}"
+            first = group[0]
+            task_id = str(first.get("task_id") or "")
+            script_id = str(first.get("script_id") or "")
+            if task_id:
+                href = f"/runs?task_id={quote(task_id)}"
+            elif script_id:
+                href = f"/runs?script_id={quote(script_id)}"
+            else:
+                href = f"/runs/{quote(latest_id)}"
+            href += _owner_query(query.owner_id)
+            detail_lines = [
+                f"本周共 {total} 次运行：成功 {success_count}，失败 {failed_count}，"
+                f"无输出 {no_output_count}"
+            ]
+            for run in group:
+                run_id = str(run.get("id") or "")
+                stamp = _local_stamp(str(run.get("created_at") or ""), tz)
+                detail_text = (
+                    cleaned_by_id.get(run_id) or str(run.get("command_preview") or "").strip()
+                )
+                detail_lines.append(
+                    f"- {stamp} · {run.get('status') or ''} · {run_id}：{detail_text}"
+                )
+            if total == 1:
+                source_id = f"run_{latest_id}"
+            else:
+                safe_key = re.sub(r"[^A-Za-z0-9_\-]+", "_", group_key).strip("_") or "group"
+                source_id = f"run_group_{safe_key}"
+            status = (
+                "success"
+                if success_count == total and failed_count == 0 and no_output_count == 0
+                else ("failed" if success_count == 0 and failed_count else "mixed")
+            )
             items.append(
                 MaterialItem(
-                    source_id=f"run_{item.get('id')}",
-                    time=str(item.get("created_at") or "")[:19],
-                    source=f"运行 · {item.get('status') or ''}".strip(),
-                    title=str(item.get("script_name") or item.get("id") or ""),
-                    summary=_excerpt(summary, 220),
-                    href=f"/runs/{quote(str(item.get('id')))}{_owner_query(query.owner_id)}",
-                    object_id=str(item.get("id")),
+                    source_id=source_id,
+                    time=_local_stamp(str(first.get("created_at") or ""), tz),
+                    source=f"运行 · {status}",
+                    title=str(first.get("task_name") or first.get("script_name") or group_key),
+                    summary=_excerpt(summary_text, 240),
+                    href=href,
+                    object_id=latest_id if total == 1 else group_key,
                     tags=("run",),
                     stage=STAGE_SELF_OUTPUT,
-                    detail=summary or str(item.get("command_preview") or ""),
+                    detail="\n".join(detail_lines),
+                    metadata={
+                        "run_ids": [str(run.get("id") or "") for run in group],
+                        "total": total,
+                        "success_count": success_count,
+                        "failed_count": failed_count,
+                        "no_output_count": no_output_count,
+                        "output_available": no_output_count == 0,
+                        "status": status,
+                        "latest_run_id": latest_id,
+                    },
                 )
             )
         return items
@@ -314,7 +467,7 @@ class LinksMaterialProvider:
             items.append(
                 MaterialItem(
                     source_id=f"link_{event['link_id']}_{event['id']}",
-                    time=str(event.get("clicked_at") or "")[:19],
+                    time=_local_stamp(str(event.get("clicked_at") or ""), tz),
                     source=f"链接 · {event.get('source') or 'link'}",
                     title=title,
                     summary=str(event.get("url") or ""),
@@ -339,12 +492,13 @@ class SupplementsMaterialProvider:
     )
 
     async def collect(self, query: MaterialQuery) -> list[MaterialItem]:
+        tz = _tz(query)
         items: list[MaterialItem] = []
         for extra in query.extras:
             items.append(
                 MaterialItem(
                     source_id=f"supp_{extra.get('id')}",
-                    time=str(extra.get("added_at") or "")[:19],
+                    time=_local_stamp(str(extra.get("added_at") or ""), tz),
                     source="对话补充",
                     title=str(extra.get("title") or "补充材料"),
                     summary=_excerpt(str(extra.get("text") or ""), 240),
@@ -488,6 +642,7 @@ class GarminHealthMaterialProvider:
         tags=("health", "sleep", "sport"),
         stage=STAGE_EXTERNAL_INPUT,
         order=70,
+        coverage_label="健康数据未抓取（Garmin）",
     )
 
     async def collect(self, query: MaterialQuery) -> list[MaterialItem]:
@@ -607,6 +762,15 @@ class GarminHealthMaterialProvider:
                 cleaned = line.lstrip("- ").strip()
                 if cleaned:
                     summary_parts.append(cleaned)
+            run_dates: list[str] = []
+            for key in ("activities", "runs"):
+                entries = run_payload.get(key)
+                if isinstance(entries, list):
+                    for entry in entries:
+                        if isinstance(entry, dict) and entry.get("date"):
+                            run_dates.append(str(entry["date"])[:10])
+                        elif isinstance(entry, str) and len(entry) >= 10:
+                            run_dates.append(entry[:10])
             items.append(
                 MaterialItem(
                     source_id="health_runs",
@@ -619,7 +783,12 @@ class GarminHealthMaterialProvider:
                     tags=("sport", "health"),
                     stage=STAGE_EXTERNAL_INPUT,
                     detail="\n".join(detail_lines),
-                    metadata={"runs": run_payload},
+                    metadata={
+                        "runs": run_payload,
+                        "explicit_kind": "garmin_run",
+                        "garmin_run": True,
+                        "run_dates": sorted(set(run_dates)),
+                    },
                 )
             )
         return items

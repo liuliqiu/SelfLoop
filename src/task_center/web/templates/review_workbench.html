@@ -81,13 +81,18 @@
         <span class="badge status-warn">{{ draft.gaps|length }} 个</span>
       </div>
       {% for gap in draft.gaps %}
-      <div class="gap-item" data-gap-index="{{ loop.index0 }}">
+      <div class="gap-item gap-kind-{{ gap.kind or 'decision' }}" data-gap-index="{{ loop.index0 }}" data-gap-kind="{{ gap.kind or 'decision' }}">
         <strong>{{ gap.question }}</strong>
+        {% if gap.kind == 'coverage' %}<span class="badge status-muted">材料覆盖</span>
+        {% elif gap.kind == 'intent' %}<span class="badge status-muted">意图确认</span>
+        {% elif gap.kind == 'decision' %}<span class="badge status-warn">需要决策</span>
+        {% elif gap.kind == 'contradiction' %}<span class="badge status-failed">矛盾/异常</span>{% endif %}
         {% if gap.resolution == 'now' %}<span class="badge status-warn">现在补充</span>
         {% elif gap.resolution == 'next_cycle' %}<span class="badge status-success">下周期加强</span>{% endif %}
-        {% if can_write and not gap.resolution %}
+        {% if gap.reason %}<div class="gap-reason muted small">{{ gap.reason }}</div>{% endif %}
+        {% if can_write and not gap.resolution and gap.kind != 'coverage' %}
         <div class="gap-item-actions">
-          <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/gaps/{{ loop.index0 }}{{ owner_query }}">
+          <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/gaps/{{ loop.index0 }}{{ owner_query }}" data-gap-now-form data-gap-index="{{ loop.index0 }}" data-gap-question="{{ gap.question }}">
             <input type="hidden" name="_csrf" value="{{ csrf_token }}">
             <input type="hidden" name="action" value="now">
             <button class="btn small primary" type="submit">现在补充</button>
@@ -174,8 +179,12 @@
             {% if card.materials %}
             <ul class="plain-list material-linked-list">
               {% for item in card.materials %}
-              <li>
-                <div><strong>{{ item.title }}</strong> <span class="muted small">{{ item.time }} · {{ item.source }}</span></div>
+              <li data-linked-by="{{ item.linked_by }}">
+                <div><strong>{{ item.title }}</strong> <span class="muted small">{{ item.time }} · {{ item.source }}</span>
+                  {% if item.linked_by == 'explicit' %}<span class="badge status-muted">显式关联</span>
+                  {% elif item.linked_by == 'manual' %}<span class="badge status-muted">手动关联</span>
+                  {% elif item.linked_by == 'auto' %}<span class="badge status-muted">自动关联</span>{% endif %}
+                </div>
                 <div class="small muted">{{ item.summary }}</div>
                 {% if item.href %}<div><a class="small" href="{{ item.href }}" target="_blank" rel="noreferrer">打开原对象</a></div>{% endif %}
                 {% if can_write and view_state == 'draft' %}
@@ -310,7 +319,7 @@
           <div class="review-message-head small muted">
             <strong>{{ '我' if msg.role == 'user' else 'AI' }}</strong>
             {% if msg.role != 'user' %}<span class="ai-badge">AI 生成</span>{% endif %}
-            {% if msg.created_at %}<span>{{ msg.created_at[:19] }}</span>{% endif %}
+            {% if msg.created_at %}<span>{{ msg.created_at|local }}</span>{% endif %}
           </div>
           <div class="review-message-body">{{ msg.content }}</div>
         </div>

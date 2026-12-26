@@ -570,6 +570,8 @@ dialog.summary-dialog { width: min(860px, calc(100vw - 32px)); }
 .gap-item { padding: 8px 0; border-top: 1px solid #f2e5cf; font-size: 12px; line-height: 1.5; }
 .gap-item:first-of-type { border-top: 0; padding-top: 2px; }
 .gap-item strong { display: block; font-size: 12px; margin-bottom: 2px; }
+.gap-kind-coverage { color: var(--muted); }
+.gap-reason { margin-top: 2px; }
 .gap-item-actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 .gap-item-actions form { margin: 0; }
 .material-group { border-top: 1px solid var(--border); padding-top: 8px; margin-top: 8px; }

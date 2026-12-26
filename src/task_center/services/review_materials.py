@@ -31,6 +31,7 @@ from task_center.material_sources import (
     MaterialQuery,
     MaterialSpec,
     collect_material_sources,
+    get_material_sources,
     stage_label,
     tag_label,
 )
@@ -121,6 +122,24 @@ def _tz(config: Config | None) -> ZoneInfo:
         return ZoneInfo("UTC")
 
 
+def _format_local_time(stamp: str, config: Config | None) -> str:
+    text = str(stamp or "").strip()
+    if not text:
+        return ""
+    if len(text) == 10:
+        return text
+    from datetime import datetime
+    from zoneinfo import ZoneInfo as _ZI
+
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text[:19]
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=_ZI("UTC"))
+    return parsed.astimezone(_tz(config)).strftime("%Y-%m-%d %H:%M:%S")
+
+
 def _excerpt(text: str, limit: int = 220) -> str:
     cleaned = " ".join(str(text or "").split())
     if len(cleaned) <= limit:
@@ -156,6 +175,10 @@ def _keyword_tokens(text: str) -> set[str]:
     for token in tokens:
         low = token.lower()
         if low in _STOP_WORDS:
+            continue
+        # Numeric tokens (19, 30, 12, 2026, ...) are never keywords: an output
+        # line count "19" must not match a card time "19:30" (issue #37).
+        if not re.search(r"[A-Za-z\u4e00-\u9fff]", low):
             continue
         if len(token) >= 2:
             cleaned.add(low)
@@ -197,6 +220,80 @@ def _same_day(item: dict[str, Any], card: dict[str, Any]) -> bool:
     return bool(item_day and card_day and item_day == card_day)
 
 
+_GH_ISSUE_URL_RE = re.compile(r"github\.com/[^/\s]+/[^/\s]+/issues/(\d+)", re.IGNORECASE)
+_GH_ISSUE_REF_RE = re.compile(
+    r"(?:^|[\s(（\[,，;；])#(\d{1,7})\b|(?:issue|issues)\s*#?(\d{1,7})\b", re.IGNORECASE
+)
+
+
+def _github_issue_refs(item: dict[str, Any]) -> set[str]:
+    meta = item.get("metadata") or {}
+    text = " ".join(
+        str(value or "")
+        for value in (
+            item.get("title"),
+            item.get("summary"),
+            item.get("detail"),
+            meta.get("url"),
+            meta.get("link"),
+            meta.get("issue_ref"),
+        )
+    )
+    refs = {str(match.group(1)) for match in _GH_ISSUE_URL_RE.finditer(text)}
+    for match in _GH_ISSUE_REF_RE.finditer(text):
+        ref = match.group(1) or match.group(2)
+        if ref:
+            refs.add(str(ref))
+    for ref in meta.get("github_issues") or []:
+        if str(ref).strip().lstrip("#"):
+            refs.add(str(ref).strip().lstrip("#"))
+    return refs
+
+
+def _garmin_run_dates(item: dict[str, Any]) -> set[str]:
+    meta = item.get("metadata") or {}
+    raw = meta.get("run_dates") or meta.get("dates") or []
+    if isinstance(raw, str):
+        raw = [raw]
+    return {str(value)[:10] for value in raw if str(value).strip()}
+
+
+def _topic_tags(item: dict[str, Any]) -> set[str]:
+    return {tag for tag in _content_tags(item) if tag not in GENERIC_TAGS}
+
+
+def _explicit_target(item: dict[str, Any], cards: list[dict[str, Any]]) -> str:
+    meta = item.get("metadata") or {}
+    explicit_card = str(meta.get("card_id") or "")
+    if explicit_card:
+        for card in cards:
+            if card.get("object_id") == explicit_card:
+                return str(card["source_id"])
+    # Garmin run write-back: the provider marks the health_runs material with
+    # run dates, and CardsMaterialProvider marks cards containing the machine
+    # block.  Matching date is an explicit source reference.
+    if meta.get("garmin_run") or str(meta.get("explicit_kind") or "") == "garmin_run":
+        run_dates = _garmin_run_dates(item)
+        matches = []
+        for card in cards:
+            card_meta = card.get("metadata") or {}
+            if not card_meta.get("garmin_run"):
+                continue
+            card_day = str(card_meta.get("entry_date") or card.get("time") or "")[:10]
+            if not run_dates or (card_day and card_day in run_dates):
+                matches.append(str(card["source_id"]))
+        if len(matches) == 1:
+            return matches[0]
+    # GitHub issue numbers are an explicit shared reference (e.g. capture link
+    # and card both mention issue #37).
+    issues = _github_issue_refs(item)
+    if issues:
+        matches = [str(card["source_id"]) for card in cards if issues & _github_issue_refs(card)]
+        if len(matches) == 1:
+            return matches[0]
+    return ""
+
+
 def _link_materials(
     items: list[dict[str, Any]],
     overrides: dict[str, str] | None = None,
@@ -223,29 +320,28 @@ def _link_materials(
                 target_id = override
                 item["linked_by"] = "manual"
         if not target_id:
-            explicit_card = str((item.get("metadata") or {}).get("card_id") or "")
-            for card in cards:
-                if explicit_card and card.get("object_id") == explicit_card:
-                    target_id = card["source_id"]
-                    item["linked_by"] = "explicit"
-                    break
+            explicit_target = _explicit_target(item, cards)
+            if explicit_target:
+                target_id = explicit_target
+                item["linked_by"] = "explicit"
         if not target_id and cards:
             best_score = 0
             best_ids: list[str] = []
             item_text = (
                 f"{item.get('title', '')} {item.get('summary', '')} {item.get('detail', '')}"
             )
-            item_tags = set(_content_tags(item))
+            item_tags = _topic_tags(item)
             for card in cards:
                 score = 0
                 card_text = (
                     f"{card.get('title', '')} {card.get('summary', '')} {card.get('detail', '')}"
                 )
                 score += _keyword_score(card_text, item_text)
-                card_tags = set(_content_tags(card))
+                card_tags = _topic_tags(card)
                 if item_tags & card_tags:
                     score += 3
-                if _same_day(item, card):
+                # Same-date is a weak tie-breaker only; it alone never links.
+                if _same_day(item, card) and score > 0:
                     score += 1
                 if score > best_score:
                     best_score = score
@@ -297,6 +393,17 @@ def material_summary_text(materials: dict[str, Any]) -> str:
     total = int(materials.get("total") or 0)
     if total == 0:
         lines = ["本周材料汇总：当前周期还没有可用材料。"]
+        empty_coverage = materials.get("coverage_notes") or []
+        if empty_coverage:
+            lines.append(
+                "- 覆盖提示："
+                + "；".join(
+                    str(note.get("label") or note.get("title") or "外部数据源缺失")
+                    if isinstance(note, dict)
+                    else str(note)
+                    for note in empty_coverage[:5]
+                )
+            )
         if materials.get("gaps"):
             lines.append(
                 "缺口："
@@ -352,8 +459,18 @@ def material_summary_text(materials: dict[str, Any]) -> str:
             )
         )
     else:
-        lines.append("- 周期上下文：未找到本周期意图，想先确认：本周期你最想推进什么？")
-    lines.append("- 复盘时也顺便确认：下一周期（下周）的重点/意图是什么？")
+        lines.append("- 周期上下文：未找到本周期意图。")
+    coverage_notes = materials.get("coverage_notes") or []
+    if coverage_notes:
+        lines.append(
+            "- 覆盖提示："
+            + "；".join(
+                str(note.get("label") or note.get("title") or "外部数据源缺失")
+                if isinstance(note, dict)
+                else str(note)
+                for note in coverage_notes[:5]
+            )
+        )
     if materials.get("gaps"):
         lines.append(
             "- 缺口："
@@ -415,6 +532,23 @@ async def _collect_from_sources(
         )
     cards, unlinked = _link_materials(all_items, overrides)
     groups = _group_materials(cards, unlinked)
+    collected_ids = {spec.id for spec, _items in results}
+    coverage_notes: list[dict[str, Any]] = []
+    for provider in get_material_sources():
+        provider_spec = getattr(provider, "spec", None)
+        if not isinstance(provider_spec, MaterialSpec):
+            continue
+        if not provider_spec.coverage_label or provider_spec.id in collected_ids:
+            continue
+        coverage_notes.append(
+            {
+                "source_id": f"coverage_{provider_spec.id}",
+                "source": provider_spec.id,
+                "label": provider_spec.coverage_label,
+                "title": provider_spec.title,
+                "reason": f"{provider_spec.title}在本周期没有可用数据，仅作材料覆盖提示。",
+            }
+        )
     result: dict[str, Any] = {
         "level": str(query.period.get("kind") or "week"),
         "categories": categories,
@@ -424,6 +558,7 @@ async def _collect_from_sources(
         "gaps": [],
         "children": [],
         "notes": notes,
+        "coverage_notes": coverage_notes,
         "total": len(all_items),
         "source_specs": [
             {
@@ -497,9 +632,10 @@ async def long_period_materials(
                 {
                     "source_id": f"child_{kind}_{key}",
                     "category": "children",
-                    "time": str(
-                        review_data.get("updated_at") or review_data.get("created_at") or ""
-                    )[:19],
+                    "time": _format_local_time(
+                        str(review_data.get("updated_at") or review_data.get("created_at") or ""),
+                        config,
+                    ),
                     "source": f"{label} 已保存总结",
                     "title": f"{label} 总结",
                     "summary": excerpt,
@@ -604,6 +740,7 @@ async def long_period_materials(
         "gaps": gaps,
         "children": children_summary,
         "notes": notes,
+        "coverage_notes": [],
         "total": len(categories_items),
         "source_specs": [
             {
@@ -677,6 +814,7 @@ async def collect_materials(
         "gaps": [],
         "children": [],
         "notes": [],
+        "coverage_notes": [],
         "total": 0,
         "source_specs": [],
         "summary_text": "当前周期还没有可用材料。",
