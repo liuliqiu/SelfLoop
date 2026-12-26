@@ -234,6 +234,31 @@ def _profile_key_label(profile: AiProfileConfig) -> tuple[str, str]:
     return "未设置", "status-warn"
 
 
+def _fix_hint(status: dict[str, Any]) -> str:
+    """Return a user-facing fix hint for an unavailable AI status (issue #35)."""
+
+    state = str(status.get("state") or "")
+    if state == "disabled":
+        return (
+            "启用 AI：勾选下方「启用 AI」并保存，"
+            "或检查环境变量 TASK_CENTER_AI_ENABLED 是否为 false。"
+        )
+    if state == "unconfigured":
+        return "在下方「模型 Profile」中为默认 profile 填写模型名（model）并保存。"
+    if state == "missing_key":
+        reason = str(status.get("unavailable_reason") or "")
+        match = re.search(r"环境变量 (.+?) 未设置", reason)
+        env_name = match.group(1) if match else "api_key_env 指定的环境变量"
+        return (
+            f"在运行服务的环境中设置环境变量 {env_name}"
+            f"（例如 export {env_name}=<your-api-key>）后重启/重新加载服务；"
+            "不要在本页填写明文 key。"
+        )
+    if "api_key_env" in str(status.get("unavailable_reason") or ""):
+        return "在下方「模型 Profile」中填写 API Key 的环境变量名（api_key_env）并保存。"
+    return "检查默认 profile 的 provider / model / base_url / api_key_env 配置。"
+
+
 def _hot_apply(request: Request, new_ai: AiConfig) -> None:
     from dataclasses import replace
 
@@ -274,10 +299,14 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         gateway = AIGateway(ai)
         status = gateway.status()
         state_key = str(status.get("state") or "unconfigured")
+        available = bool(status.get("available"))
+        unavailable_reason = str(status.get("unavailable_reason") or "")
         resolved = ai.resolved_profiles()
         profiles: list[dict[str, Any]] = []
         for name, profile in resolved.items():
             key_label, key_badge = _profile_key_label(profile)
+            profile_state = gateway.profile_status(profile)
+            profile_available = bool(profile_state["available"])
             profiles.append(
                 {
                     "name": name,
@@ -290,6 +319,12 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                     "key_available": profile.key_available(),
                     "key_label": key_label,
                     "key_badge": key_badge,
+                    "available": profile_available,
+                    "unavailable_reason": str(profile_state["unavailable_reason"]),
+                    "availability_label": "可用" if profile_available else "不可用",
+                    "availability_badge": (
+                        "status-success" if profile_available else "status-warn"
+                    ),
                     "timeout_seconds": profile.timeout_seconds,
                     "max_input_chars": profile.max_input_chars,
                     "max_output_tokens": profile.max_output_tokens,
@@ -311,6 +346,9 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             "models_state": state_key,
             "models_state_label": _STATE_LABELS.get(state_key, state_key),
             "models_state_badge": _STATE_BADGES.get(state_key, "status-muted"),
+            "models_available": available,
+            "models_unavailable_reason": unavailable_reason,
+            "models_fix_hint": "" if available else _fix_hint(status),
             "model_profiles": profiles,
             "providers": list(SUPPORTED_AI_PROVIDERS),
             "editing_profile": edit_profile or {},

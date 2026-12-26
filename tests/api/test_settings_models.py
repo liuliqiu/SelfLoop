@@ -198,6 +198,13 @@ async def test_models_status_states_and_no_secret_leak(
         assert page.status_code == 200
         assert 'data-models-state="unconfigured"' in page.text
         assert "未配置模型" in page.text
+        assert "可用状态" in page.text
+        assert 'data-models-available="false"' in page.text
+        assert 'data-model-available="false"' in page.text
+        assert 'data-model-unavailable-reason="未配置模型"' in page.text
+        assert "data-models-unavailable-hint" in page.text
+        assert "data-models-fix-hint" in page.text
+        assert "不可用" in page.text
 
         # Configure model but key missing -> missing_key.
         saved = await client.post(
@@ -210,16 +217,34 @@ async def test_models_status_states_and_no_secret_leak(
         assert 'data-models-state="missing_key"' in page.text
         assert "缺少 API Key" in page.text
         assert 'data-model-key-available="false"' in page.text
+        assert 'data-model-available="false"' in page.text
+        assert 'data-model-unavailable-reason="缺少 API Key（环境变量 MY_TEST_KEY 未设置）"' in (
+            page.text
+        )
+        assert "data-models-unavailable-hint" in page.text
+        assert "MY_TEST_KEY" in page.text
         assert "未设置" in page.text
 
         status = await client.get("/api/v1/ai/status")
         assert status.status_code == 200
         assert status.json()["state"] == "missing_key"
+        assert status.json()["available"] is False
+        assert "MY_TEST_KEY" in status.json()["unavailable_reason"]
+        default_profile = next(p for p in status.json()["profiles"] if p["name"] == "default")
+        assert default_profile["available"] is False
+        assert (
+            default_profile["unavailable_reason"] == "缺少 API Key（环境变量 MY_TEST_KEY 未设置）"
+        )
+        assert default_profile["key_available"] is False
 
         # Key env set -> ready, status shows available, secret never echoed.
         monkeypatch.setenv("MY_TEST_KEY", SECRET)
         page = await client.get("/settings/models")
         assert 'data-models-state="ready"' in page.text
+        assert 'data-models-available="true"' in page.text
+        assert 'data-model-available="true"' in page.text
+        assert 'data-model-unavailable-reason=""' in page.text
+        assert "data-models-unavailable-hint" not in page.text
         assert 'data-model-key-available="true"' in page.text
         assert "已设置" in page.text
         assert SECRET not in page.text
@@ -227,11 +252,18 @@ async def test_models_status_states_and_no_secret_leak(
 
         status = await client.get("/api/v1/ai/status")
         assert status.json()["state"] == "ready"
+        assert status.json()["available"] is True
+        assert status.json()["unavailable_reason"] == ""
         assert status.json()["key_available"] is True
+        default_profile = next(p for p in status.json()["profiles"] if p["name"] == "default")
+        assert default_profile["available"] is True
+        assert default_profile["unavailable_reason"] == ""
+        assert default_profile["key_available"] is True
         assert SECRET not in status.text
         profiles = await client.get("/api/v1/ai/profiles")
         assert profiles.status_code == 200
         assert profiles.json()["state"] == "ready"
+        assert profiles.json()["profiles"][0]["available"] is True
         assert SECRET not in profiles.text
         state_file = _state_file(tmp_path)
         assert state_file.exists()
@@ -250,8 +282,16 @@ async def test_models_status_states_and_no_secret_leak(
         assert disabled.status_code == 303
         page = await client.get("/settings/models")
         assert 'data-models-state="disabled"' in page.text
+        assert 'data-models-available="false"' in page.text
+        assert 'data-model-unavailable-reason="AI 已关闭"' in page.text
+        assert "data-models-unavailable-hint" in page.text
         assert "已关闭" in page.text
-        assert (await client.get("/api/v1/ai/status")).json()["state"] == "disabled"
+        disabled_status = (await client.get("/api/v1/ai/status")).json()
+        assert disabled_status["state"] == "disabled"
+        assert disabled_status["available"] is False
+        assert disabled_status["unavailable_reason"] == "AI 已关闭"
+        assert all(p["available"] is False for p in disabled_status["profiles"])
+        assert all(p["unavailable_reason"] == "AI 已关闭" for p in disabled_status["profiles"])
 
         # Env emergency switch overrides enabled=true saved via UI (hot apply
         # respects env at save time; new processes via load_config too).
@@ -303,6 +343,9 @@ async def test_models_profile_crud_default_and_delete(
         assert "已创建 profile mockfast" in page.text
         assert 'data-model-profile="mockfast"' in page.text
         assert 'data-model-provider="mock"' in page.text
+        assert 'data-model-available="true"' in page.text
+        assert 'data-model-unavailable-reason=""' in page.text
+        assert "无需 Key（mock）" in page.text
         state_file = _state_file(tmp_path)
         raw = json.loads(state_file.read_text(encoding="utf-8"))
         assert "mockfast" in raw["profiles"]
@@ -593,6 +636,9 @@ async def test_models_hot_apply_updates_runtime_and_injected_gateway(
         assert data["default_profile"] == "mockprof"
         names = {profile["name"] for profile in data["profiles"]}
         assert {"default", "mockprof"} <= names
+        mock_row = next(p for p in data["profiles"] if p["name"] == "mockprof")
+        assert mock_row["available"] is True
+        assert mock_row["unavailable_reason"] == ""
         assert AIGateway(application.state.tc.config.ai).status()["state"] == "ready"
 
         # Global settings hot-apply: budget/rate limit reflected immediately.
