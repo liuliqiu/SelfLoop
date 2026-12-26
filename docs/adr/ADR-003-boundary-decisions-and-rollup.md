@@ -32,11 +32,11 @@
 
 | 决定对象 | 可选值 | 默认 | 记忆方式 |
 | --- | --- | --- | --- |
-| 跨月周归属 | `prev` / `next` | **周一所在月** | 按「周期 + 决定人」记忆；父复盘引用 |
+| 跨月周归属 | `prev` / `next` | **多数日期所在月**（如 2026-W49 归 2026-12） | 按「周期 + 决定人」记忆；父复盘引用 |
 | 多年块长度 | `3` / `4` / `5` 年 | 5 年（用户可改，未来块用新长度） | 用户配置 |
 | 多年块锚点 | 起始日期 | 建议从 1 月 1 日或某个自然年起的整年块 | 用户创建 `multi_year` 块时确定 |
 
-- **用户决定优先于默认**：只要存在显式决定，就按决定归属；没有显式决定时按默认（周一所在月 / 5 年）。
+- **用户决定优先于默认**：只要存在显式决定，就按决定归属；没有显式决定时按默认（跨月周多数日期所在月 / 5 年）。
 - 大量默认值可在决定前修改；变更块长度不会改写已封存的旧复盘，旧块保持其归属。
 - 多年块沿用 `multi_year` kind（显示名可配置为“多年块”；`five_year` 仅作为可配置文案，最终命名在 P3 表设计 ADR 确认）。
 
@@ -71,8 +71,8 @@
 
 ## 3. 必须由测试覆盖的矩阵（P3）
 
-- 4 天跨月周（归属 prev / next / 默认周一所在月）；
-- 3 天跨月周（归属 prev / next / 默认）；
+- 跨月周（归属 prev / next / 默认多数日期所在月）；
+- 3/4 天跨月周（如 W49 1/6、W13 3/4，默认归多数日期月份，prev/next 可覆盖）；
 - 一个月 4 周、5 周的覆盖率；
 - 多年块 3 / 4 / 5 年、锚点非 1 月 1 日；
 - 不完整覆盖的边界年份（不静默计入/丢弃）；
@@ -85,20 +85,20 @@
 
 - P3 新增 `boundary_decisions` 等表并实现 Rollup Planner 与覆盖率/缺口计算；
 - 旧 `planner_summaries` 的父子总结关系迁移为 Period 层级（旧表保留只读）；
-- 旧固定“连续区间父总结”的行为由可配置的归属决定替代，默认值与旧行为尽量一致（按周一所在月，向后兼容说明见 `docs/migration-strategy.md`）。
+- 旧固定“连续区间父总结”的行为由可配置的归属决定替代，默认值与旧版本一致（周按多数日期所在月；兼容说明见 `docs/migration-strategy.md`）。
 
 ## 5. P3A 实施定稿（schema v10）
 
 - 新表：`periods`、`reviews`、`captures`、`evidence`、`plan_items`、`boundary_decisions`，全部带 `owner_id`/`actor_id`（ADR-004）。旧 `planner_*` 表保留不删，`schema_version` 由 9 → 10（新增表由 `Base.metadata.create_all` 创建，v5..v9 旧库升级时只补新表，不改旧数据）。
 - 周期 key 约定：`week` = `2026-W51`（ISO 周）；`month` = `2026-12`；`quarter` = `2026-Q4`；`year` = `2026`；`multi_year` = `<起始年>-<结束年>`（如 `2026-2030`）。`multi_year` 长度 3/4/5 与锚点存在 `periods.config`：`{"length": n, "anchor_date": "YYYY-MM-DD"}`，锚点可非 1 月 1 日，结束日期 = 锚点 + n 年 - 1 天。
 - 父子关系：`periods` 同时存 `parent_kind`/`parent_key` 与可空 `parent_id`；`year` 若被某个 `multi_year` 完整包含，则初始挂到该多年块（`parent_kind=multi_year`）。
-- 默认归属：`week → month` 归周一所在月；`month → quarter` 归起始月所在季；`quarter → year` 归起始年。
+- 默认归属：`week → month` 归多数日期所在月（旧版本规则；如 2026-W49 → 2026-12）；`month → quarter` 归起始月所在季；`quarter → year` 归起始年。
 - `prev` / `next` 显式决定的语义：
-  - `week → month`：`prev` = 周一所在月，`next` = 周日所在月（仅跨月周有区别）；
+  - `week → month`：`prev` = 周一所在月，`next` = 周日所在月（仅跨月周有区别；显式决定优先于默认）；
   - `month → quarter`：`prev` = 上一个季度，`next` = 下一个季度（可跨年）；
   - `quarter → year`：`prev` = 上一年，`next` = 下一年。
-- `boundary_decisions` 唯一键 `(owner_id, child_kind, child_key, parent_kind)`；覆盖决定时把旧值追加到 `history`（可审计）；删除即回到默认。决定只影响上卷归属，不修改 `periods.start_date/end_date/status` 或子周期复盘内容。
-- 上卷解析：`services/rollup.py` 的 `rollup_plan` 为每个父周期枚举可能归属的子周期槽位（跨月周/跨季月会被相邻父周期各枚举一次，再按决定/默认只保留唯一归属，因此一个子周期只属于一个父周期，绝不 50/50）。
+- `boundary_decisions` 唯一键 `(owner_id, child_kind, child_key, parent_kind)`；覆盖决定时把旧值追加到 `history`（可审计）；删除即回到默认。决定只影响上卷归属，不修改 `periods.start_date/end_date/status` 或子周期复盘内容；`periods.parent_kind/parent_key/parent_id` 为派生字段，随决定保存/重置同步更新（schema v14 对旧 v13 数据按多数月份默认与显式决定做一次幂等修复，不改子周期起止日期与 `updated_at`）。
+- 上卷解析：`services/rollup.py` 的 `rollup_plan` 为每个父周期枚举可能归属的子周期槽位（跨月周/跨季月会被相邻父周期各枚举一次，再按决定/默认只保留唯一归属，因此一个子周期只属于一个父周期，绝不 50/50）；周周期页（跨月周）提供显式归属月份切换并支持恢复默认，切换后立即影响面包屑、日历父周期列、上卷目标与月度材料/覆盖率。
 - 覆盖率（按 ADR-009 更新）：分母 = 归属到父**且已存在**的子周期数；分子 = 其中**已有静态总结（`reviews.markdown` 非空）**的子周期数；已跳过（`review_processes.skipped_at`）计入分母不计入分子；不存在的槽位作为 `gaps`（`missing_period`）列出，不静默丢弃。尚无总结记为 `missing_review`，不再存在 `confirmed/unconfirmed` 状态。
 - `multi_year`：只汇总**完整包含**的年份；边界年份列入 `incomplete`（`reason=incomplete_coverage`），既不计入覆盖率也不丢弃。
 - 父周期上卷（按 ADR-009 更新）：只聚合已有静态总结的直接子周期；AI/规则上卷草稿写入父周期 `review_processes`（不再直接写总结）；父周期已有静态总结时 `regenerate` 不自动修改并返回 `reason=summary_exists`；父总结的 `ai_meta.rollup.sources` 记录子总结 `summary_id/updated_at`，子总结变化即 `stale=True`。人工显式保存/编辑总结才会写 `reviews.markdown`。

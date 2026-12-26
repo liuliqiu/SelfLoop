@@ -65,6 +65,8 @@ uv run python scripts/migrate_legacy_summaries.py --config /path/to/self-loop.to
 
 - 新增 `periods`、`reviews`、`captures`、`evidence`、`plan_items`、`boundary_decisions` 表（schema v10）。Intent 作为 `reviews.intent` 字段落位（不单独建表）；`multi_year` 长度/锚点存在 `periods.config`。旧表保留，`schema_version` 9 → 10 只做增量建表。
 - 新增 `ai_tool_invocations` 表（schema v11，issue #23 AI 逐工具调用持久审计）；`schema_version` 10 → 11 只做增量建表，旧表与 `ai_invocations` 语义不变。
+- schema v13（ADR-009）：重建 `reviews` 去掉 `status/confirmed_at`，新增 `review_processes` 与 `review_summary_revisions`；旧 `confirmed`/适配器 legacy draft 转静态总结，其他 draft 转过程状态，skipped 转跳过标记。
+- schema v14：跨月周默认归属恢复为多数日期所在月（2026-W49 → 2026-12），按显式 `BoundaryDecision` 优先幂等修复已有 `periods.parent_kind/parent_key/parent_id` 派生字段；不修改周期起止日期、`updated_at` 或总结内容。
 - 迁移旧 `planner_*`：`planner_entries → plan_items`（可选 `--with-entries`）、`planner_summaries → 静态总结 reviews.markdown + periods`（周/月/季/年日历区间，`content` 原样写入，不生成草稿/过程/状态，旧元数据放 `ai_meta.legacy`；`scripts/migrate_legacy_summaries.py` 默认 dry-run，`--apply` 前自动 SQLite 备份，幂等/冲突跳过）；custom 区间跳过并报告；`planner_meta` 保留旧表（只读兼容）。
 - P3A/ADR-009 提供迁移服务 `services/period_migration.py`：`legacy_report()` 只读 dry-run 报告，`migrate_legacy_summaries(apply=True)` / `adapt_legacy(apply=True)` 幂等写静态总结与 `plan_items`（确定性 id `pi_legacy_<entry_id>`），脚本 `scripts/migrate_legacy_summaries.py`，API `POST /api/v1/periods/adapt-legacy`（`{"apply": false}` 为 dry run）。
 - 旧表保留只读；P3A 不切换旧 `/planner` `/summaries` 读写路径（旧页面与旧测试保持通过），P3B 接新 UI 后双写窗口由适配器承担。

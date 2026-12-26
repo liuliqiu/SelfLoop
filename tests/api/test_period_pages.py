@@ -386,7 +386,8 @@ async def test_review_workbench_flows_unconfirmed_draft_save_and_edit(
     saved_page = await client.get(saved.headers["location"])
     assert saved_page.status_code == 200
     assert "data-summary-panel" in saved_page.text
-    assert "data-summary-edit-form" in saved_page.text
+    assert "data-summary-edit-form" not in saved_page.text
+    assert "data-open-summary-page" in saved_page.text
     assert "data-unconfirmed-draft" not in saved_page.text
     assert "data-save-summary-form" not in saved_page.text
     summary = await reviews.get_review_for_period(
@@ -400,6 +401,18 @@ async def test_review_workbench_flows_unconfirmed_draft_save_and_edit(
     assert summary_page.status_code == 200
     assert "data-summary-markdown" in summary_page.text
     assert "data-summary-source" in summary_page.text
+    # Edit button + modal dialog live on the summary page, not the workbench.
+    assert "data-edit-summary" in summary_page.text
+    assert 'data-dialog-open="summary-edit-dialog"' in summary_page.text
+    assert '<dialog id="summary-edit-dialog"' in summary_page.text
+    assert "data-summary-edit-form" in summary_page.text
+    assert "data-summary-edit-markdown" in summary_page.text
+    assert '<script src="/static/summary_dialog.js" defer></script>' in summary_page.text
+    assert "onclick=" not in summary_page.text
+    dialog_js = await client.get("/static/summary_dialog.js")
+    assert dialog_js.status_code == 200
+    for token in ("data-dialog-open", "showModal", "data-close-dialog", "openOnLoad"):
+        assert token in dialog_js.text
 
     # Existing static summary blocks further process writes.
     blocked = await client.post(
@@ -440,10 +453,12 @@ async def test_review_workbench_flows_unconfirmed_draft_save_and_edit(
         follow_redirects=False,
     )
     assert edited.status_code == 303
+    assert edited.headers["location"].startswith("/periods/summaries?")
     edited_page = await client.get(edited.headers["location"])
     assert "微调后的总结" in edited_page.text
     assert "措辞调整" in edited_page.text
     assert "data-summary-revision" in edited_page.text
+    assert "已更新总结 Markdown，旧版本已记入修改历史" in edited_page.text
     updated = await reviews.get_review_for_period(
         state.database, period["id"], actor=admin, owner_id=admin.id
     )
@@ -466,3 +481,142 @@ async def test_review_workbench_flows_unconfirmed_draft_save_and_edit(
         assert no_csrf.status_code == 403
     finally:
         client.headers["X-CSRF-Token"] = csrf
+
+
+async def test_summaries_period_dropdown_groups_statuses_and_switch(client, app) -> None:
+    state = app.state.tc
+    admin = await access.ensure_default_admin(state.database)
+    from task_center.services import review_process
+
+    w51 = await periods.ensure_period(state.database, "week", "2026-W51", actor=admin)
+    await reviews.save_summary(state.database, str(w51["id"]), "# W51 总结\n\n正文", actor=admin)
+    w52 = await periods.ensure_period(state.database, "week", "2026-W52", actor=admin)
+    await review_chat.start_or_resume(
+        state.database, str(w52["id"]), gateway=None, config=None, actor=admin
+    )
+    w53 = await periods.ensure_period(state.database, "week", "2026-W53", actor=admin)
+    await review_chat.skip_period_review(state.database, str(w53["id"]), actor=admin)
+    await periods.ensure_period(state.database, "month", "2026-12", actor=admin)
+
+    page = await client.get("/periods/summaries?kind=week&key=2026-W51")
+    assert page.status_code == 200
+    html = page.text
+    assert '<optgroup label="周">' in html
+    assert '<optgroup label="月">' in html
+    assert "2026-W51 · 2026-12-14 ~ 2026-12-20 · 已有总结" in html
+    assert "2026-W52 · 2026-12-21 ~ 2026-12-27 · 未确认草稿" in html
+    assert "2026-W53 · 2026-12-28 ~ 2027-01-03 · 已跳过" in html
+    assert "2026-12 · 2026-12-01 ~ 2026-12-31 · 尚未保存总结" in html
+    assert "data-summary-markdown" in html
+
+    # Switching kind via the single grouped dropdown value (period_ref).
+    switched = await client.get("/periods/summaries", params={"period_ref": "month|2026-12"})
+    assert switched.status_code == 200
+    assert "月 2026-12 总结" in switched.text
+    assert 'value="month|2026-12" selected' in switched.text
+    # Old kind/key URL form remains compatible.
+    old_url = await client.get("/periods/summaries?kind=week&key=2026-W51")
+    assert old_url.status_code == 200
+    assert "周 2026-W51 总结" in old_url.text
+
+    # Read-only/other spaces do not leak the admin's periods.
+    created = await client.post(
+        "/api/v1/agents", json={"name": "summary-dropdown-ai", "token_name": "t"}
+    )
+    assert created.status_code == 201, created.text
+    agent_id = created.json()["agent"]["id"]
+    other = await client.get(f"/periods/summaries?owner_id={agent_id}")
+    assert other.status_code == 200
+    assert "2026-W51" not in other.text
+    assert "2026-W53" not in other.text
+    assert "已有总结" not in other.text
+    assert not await review_process.list_processes_for_periods(
+        state.database, [str(w51["id"])], actor=admin, owner_id=agent_id
+    )
+
+
+async def test_cross_month_week_boundary_switch_on_period_page(client, app) -> None:
+    state = app.state.tc
+    admin = await access.ensure_default_admin(state.database)
+    page = await client.get("/periods/week/2026-W49")
+    assert page.status_code == 200
+    html = page.text
+    dec_month = await periods.get_period_by_key(state.database, "month", "2026-12", actor=admin)
+    assert dec_month is not None
+    assert await periods.get_period_by_key(state.database, "month", "2026-11", actor=admin) is None
+    assert "data-boundary-switch" in html
+    assert "跨月周归属：2026-12 月" in html
+    assert "默认：多数日期所在月" in html
+    assert "2026-12 月（默认，12-01 ~ 12-06 共 6 天）" in html
+    assert "2026-11 月（11-30 ~ 11-30 共 1 天）" in html
+    assert ">月 2026-12</a>" in html  # breadcrumb uses resolved majority month
+    assert ">月 2026-11</a>" not in html
+
+    # Explicitly move W49 to November.
+    saved = await client.post(
+        "/periods/week/2026-W49/boundary",
+        data={"month": "2026-11"},
+        follow_redirects=False,
+    )
+    assert saved.status_code == 303
+    saved_page = await client.get(saved.headers["location"])
+    assert "已更新跨月周归属：2026-11 月" in saved_page.text
+    assert "跨月周归属：2026-11 月" in saved_page.text
+    assert "显式决定" in saved_page.text
+    assert "恢复默认" in saved_page.text
+    assert ">月 2026-11</a>" in saved_page.text
+    week = await periods.get_period_by_key(state.database, "week", "2026-W49", actor=admin)
+    assert week is not None and week.parent_key == "2026-11"
+    calendar = await client.get("/periods/calendar?kind=week")
+    assert "2026-W49" in calendar.text
+    # Calendar rows reflect the synced parent key.
+    assert "month 2026-11" in calendar.text
+
+    # Reset returns to majority default (December).
+    reset = await client.post("/periods/week/2026-W49/boundary/reset", follow_redirects=False)
+    assert reset.status_code == 303
+    reset_page = await client.get(reset.headers["location"])
+    assert "已恢复默认归属：2026-12 月" in reset_page.text
+    assert "跨月周归属：2026-12 月" in reset_page.text
+    week = await periods.get_period_by_key(state.database, "week", "2026-W49", actor=admin)
+    assert week is not None and week.parent_key == "2026-12"
+
+    # Non-cross-month week has no switch control.
+    regular = await client.get("/periods/week/2026-W51")
+    assert regular.status_code == 200
+    assert "data-boundary-switch" not in regular.text
+
+    # Invalid target month is rejected with an error notice.
+    bad = await client.post(
+        "/periods/week/2026-W49/boundary",
+        data={"month": "2026-10"},
+        follow_redirects=False,
+    )
+    assert bad.status_code == 303
+    assert "error=" in bad.headers["location"]
+
+    # CSRF required on the boundary route.
+    csrf = client.headers.pop("X-CSRF-Token", None)
+    assert csrf
+    try:
+        missing = await client.post("/periods/week/2026-W49/boundary", data={"month": "2026-11"})
+        assert missing.status_code == 403
+    finally:
+        client.headers["X-CSRF-Token"] = csrf
+
+    # Read-only space can see the current ownership but not the switch controls.
+    created = await client.post(
+        "/api/v1/agents", json={"name": "boundary-readonly-ai", "token_name": "t"}
+    )
+    assert created.status_code == 201, created.text
+    agent_id = created.json()["agent"]["id"]
+    agent_row = await auth.get_user(state.database, agent_id)
+    agent_actor = auth.auth_user(agent_row)
+    await periods.ensure_period(
+        state.database, "week", "2026-W49", actor=agent_actor, owner_id=agent_id
+    )
+    readonly = await client.get(f"/periods/week/2026-W49?owner_id={agent_id}")
+    assert readonly.status_code == 200
+    assert "跨月周归属：2026-12 月" in readonly.text
+    assert "保存归属" not in readonly.text
+    assert "恢复默认" not in readonly.text

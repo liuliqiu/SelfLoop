@@ -107,22 +107,38 @@ def _multi_year_length_from_key(key: str) -> tuple[int, int] | None:
     return start_year, length
 
 
-def _chain_specs(kind: str, key: str) -> list[tuple[str, str]]:
+def _chain_specs(kind: str, key: str, *, week_month: str | None = None) -> list[tuple[str, str]]:
     if kind == "multi_year":
         return [("multi_year", key.strip())]
     if kind not in periods.PERIOD_KINDS:
         raise ValidationError(f"无效周期类型: {kind!r}", code="invalid_period")
-    start, _end = periods.key_bounds(kind, key)
+    start, end = periods.key_bounds(kind, key)
     specs: list[tuple[str, str]] = []
+    anchor = start
     if kind == "week":
         specs.append(("week", key.strip()))
+        parent = periods.default_parent_key("week", start, end)
+        month_key = week_month or (parent[1] if parent else periods.month_key(start))
+        specs.append(("month", month_key))
+        anchor = periods.key_bounds("month", month_key)[0]
+    elif kind == "month":
+        specs.append(("month", key.strip()))
+        anchor = periods.key_bounds("month", key.strip())[0]
+    elif kind == "quarter":
+        specs.append(("quarter", key.strip()))
+        anchor = periods.key_bounds("quarter", key.strip())[0]
+    else:
+        specs.append(("year", key.strip()))
+        anchor = start
     if kind in ("week", "month"):
-        specs.append(("month", periods.month_key(start)))
+        specs.append(("quarter", periods.quarter_key(anchor)))
     if kind in ("week", "month", "quarter"):
-        specs.append(("quarter", periods.quarter_key(start)))
-    specs.append(("year", periods.year_key(start)))
+        specs.append(("year", periods.year_key(anchor)))
     order = {name: index for index, name in enumerate(_KIND_ORDER)}
-    return sorted(specs, key=lambda item: order[item[0]])
+    unique: dict[tuple[str, str], None] = {}
+    for item in sorted(specs, key=lambda item: order[item[0]]):
+        unique.setdefault(item, None)
+    return list(unique)
 
 
 async def ensure_period_chain(
@@ -134,7 +150,21 @@ async def ensure_period_chain(
     owner_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """Idempotently ensure a period and its derived parent chain (own space)."""
-    specs = _chain_specs(kind, key)
+    week_month: str | None = None
+    if kind == "week":
+        acting = await access.resolve_actor(db, actor)
+        target = owner_id or acting.id
+        decision = await periods.get_boundary_decision(
+            db,
+            child_kind="week",
+            child_key=key.strip(),
+            parent_kind="month",
+            owner_id=target,
+        )
+        if decision is not None:
+            start, end = periods.key_bounds("week", key)
+            week_month = periods.resolve_rollup_parent_key("week", start, end, decision.decision)
+    specs = _chain_specs(kind, key, week_month=week_month)
     created: list[dict[str, Any]] = []
     for spec_kind, spec_key in specs:
         if spec_kind == "multi_year":

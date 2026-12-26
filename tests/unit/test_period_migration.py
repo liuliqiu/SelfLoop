@@ -154,7 +154,7 @@ async def test_v9_database_migrates_to_current_and_creates_period_tables(config)
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "13"
+            assert version.value == SCHEMA_VERSION == "14"
             for table in (
                 "periods",
                 "reviews",
@@ -204,7 +204,7 @@ async def test_v10_database_migrates_to_current_and_creates_tool_audit_table(con
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "13"
+            assert version.value == SCHEMA_VERSION == "14"
             name = await session.scalar(
                 text(
                     "SELECT name FROM sqlite_master WHERE type='table' "
@@ -240,7 +240,7 @@ async def test_v10_database_migrates_to_current_and_creates_tool_audit_table(con
 
 
 def test_schema_version_bumped_for_static_summary_domain() -> None:
-    assert SCHEMA_VERSION == "13"
+    assert SCHEMA_VERSION == "14"
 
 
 async def test_v12_reviews_migrate_to_static_summaries_and_processes(config) -> None:
@@ -372,7 +372,7 @@ async def test_v12_reviews_migrate_to_static_summaries_and_processes(config) -> 
     try:
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
-            assert version is not None and version.value == "13"
+            assert version is not None and version.value == "14"
             columns = {
                 row[1] for row in (await session.execute(text("PRAGMA table_info(reviews)"))).all()
             }
@@ -398,5 +398,53 @@ async def test_v12_reviews_migrate_to_static_summaries_and_processes(config) -> 
         assert await reviews.get_review_for_period(migrated, p51.id, actor=admin) is None
         process51 = await review_process.get_process_for_period(migrated, p51.id, actor=admin)
         assert process51 is not None and process51["skipped_at"] is not None
+    finally:
+        await migrated.close()
+
+
+async def test_v13_parent_links_repaired_for_majority_month_and_decisions(config) -> None:
+    db = await Database.open(config)
+    try:
+        admin = await access.ensure_default_admin(db)
+        w49 = await periods.ensure_period(db, "week", "2026-W49", actor=admin)
+        dec = await periods.ensure_period(db, "month", "2026-12", actor=admin)
+        nov = await periods.ensure_period(db, "month", "2026-11", actor=admin)
+        w13 = await periods.ensure_period(db, "week", "2027-W13", actor=admin)
+        await periods.ensure_period(db, "month", "2027-03", actor=admin)
+        await periods.ensure_period(db, "month", "2027-04", actor=admin)
+        # Explicit decision must win over the majority-month default on repair.
+        await periods.set_boundary_decision(
+            db, child_kind="week", child_key="2027-W13", decision="prev", actor=admin
+        )
+        # Simulate stale v13 derived parent pointers (old Monday-month default).
+        async with db.session() as session:
+            await session.execute(
+                text("UPDATE periods SET parent_key='2026-11', parent_id=:nov WHERE id=:w49"),
+                {"nov": nov["id"], "w49": w49["id"]},
+            )
+            await session.execute(
+                text("UPDATE periods SET parent_key='2027-04' WHERE id=:w13"),
+                {"w13": w13["id"]},
+            )
+            await session.execute(
+                text("UPDATE schema_meta SET value='13' WHERE key='schema_version'")
+            )
+            await session.commit()
+    finally:
+        await db.close()
+
+    migrated = await Database.open(config)
+    try:
+        async with migrated.session() as session:
+            version = await session.get(SchemaMeta, "schema_version")
+            assert version is not None and version.value == "14"
+        fixed49 = await periods.get_period(migrated, w49["id"], actor=admin)
+        assert fixed49.parent_key == "2026-12"
+        assert fixed49.parent_id == dec["id"]
+        fixed13 = await periods.get_period(migrated, w13["id"], actor=admin)
+        assert fixed13.parent_key == "2027-03"
+        # Child dates and summaries untouched by derived-link repair.
+        assert (fixed49.start_date, fixed49.end_date) == ("2026-11-30", "2026-12-06")
+        assert (fixed13.start_date, fixed13.end_date) == ("2027-03-29", "2027-04-04")
     finally:
         await migrated.close()

@@ -14,9 +14,11 @@ anchor date (defaults to January 1st of the anchor year).  The anchor/length
 live in ``periods.config`` (``{"length": n, "anchor_date": iso}``).
 
 Boundary decisions (``boundary_decisions``) only affect rollup assignment; they
-never change a child period's dates or data.  The default assignment of a
-cross-month ISO week is the month containing its Monday (``prev``); ``next``
-moves it to the month containing its Sunday.
+never change a child period's dates or content.  The default assignment of a
+cross-month ISO week is the month containing the majority of its days;
+``prev`` forces the month containing Monday and ``next`` the month containing
+Sunday.  ``parent_kind/parent_key/parent_id`` on a child period are derived
+fields kept in sync with the resolved assignment.
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ from task_center.services.auth import AuthUser
 from task_center.storage.db import Database
 from task_center.storage.models import BoundaryDecision, Period, PlanItem, Review, ReviewProcess
 from task_center.timeutil import now_iso
-from task_center.weekutil import parse_date, parse_week_label, week_end, week_label
+from task_center.weekutil import majority_month, parse_date, parse_week_label, week_end, week_label
 
 PERIOD_KINDS = ("week", "month", "quarter", "year", "multi_year")
 STATUSES = ("open", "closed", "archived")
@@ -135,12 +137,18 @@ def multi_year_bounds(anchor: date, length: int) -> tuple[date, date]:
 
 
 def default_parent_key(kind: str, start: date, end: date) -> tuple[str, str] | None:
-    """Default (parent_kind, parent_key) for a child period."""
+    """Default (parent_kind, parent_key) for a child period.
+
+    A cross-month ISO week defaults to the month containing the majority of
+    its days (matching the legacy planner rule), e.g. 2026-W49 (2026-11-30 ..
+    2026-12-06) belongs to 2026-12 by default.
+    """
     parent_kind = PARENT_KIND.get(kind)
     if parent_kind is None:
         return None
-    if parent_kind == "month":
-        return parent_kind, month_key(start)
+    if kind == "week":
+        year, month = majority_month(start, end)
+        return parent_kind, f"{year}-{month:02d}"
     if parent_kind == "quarter":
         return parent_kind, quarter_key(start)
     if parent_kind == "year":
@@ -315,6 +323,17 @@ async def ensure_period(
         parent = default_parent_key(kind, start, end)
         parent_kind = parent[0] if parent else None
         parent_key = parent[1] if parent else None
+        if parent_kind is not None and kind in ("week", "month", "quarter"):
+            decision_row = await session.scalar(
+                select(BoundaryDecision).where(
+                    BoundaryDecision.owner_id == target,
+                    BoundaryDecision.child_kind == kind,
+                    BoundaryDecision.child_key == canonical_key,
+                    BoundaryDecision.parent_kind == parent_kind,
+                )
+            )
+            if decision_row is not None:
+                parent_key = resolve_rollup_parent_key(kind, start, end, decision_row.decision)
         parent_id: str | None = None
         if parent_kind and parent_key:
             parent_row = await session.scalar(
@@ -583,7 +602,53 @@ async def period_breadcrumb(
 
 
 # ---------------------------------------------------------------------------
-# Boundary decisions (rollup assignment only; never mutates child data)
+# Boundary decisions (rollup assignment only; child dates/content unchanged)
+
+
+async def _sync_child_parent_link(
+    session: Any,
+    *,
+    owner_id: str,
+    child_kind: str,
+    child_key: str,
+    decision: str | None,
+) -> None:
+    """Keep a child period's derived parent pointers in sync with assignment."""
+    if child_kind not in ("week", "month", "quarter"):
+        return
+    parent_kind = PARENT_KIND.get(child_kind)
+    if parent_kind is None:
+        return
+    period = await session.scalar(
+        select(Period).where(
+            Period.owner_id == owner_id,
+            Period.kind == child_kind,
+            Period.key == child_key,
+        )
+    )
+    if period is None:
+        return
+    start, end = key_bounds(child_kind, child_key)
+    parent_key = resolve_rollup_parent_key(child_kind, start, end, decision)
+    parent_id: str | None = None
+    if parent_key:
+        parent = await session.scalar(
+            select(Period).where(
+                Period.owner_id == owner_id,
+                Period.kind == parent_kind,
+                Period.key == parent_key,
+            )
+        )
+        if parent is not None:
+            parent_id = parent.id
+    if (
+        period.parent_kind != parent_kind
+        or period.parent_key != parent_key
+        or period.parent_id != parent_id
+    ):
+        period.parent_kind = parent_kind
+        period.parent_key = parent_key
+        period.parent_id = parent_id
 
 
 async def set_boundary_decision(
@@ -656,6 +721,13 @@ async def set_boundary_decision(
             row.actor_id = acting.id
             row.note = note
             row.updated_at = now
+        await _sync_child_parent_link(
+            session,
+            owner_id=target,
+            child_kind=child_kind,
+            child_key=child_key.strip(),
+            decision=decision,
+        )
         await session.commit()
         return boundary_decision_dict(row)
 
@@ -723,6 +795,13 @@ async def delete_boundary_decision(
         if row is None:
             return False
         await session.delete(row)
+        await _sync_child_parent_link(
+            session,
+            owner_id=target,
+            child_kind=child_kind,
+            child_key=child_key.strip(),
+            decision=None,
+        )
         await session.commit()
         return True
 
@@ -735,7 +814,15 @@ async def delete_boundary_decision_by_id(
         row = await session.get(BoundaryDecision, decision_id)
         if row is None or row.owner_id != target:
             return False
+        child_kind, child_key = row.child_kind, row.child_key
         await session.delete(row)
+        await _sync_child_parent_link(
+            session,
+            owner_id=target,
+            child_kind=child_kind,
+            child_key=child_key,
+            decision=None,
+        )
         await session.commit()
         return True
 
@@ -744,12 +831,9 @@ def resolve_rollup_parent_key(
     kind: str, start: date, end: date, decision: str | None
 ) -> str | None:
     """Resolve the parent key for a child period via decision or default."""
-    if kind == "week":
-        if decision in DECISIONS:
-            return decision_parent_key(kind, start, end, decision)
-        return month_key(start)
-    if kind == "month":
-        return quarter_key(start)
-    if kind == "quarter":
-        return year_key(start)
-    return None
+    if kind not in PARENT_KIND or kind == "year":
+        return None
+    if decision in DECISIONS:
+        return decision_parent_key(kind, start, end, decision)
+    default = default_parent_key(kind, start, end)
+    return default[1] if default else None

@@ -216,9 +216,11 @@ async def test_long_period_reads_only_saved_direct_child_summaries(database) -> 
     titles = [item["source_id"] for cat in materials["categories"] for item in cat["items"]]
     assert titles == ["child_week_2026-W50"]
     gap_keys = {gap["key"] for gap in materials["gaps"]}
+    assert "2026-W49" in gap_keys
     assert "2026-W51" in gap_keys
     assert "2026-W50" not in gap_keys
-    assert "2026-W49" not in gap_keys
+    gap49 = next(g for g in materials["gaps"] if g["key"] == "2026-W49")
+    assert gap49["reason"] == "missing_review"
     gap = next(g for g in materials["gaps"] if g["key"] == "2026-W51")
     assert gap["href"] == "/periods/week/2026-W51"
     assert gap["reason"] == "missing_review"

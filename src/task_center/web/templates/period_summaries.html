@@ -7,25 +7,26 @@
 {% block content %}
 {% set period_active_tab = 'summaries' %}
 {% include "period_tabs.html" %}
-{% if error %}<div class="alert error">{{ error }}</div>{% endif %}
-{% if notice %}<div class="alert warn">{{ notice }}</div>{% endif %}
+{% if error %}<div class="alert error" data-summary-error>{{ error }}</div>{% endif %}
+{% if notice %}<div class="alert warn" data-summary-notice>{{ notice }}</div>{% endif %}
 
 <section class="panel">
   <div class="panel-head">
     <h2>选择周期</h2>
-    <span class="muted small">总结页显示所选周期已保存的静态总结 Markdown（渲染视图 + 源文）</span>
+    <span class="muted small">按类型分组选择周期；总结页显示所选周期已保存的静态总结 Markdown（渲染视图 + 源文）</span>
   </div>
   <form method="get" action="/periods/summaries" class="filter-bar">
     {% if owner_id %}<input type="hidden" name="owner_id" value="{{ owner_id }}">{% endif %}
-    <label>周期类型
-      <select name="kind">
-        {% for k in kinds %}
-        <option value="{{ k }}" {{ 'selected' if k == selected_kind else '' }}>{{ kind_labels.get(k, k) }}</option>
+    <label>周期
+      <select name="period_ref" data-summary-period-select>
+        {% for group in period_groups %}
+        <optgroup label="{{ group.label }}">
+          {% for option in group.options %}
+          <option value="{{ option.value }}" {{ 'selected' if option.selected else '' }}>{{ option.label }}</option>
+          {% endfor %}
+        </optgroup>
         {% endfor %}
       </select>
-    </label>
-    <label>周期 key
-      <input name="key" value="{{ selected_key }}" placeholder="2026-W51 / 2026-12 / 2026-Q4 / 2026 / 2026-2029">
     </label>
     <button class="btn primary" type="submit">切换</button>
   </form>
@@ -47,6 +48,10 @@
       {% if period %}
       <a class="btn small ghost" href="{{ review_page_href }}">打开复盘</a>
       {% endif %}
+      {% if period and review and can_write %}
+      <button class="btn small primary" type="button" data-dialog-open="summary-edit-dialog"
+              aria-haspopup="dialog" aria-controls="summary-edit-dialog" data-edit-summary>编辑总结</button>
+      {% endif %}
     </div>
   </div>
   {% if period and review and markdown %}
@@ -55,11 +60,52 @@
       <summary>查看源文</summary>
       <pre class="code-block">{{ markdown }}</pre>
     </details>
+    <div class="review-summary-revisions" data-summary-revisions>
+      <h3>修改历史 <span class="muted small">{{ revisions|length }} 条</span></h3>
+      {% if revisions %}
+      {% for revision in revisions %}
+      <details class="review-summary-revision" data-summary-revision="{{ revision.id }}">
+        <summary>{{ revision.created_at[:19] }} · {{ revision.note or '无说明' }}</summary>
+        <pre class="code-block">{{ revision.markdown }}</pre>
+      </details>
+      {% endfor %}
+      {% else %}
+      <p class="muted small">暂无修改历史。</p>
+      {% endif %}
+    </div>
   {% elif period %}
     <p class="muted">该周期尚未保存总结。去 <a href="{{ review_page_href }}">复盘页</a> 查看未确认草稿或开始复盘。</p>
   {% else %}
-    <p class="muted">请选择或输入一个周期 key。</p>
+    <p class="muted">请选择一个周期。</p>
   {% endif %}
   <p class="muted small">旧版周总结/父总结仍可在 <a href="{{ legacy_summaries_href }}">/summaries</a> 查看。</p>
 </section>
+
+{% if period and review and can_write %}
+<dialog id="summary-edit-dialog" class="summary-dialog" aria-labelledby="summary-edit-title"
+        {% if summary_edit_open %}data-open-on-load="true"{% endif %}>
+  <form class="modal" method="post" action="{{ summary_edit_action }}" data-summary-edit-form>
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="modal-head">
+      <strong id="summary-edit-title">编辑总结 Markdown</strong>
+      <button class="btn ghost" type="button" data-close-dialog aria-label="关闭编辑总结弹窗">关闭</button>
+    </div>
+    <div class="modal-body stack">
+      <p class="muted small">微调静态总结 Markdown；保存后旧版本会记入修改历史，不会启动复盘过程。</p>
+      <label for="summary-edit-markdown">总结 Markdown</label>
+      <textarea id="summary-edit-markdown" name="markdown" rows="18" required
+                data-summary-edit-markdown>{{ markdown }}</textarea>
+      <label for="summary-edit-note">修改说明（可选）</label>
+      <input id="summary-edit-note" name="note" maxlength="200" placeholder="例如：措辞调整">
+    </div>
+    <div class="modal-foot">
+      <button class="btn primary" type="submit">保存修改</button>
+      <button class="btn ghost" type="button" data-close-dialog>取消</button>
+    </div>
+  </form>
+</dialog>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="/static/summary_dialog.js" defer></script>
 {% endblock %}
