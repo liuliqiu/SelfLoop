@@ -109,6 +109,64 @@ def test_gap_normalization_filters_noise_merges_and_caps() -> None:
     assert intent["question"] == "本周期意图和下一周期重点是什么？"
 
 
+def test_long_legacy_w52_result_reflection_and_life_gaps_are_filtered() -> None:
+    noisy = [
+        (
+            "SelfLoop 周三计划里的「实现并关闭 issues #1-#6」和「#7/#9-#12/#14-#20」，"
+            "到周末实际关闭了哪些、哪些还没动？"
+        ),
+        "知识库的「OSS数据迁移，测试，上线准备」这周走到哪一步、是否已上线？",
+        "AI助理「利冲需求对齐 → 利冲需求开发」本周完成到哪一步？",
+        "本周你自己有什么做法或认识上的改变？材料里没有任何反思类记录。",
+        "生活侧这些事项是否都落地了：买 iPhone17 以旧换新、旧手机回收？",
+    ]
+    for question in noisy:
+        assert review_gaps.is_noisy_gap(question), question
+    kept = review_gaps.normalize_gaps(
+        [
+            *({"question": question} for question in noisy),
+            {"question": "Orca 兼容阻塞下周是绕过还是等待？", "kind": "decision"},
+        ]
+    )
+    assert len(kept) == 1
+    assert kept[0]["question"].startswith("Orca")
+
+
+def test_cleanup_legacy_gaps_always_merges_regenerated_intent_and_coverage() -> None:
+    state = {
+        "draft": {
+            "sections": [],
+            "gaps": [
+                {
+                    "question": "AI助理「利冲需求对齐」本周完成到哪一步？",
+                    "sources": [],
+                    "resolution": "",
+                },
+                {
+                    "question": "Orca 兼容阻塞下周是绕过还是等待？",
+                    "kind": "decision",
+                    "priority": 2,
+                    "sources": [],
+                    "resolution": "",
+                },
+            ],
+        }
+    }
+    materials = _materials()
+    materials["coverage_notes"] = [
+        {
+            "source_id": "coverage_health",
+            "label": "健康数据未抓取（Garmin）",
+            "reason": "健康源本周期没有数据。",
+        }
+    ]
+    assert review_gaps.cleanup_legacy_gaps(state, materials) is True
+    gaps = state["draft"]["gaps"]
+    assert any(gap["kind"] == "intent" for gap in gaps)
+    assert not any("完成到哪一步" in gap["question"] for gap in gaps)
+    assert len(gaps) <= 3
+
+
 def test_gap_normalization_coverage_is_note_not_question() -> None:
     gaps = review_gaps.normalize_gaps(
         [

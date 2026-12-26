@@ -29,8 +29,8 @@ MAX_QUESTION_CHARS = 40
 MAX_REASON_CHARS = 120
 _PRIORITY_BY_KIND = {
     "contradiction": 1,
+    "intent": 2,
     "decision": 2,
-    "intent": 3,
     "coverage": 4,
 }
 _KIND_ORDER = {kind: index for index, kind in enumerate(GAP_KINDS)}
@@ -58,10 +58,18 @@ _RESULT_CONFIRM_PATTERNS = (
     re.compile(
         r"实际完成|完成情况|完成度|进展如何|执行情况|结果如何|进度如何|有没有做|做了没|做完了吗|上线了吗"
     ),
-    re.compile(r"(?:生活事项|生活安排|生活卡片).*(?:核对|逐条|逐项|完成|是否|有没有)"),
+    re.compile(r"(?:生活事项|生活安排|生活卡片|生活侧).*(?:核对|逐条|逐项|完成|是否|有没有|落地)"),
     re.compile(r"(?:逐条|逐项)核对"),
+    re.compile(r"(?:实际|最终|到底).{0,8}(?:完成|关闭|上线|落地|做了|推进|交付|发布)"),
+    re.compile(
+        r"(?:完成|关闭|上线|落地|推进|交付|发布|做)(?:到|至)?(?:了)?"
+        r"(?:哪一步|什么程度|哪里|怎么样|如何|哪些)"
+    ),
+    re.compile(r"(?:哪些|什么).{0,12}(?:还没动|没做|未完成|没完成|完成了|关闭了|落地了)"),
+    re.compile(r"(?:是否|有没有).{0,12}(?:都)?(?:落地|完成|上线|关闭|做完|交付|实现)"),
+    re.compile(r"走到哪一步|到哪一步|进展到哪|做到哪"),
 )
-_NOT_FUTURE_MARKERS = ("下周", "下一周期", "接下来", "准备", "打算", "计划")
+_NOT_FUTURE_MARKERS = ("下周", "下一周期", "接下来")
 _STDERR_PATTERNS = (
     re.compile(r"错误输出|标准错误|报错输出|错误日志|stderr|error\s*output", re.IGNORECASE),
 )
@@ -84,6 +92,8 @@ _REFLECTION_PATTERNS = (
     re.compile(r"^(?:你|本周期|这周).*(?:反思|收获|成长)"),
     re.compile(r"(?:有哪些|有什么|哪些)(?:反思|收获|自身改变|自身变化)"),
     re.compile(r"反思与收获.*(?:什么|哪些|怎么写|如何)"),
+    re.compile(r"(?:做法|认识|认知|心态|想法|观念|自己).{0,12}(?:改变|变化|反思|收获|成长)"),
+    re.compile(r"(?:有什么|有哪些|什么).{0,10}(?:改变|变化|反思|收获|成长)"),
 )
 _ANSWERABLE_PATTERNS = (
     re.compile(r"(?:本周|本周期).*(?:运行|执行|记录).*(?:几次|多少次|哪些|什么时候)"),
@@ -545,7 +555,7 @@ def cleanup_legacy_gaps(state: dict[str, Any], materials: dict[str, Any] | None 
     report: dict[str, Any] = {}
     new_gaps = normalize_gaps(old_gaps, previous=draft, report=report)
     dropped = list(report.get("dropped") or [])
-    if materials is not None and (dropped or not new_gaps):
+    if materials is not None:
         regenerated = rule_gaps(materials, draft)
         if regenerated:
             merged_report: dict[str, Any] = {}
@@ -554,6 +564,7 @@ def cleanup_legacy_gaps(state: dict[str, Any], materials: dict[str, Any] | None 
                 previous=draft,
                 report=merged_report,
             )
+            dropped = [*dropped, *(merged_report.get("dropped") or [])]
     resolved_dropped = [gap for gap in dropped if str(gap.get("resolution") or "")]
     if dropped and resolved_dropped:
         archive = list(state.get("gap_cleanup") or [])
