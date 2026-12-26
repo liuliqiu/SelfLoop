@@ -13,6 +13,7 @@ deterministic rule draft keeps the conversation usable without blocking.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -220,6 +221,121 @@ def _is_statement(text: str) -> bool:
 _SOURCE_ID_RE = re.compile(
     r"\b(?:card|cap|file|run|link|child|supp|ctx|health|metrics)_[A-Za-z0-9_\-]+\b"
 )
+
+
+_LEGACY_SECTION_TITLES = {
+    "意图",
+    "输入",
+    "输出",
+    "做成了什么",
+    "自身改变",
+    "下一步",
+    "下周期加强",
+    "下一周期重点",
+}
+
+
+def is_legacy_review_state(state: dict[str, Any]) -> bool:
+    """True for pre-#33 six-section review processes (e.g. W52 before upgrade)."""
+    draft = state.get("draft") if isinstance(state.get("draft"), dict) else {}
+    titles: list[str] = []
+    philosophy = state.get("philosophy")
+    if isinstance(philosophy, list):
+        titles.extend(
+            str(item.get("title") or "")
+            for item in philosophy
+            if isinstance(item, dict) and item.get("title")
+        )
+    if isinstance(draft, dict):
+        titles.extend(
+            str(section.get("title") or "")
+            for section in (draft.get("sections") or [])
+            if isinstance(section, dict) and section.get("title")
+        )
+    new_titles = {item["title"] for item in default_philosophy()}
+    return any(title in _LEGACY_SECTION_TITLES for title in titles) and not any(
+        title in new_titles for title in titles
+    )
+
+
+def _legacy_section_target(title: str) -> str:
+    if title == "意图":
+        return "目标回顾"
+    if title in ("输入", "输出", "做成了什么"):
+        return "进展与成果"
+    if title == "自身改变":
+        return "反思与收获"
+    if title in ("下一步", "下周期加强", "下一周期重点"):
+        return "下周期重点"
+    if title in ("目标回顾", "进展与成果", "反思与收获", "下周期重点"):
+        return title
+    return EXTRA_SECTION_TITLE
+
+
+def migrate_legacy_process_state(state: dict[str, Any], material_summary: str = "") -> bool:
+    """Migrate a legacy six-section process state to the four-section structure.
+
+    Preserves all content and structured ``sources``; merges old sections into
+    ``目标回顾 / 进展与成果 / 反思与收获 / 下周期重点`` plus ``其他``.  If the
+    conversation has no material-summary assistant message, inserts one at the
+    beginning while keeping existing history intact.  Returns True if changed.
+    """
+    if not is_legacy_review_state(state):
+        return False
+    draft_raw = state.get("draft")
+    draft: dict[str, Any] = draft_raw if isinstance(draft_raw, dict) else {}
+    old_sections = [
+        section for section in (draft.get("sections") or []) if isinstance(section, dict)
+    ]
+    old_titles = [
+        str(section.get("title") or "") for section in old_sections if section.get("title")
+    ]
+    targets = [*[item["title"] for item in default_philosophy()], EXTRA_SECTION_TITLE]
+    contents: dict[str, list[str]] = {title: [] for title in targets}
+    sources: dict[str, list[str]] = {title: [] for title in targets}
+    for section in old_sections:
+        title = str(section.get("title") or "").strip()
+        if not title:
+            continue
+        target = _legacy_section_target(title)
+        content = _sanitize_content(str(section.get("content") or "").strip())
+        if content:
+            contents[target].append(content)
+        sources[target].extend(str(item) for item in (section.get("sources") or []) if str(item))
+    new_sections = [
+        {
+            "title": title,
+            "content": "\n\n".join(contents[title]).strip(),
+            "sources": _dedupe(sources[title]),
+        }
+        for title in targets
+    ]
+    draft["sections"] = new_sections
+    state["draft"] = draft
+    state["philosophy"] = default_philosophy()
+    now = now_iso()
+    state["legacy_migrated"] = {"at": now, "from_titles": old_titles}
+    messages = [dict(item) for item in (state.get("messages") or []) if isinstance(item, dict)]
+    if not any(
+        message.get("role") == "assistant" and "材料汇总" in str(message.get("content") or "")
+        for message in messages
+    ):
+        summary = str(material_summary or "").strip() or (
+            "本周材料汇总：已把旧版六段草稿整理为四段式结构"
+            "（目标回顾 / 进展与成果 / 反思与收获 / 下周期重点），可在对话中继续补充或纠正。"
+        )
+        messages.insert(
+            0,
+            {
+                "role": "assistant",
+                "content": summary,
+                "created_at": now,
+                "ai_generated": {"legacy_migrated": True},
+                "source_ids": [],
+            },
+        )
+        state["messages"] = messages
+    return True
 
 
 def _sanitize_content(text: str) -> str:
@@ -985,6 +1101,30 @@ async def start_or_resume(
         raise ValidationError("该周期复盘已跳过，请先取消跳过", code="review_skipped")
     state = chat_state(process)
     if process is not None and state is not None and isinstance(state.get("draft"), dict):
+        if is_legacy_review_state(state):
+            materials = await review_materials.collect_materials(
+                db,
+                owner_id=target,
+                period=period,
+                config=config,
+                extras=[
+                    item for item in (state.get("supplements") or []) if isinstance(item, dict)
+                ],
+                actor=acting,
+                overrides={
+                    str(key): str(value)
+                    for key, value in (state.get("material_links") or {}).items()
+                },
+            )
+            if migrate_legacy_process_state(state, str(materials.get("summary_text") or "")):
+                process = await _save_state(
+                    db,
+                    process_id=str(process["id"]),
+                    state=state,
+                    actor=acting,
+                    owner_id=target,
+                )
+                state = chat_state(process) or state
         return {"process": process, "state": state, "started": False, "summary": None}
     philosophy = read_philosophy(config)
     state = state or _initial_state(philosophy)
@@ -1418,6 +1558,7 @@ async def save_process_as_summary(
         raise NotFoundError("复盘尚未开始", code="review_not_started")
     if process.get("skipped_at"):
         raise ValidationError("该周期复盘已跳过", code="review_skipped")
+    migrate_legacy_process_state(state)
     draft = _as_draft(state.get("draft")) or {}
     markdown = render_draft_markdown(draft)
     if not markdown.strip():
@@ -1805,14 +1946,8 @@ async def build_review_view(
     process = await review_process.get_process_for_period(
         db, str(period["id"]), actor=actor, owner_id=owner_id
     )
-    state = chat_state(process)
-    philosophy = (
-        normalize_philosophy(state.get("philosophy"))
-        if state is not None
-        else read_philosophy(config)
-    )
-    draft = _as_draft(state.get("draft")) if state else None
-    supplements = list(state.get("supplements") or []) if state else []
+    raw_state = chat_state(process)
+    supplements = list(raw_state.get("supplements") or []) if raw_state else []
     materials = await review_materials.collect_materials(
         db,
         owner_id=owner_id,
@@ -1823,9 +1958,18 @@ async def build_review_view(
         include_raw=include_raw,
         overrides={
             str(key): str(value)
-            for key, value in ((state or {}).get("material_links") or {}).items()
+            for key, value in ((raw_state or {}).get("material_links") or {}).items()
         },
     )
+    state = copy.deepcopy(raw_state) if raw_state is not None else None
+    if state is not None and is_legacy_review_state(state):
+        migrate_legacy_process_state(state, str(materials.get("summary_text") or ""))
+    philosophy = (
+        normalize_philosophy(state.get("philosophy"))
+        if state is not None
+        else read_philosophy(config)
+    )
+    draft = _as_draft(state.get("draft")) if state else None
     source_map: dict[str, dict[str, Any]] = {}
     for category in materials.get("categories") or []:
         for item in category.get("items") or []:
