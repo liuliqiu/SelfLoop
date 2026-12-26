@@ -55,6 +55,7 @@ CATEGORY_LABELS = {
     "links": "读过的链接",
     "supplements": "对话补充",
     "health": "健康与运动（Garmin）",
+    "github": "GitHub 开发动态",
     "context": "周期上下文",
     "metrics": "周指标",
     "children": "直接子周期已保存总结",
@@ -75,6 +76,7 @@ GENERIC_TAGS = {
 }
 GROUP_ORDER = [
     "work",
+    "dev",
     "life",
     "study",
     "health",
@@ -294,6 +296,51 @@ def _explicit_target(item: dict[str, Any], cards: list[dict[str, Any]]) -> str:
     return ""
 
 
+def _reference_matches(text: str, reference: str) -> bool:
+    """Boundary-aware case-insensitive match for explicit material references.
+
+    Supports ``#17`` style tokens and alias/owner-repo forms like
+    ``SelfLoop#17`` or ``liuliqiu/SelfLoop#17``.  Avoids matching ``#17``
+    inside ``#170`` or ``foo#17``.
+    """
+
+    ref = str(reference or "").strip().lower()
+    if not ref:
+        return False
+    haystack = str(text or "").lower()
+    start = 0
+    while True:
+        index = haystack.find(ref, start)
+        if index < 0:
+            return False
+        before = haystack[index - 1] if index > 0 else ""
+        after_index = index + len(ref)
+        after = haystack[after_index] if after_index < len(haystack) else ""
+        if ref.startswith("#"):
+            before_ok = not before or not (
+                before.isascii() and (before.isalnum() or before in "_#")
+            )
+            after_ok = not after or not (after.isascii() and (after.isalnum() or after == "_"))
+        else:
+            before_ok = not before or not (
+                before.isascii() and (before.isalnum() or before in "_/")
+            )
+            after_ok = not after or not (after.isascii() and (after.isalnum() or after == "_"))
+        if before_ok and after_ok:
+            return True
+        start = index + 1
+
+
+def _item_references(item: dict[str, Any]) -> list[str]:
+    metadata = item.get("metadata") or {}
+    raw = metadata.get("references") if isinstance(metadata, dict) else None
+    if isinstance(raw, str):
+        raw = [raw]
+    if not isinstance(raw, (list, tuple)):
+        return []
+    return [str(ref).strip() for ref in raw if str(ref or "").strip()]
+
+
 def _link_materials(
     items: list[dict[str, Any]],
     overrides: dict[str, str] | None = None,
@@ -319,6 +366,28 @@ def _link_materials(
             if override in by_source and by_source[override].get("category") == "cards":
                 target_id = override
                 item["linked_by"] = "manual"
+        if not target_id and cards:
+            references = _item_references(item)
+            matched_cards: list[dict[str, Any]] = []
+            matched_reference = ""
+            for card in cards:
+                card_text = (
+                    f"{card.get('title', '')} {card.get('summary', '')} {card.get('detail', '')}"
+                )
+                for reference in references:
+                    if _reference_matches(card_text, reference):
+                        matched_cards.append(card)
+                        if not matched_reference:
+                            matched_reference = reference
+                        break
+            if matched_cards:
+                item["linked_by"] = "reference"
+                item["related_card_ids"] = [card["source_id"] for card in matched_cards]
+                item["reference_matched"] = matched_reference
+                for card in matched_cards:
+                    card.setdefault("materials", []).append(item)
+                    card["material_count"] = len(card["materials"])
+                continue
         if not target_id:
             explicit_target = _explicit_target(item, cards)
             if explicit_target:
@@ -391,6 +460,7 @@ def material_summary_text(materials: dict[str, Any]) -> str:
 
     categories = materials.get("categories") or []
     total = int(materials.get("total") or 0)
+    notes = [str(note).strip() for note in (materials.get("notes") or []) if str(note).strip()]
     if total == 0:
         lines = ["本周材料汇总：当前周期还没有可用材料。"]
         empty_coverage = materials.get("coverage_notes") or []
@@ -404,6 +474,8 @@ def material_summary_text(materials: dict[str, Any]) -> str:
                     for note in empty_coverage[:5]
                 )
             )
+        if notes:
+            lines.append("- 数据源覆盖说明：" + "；".join(notes[:5]))
         if materials.get("gaps"):
             lines.append(
                 "缺口："
@@ -471,6 +543,8 @@ def material_summary_text(materials: dict[str, Any]) -> str:
                 for note in coverage_notes[:5]
             )
         )
+    if notes:
+        lines.append("- 数据源覆盖说明：" + "；".join(notes[:5]))
     if materials.get("gaps"):
         lines.append(
             "- 缺口："

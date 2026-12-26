@@ -214,6 +214,25 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         token = await auth.revoke_api_token(state.database, token_id)
         return _redirect(notice=f"已撤销 token {token['name']}（{token['id']}）")
 
+    @router.post("/settings/accounts/{user_id}/profile")
+    async def settings_accounts_update_profile(request: Request, user_id: str) -> Response:
+        _require_admin(request)
+        state = request.app.state.tc
+        user = await auth.get_user(state.database, user_id)
+        form = await request.form()
+        github_username = _form_text(form, "github_username")
+        git_emails = _form_text(form, "git_emails")
+        try:
+            await auth.update_user_profile(
+                state.database,
+                user_id,
+                github_username=github_username,
+                git_emails=git_emails,
+            )
+        except AppError as exc:
+            return _redirect(error=exc.message)
+        return _redirect(notice=f"已保存 {user.name} 的基本信息")
+
     @router.post("/settings/accounts/{user_id}/password")
     async def settings_accounts_set_password(request: Request, user_id: str) -> Response:
         actor = _require_admin(request)

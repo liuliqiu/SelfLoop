@@ -46,6 +46,13 @@ class User(Base):
         String(40), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Account/owner-level developer identity (schema v16, issue #36).
+    github_username: Mapped[str] = mapped_column(
+        String(64), nullable=False, default="", server_default=""
+    )
+    git_emails: Mapped[list[str]] = mapped_column(
+        JSON, nullable=False, default=list, server_default="[]"
+    )
     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
 

@@ -154,7 +154,7 @@ async def test_v9_database_migrates_to_current_and_creates_period_tables(config)
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "15"
+            assert version.value == SCHEMA_VERSION == "16"
             for table in (
                 "periods",
                 "reviews",
@@ -204,7 +204,7 @@ async def test_v10_database_migrates_to_current_and_creates_tool_audit_table(con
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
             assert version is not None
-            assert version.value == SCHEMA_VERSION == "15"
+            assert version.value == SCHEMA_VERSION == "16"
             name = await session.scalar(
                 text(
                     "SELECT name FROM sqlite_master WHERE type='table' "
@@ -240,7 +240,7 @@ async def test_v10_database_migrates_to_current_and_creates_tool_audit_table(con
 
 
 def test_schema_version_bumped_for_static_summary_domain() -> None:
-    assert SCHEMA_VERSION == "15"
+    assert SCHEMA_VERSION == "16"
 
 
 async def test_v12_reviews_migrate_to_static_summaries_and_processes(config) -> None:
@@ -372,7 +372,7 @@ async def test_v12_reviews_migrate_to_static_summaries_and_processes(config) -> 
     try:
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
-            assert version is not None and version.value == "15"
+            assert version is not None and version.value == "16"
             columns = {
                 row[1] for row in (await session.execute(text("PRAGMA table_info(reviews)"))).all()
             }
@@ -437,7 +437,7 @@ async def test_v13_parent_links_repaired_for_majority_month_and_decisions(config
     try:
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
-            assert version is not None and version.value == "15"
+            assert version is not None and version.value == "16"
         fixed49 = await periods.get_period(migrated, w49["id"], actor=admin)
         assert fixed49.parent_key == "2026-12"
         assert fixed49.parent_id == dec["id"]
@@ -620,7 +620,7 @@ async def test_v14_period_spans_recomputed_to_rollup_children(config) -> None:
     try:
         async with migrated.session() as session:
             version = await session.get(SchemaMeta, "schema_version")
-            assert version is not None and version.value == "15"
+            assert version is not None and version.value == "16"
         week_start, week_end = periods.key_bounds("week", "2026-W51")
         for kind, key in (
             ("month", "2026-12"),

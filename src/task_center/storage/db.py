@@ -25,7 +25,7 @@ from task_center.storage.models import Base, SchemaMeta
 from task_center.timeutil import now_iso
 from task_center.weekutil import majority_month, parse_week_label, week_end
 
-SCHEMA_VERSION = "15"
+SCHEMA_VERSION = "16"
 
 _OWNED_TABLES = ("scripts", "tasks", "task_schedules", "runs")
 _REVIEW_OWNED_TABLES = ("planner_entries", "planner_summaries", "planner_meta", "links")
@@ -364,6 +364,19 @@ def _migrate_v13(conn: Any) -> None:
             ),
         )
     conn.exec_driver_sql("DROP TABLE _old_reviews")
+
+
+def _migrate_v16_user_profiles(conn: Any) -> None:
+    """Add owner-level developer identity columns (schema v16, issue #36)."""
+    users_columns = _table_columns(conn, "users")
+    if not users_columns:
+        return
+    if "github_username" not in users_columns:
+        conn.exec_driver_sql(
+            "ALTER TABLE users ADD COLUMN github_username VARCHAR(64) NOT NULL DEFAULT ''"
+        )
+    if "git_emails" not in users_columns:
+        conn.exec_driver_sql("ALTER TABLE users ADD COLUMN git_emails JSON NOT NULL DEFAULT '[]'")
 
 
 def _migrate_v14_parent_links(conn: Any) -> None:
@@ -1130,6 +1143,7 @@ class Database:
                 await conn.run_sync(_migrate_v13)
                 await conn.run_sync(_migrate_v14_parent_links)
                 await conn.run_sync(_migrate_v15_period_spans)
+                await conn.run_sync(_migrate_v16_user_profiles)
                 await conn.execute(
                     update(SchemaMeta)
                     .where(SchemaMeta.key == "schema_version")
@@ -1140,16 +1154,18 @@ class Database:
                     .where(SchemaMeta.key == "app_version")
                     .values(value=__version__)
                 )
-            elif version in {"4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14"}:
+            elif version in {"4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15"}:
                 # v5 planner tables, v6 auth tables, v7 automation ownership,
                 # v8 review/link/uploads ownership, v9 collaboration tables,
                 # v10 period domain tables, v11 AI tool audit, v12 link click
                 # events + additive columns, v13 static summaries + dynamic
                 # review_processes/revisions, v14 derived parent-link repair
-                # (majority-month default), v15 derived period rollup spans.
+                # (majority-month default), v15 derived period rollup spans,
+                # v16 owner-level GitHub/git identity profile columns.
                 # Tables are created by metadata.create_all above; old
                 # tables/data are migrated by
-                # _migrate_v13/_migrate_v14_parent_links/_migrate_v15_period_spans;
+                # _migrate_v13/_migrate_v14_parent_links/_migrate_v15_period_spans/
+                # _migrate_v16_user_profiles;
                 # legacy planner_* rows remain untouched.
                 await conn.run_sync(_migrate_v7_ownership)
                 await conn.run_sync(_migrate_v8_review_ownership)
@@ -1157,6 +1173,7 @@ class Database:
                 await conn.run_sync(_migrate_v13)
                 await conn.run_sync(_migrate_v14_parent_links)
                 await conn.run_sync(_migrate_v15_period_spans)
+                await conn.run_sync(_migrate_v16_user_profiles)
                 await conn.execute(
                     update(SchemaMeta)
                     .where(SchemaMeta.key == "schema_version")

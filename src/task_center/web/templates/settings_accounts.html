@@ -23,6 +23,39 @@
 </section>
 {% endif %}
 
+<section class="panel" id="basic-info">
+  <div class="panel-head">
+    <div>
+      <h2>基本信息</h2>
+      <span class="muted small">按账号保存开发者身份；GitHub 插件使用当前复盘空间所有者（owner）的 GitHub 用户名与 Git 提交邮箱归属“我的开发”。显示名称沿用账号 name，不在此处修改。</span>
+    </div>
+  </div>
+  {% for user in accounts %}
+  <form method="post" action="/settings/accounts/{{ user.id }}/profile" class="stack profile-form" data-profile-user="{{ user.id }}">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="form-grid accounts-form">
+      <div class="field">
+        <label for="profile-name-{{ user.id }}">显示名称</label>
+        <input id="profile-name-{{ user.id }}" type="text" value="{{ user.name }}" readonly aria-readonly="true">
+      </div>
+      <div class="field">
+        <label for="profile-github-{{ user.id }}">GitHub 用户名</label>
+        <input id="profile-github-{{ user.id }}" type="text" name="github_username" maxlength="39"
+               value="{{ user.github_username }}" placeholder="例如 octocat" autocomplete="off">
+      </div>
+      <div class="field">
+        <label for="profile-emails-{{ user.id }}">Git 提交邮箱（可多个）</label>
+        <textarea id="profile-emails-{{ user.id }}" name="git_emails" rows="2"
+                  placeholder="每行或逗号分隔，例如 me@example.com">{{ user.git_emails|join('\n') }}</textarea>
+      </div>
+    </div>
+    <div class="row">
+      <button class="btn small primary" type="submit">保存基本信息 · {{ user.name }}</button>
+    </div>
+  </form>
+  {% endfor %}
+</section>
+
 <section class="panel" id="accounts">
   <div class="panel-head">
     <div>

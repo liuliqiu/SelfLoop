@@ -585,6 +585,11 @@ def _materials_text(materials: dict[str, Any]) -> str:
                 f"- [来源 {item['source_id']}] {item.get('time', '')} · {item.get('source', '')} · "
                 f"标签: {item_tags or '—'}：{item.get('title', '')}：{item.get('summary', '')}"
             )
+    notes = [str(note).strip() for note in (materials.get("notes") or []) if str(note).strip()]
+    if notes:
+        lines.append("### 数据源覆盖说明（缺失/不可用，作为覆盖缺口记录，不要向用户追问）")
+        for note in notes:
+            lines.append(f"- {note}")
     if materials.get("cards"):
         lines.append("### 卡片与材料关联（自动关联，可纠正）")
         for card in materials["cards"]:
@@ -702,6 +707,24 @@ def _rule_draft(
     context_items = by_category.get("context", [])
     health_items = by_category.get("health", [])
     metrics_items = by_category.get("metrics", [])
+    known_keys = {
+        "cards",
+        "captures",
+        "files",
+        "runs",
+        "links",
+        "children",
+        "supplements",
+        "context",
+        "health",
+        "metrics",
+    }
+    other_items = [
+        item
+        for category in materials.get("categories") or []
+        if str(category.get("key")) not in known_keys
+        for item in (category.get("items") or [])
+    ]
 
     def _entry_lines(items: list[dict[str, Any]]) -> list[str]:
         return [
@@ -738,6 +761,7 @@ def _rule_draft(
         supplements,
         health_items,
         metrics_items,
+        other_items,
     ):
         if group:
             _add("progress", group)
