@@ -13,7 +13,7 @@ enabled = false
 requires = []
 # 声明式让位：garmin 插件已发现且启用时不加载本插件（由 garmin 拥有健康区块）；
 # garmin 禁用或不存在时本插件正常加载并注册 garmin.health 区块。
-provides = ["review_section:garmin.health"]
+provides = ["review_section:garmin.health", "material_source:health"]
 consumes = []
 conflicts_with = ["garmin"]
 
@@ -24,3 +24,4 @@ ai = false
 
 [plugin.contributions]
 review_sections = ["garmin.health"]
+material_sources = ["health"]

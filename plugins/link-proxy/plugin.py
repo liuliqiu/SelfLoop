@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from task_center.api.pages import create_templates
+from task_center.services.review_material_providers import LinksMaterialProvider
 
 
 def _load_sibling(module_file: str, name: str) -> Any:
@@ -54,6 +55,7 @@ class Plugin:
         self.api_router = api_module.create_router()
         ctx.register_api_router(self.api_router)
 
+        ctx.register_material_source(LinksMaterialProvider())
         ctx.register_ui_slot("nav", {"title": "链接", "href": "/links"})
 
     def unload(self) -> None:

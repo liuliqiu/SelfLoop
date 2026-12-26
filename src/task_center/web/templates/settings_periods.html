@@ -111,7 +111,7 @@
 <section class="panel" id="philosophy">
   <div class="panel-head">
     <h2>复盘理念</h2>
-    <span class="muted small">默认六方面：意图 / 输入 / 输出 / 做成了什么 / 自身改变 / 下一步；保存后下一次新开始复盘生效，当前进行中的复盘继续用开始时那套理念</span>
+    <span class="muted small">默认四方面：目标回顾 / 进展与成果 / 反思与收获 / 下周期重点（另保留系统「其他」兜底段）；保存后下一次新开始复盘生效，当前进行中的复盘继续用开始时那套理念</span>
   </div>
   <form method="post" action="/settings/periods/philosophy" class="stack" data-philosophy-form>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -135,7 +135,7 @@
   </form>
   <form method="post" action="/settings/periods/philosophy/reset" class="row" style="margin-top:8px">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <button class="btn small ghost" type="submit">恢复默认六方面</button>
+    <button class="btn small ghost" type="submit">恢复默认四方面</button>
   </form>
   <p class="muted small">当前默认：{{ default_philosophy|join(' / ') }}。复盘对话页只读展示本次使用的理念，不在对话里调整。</p>
 </section>

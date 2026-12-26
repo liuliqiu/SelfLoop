@@ -16,6 +16,7 @@ from task_center.ai_gateway import AIGateway
 from task_center.ai_provider import MockProvider
 from task_center.config import AiConfig
 from task_center.errors import ForbiddenError, NotFoundError, ValidationError
+from task_center.material_sources import clear_material_sources, register_material_source
 from task_center.services import (
     access,
     auth,
@@ -29,8 +30,38 @@ from task_center.services import (
     review_process,
     reviews,
 )
+from task_center.services.review_material_providers import (
+    CapturesMaterialProvider,
+    CardsMaterialProvider,
+    FilesMaterialProvider,
+    GarminHealthMaterialProvider,
+    LinksMaterialProvider,
+    PeriodContextMaterialProvider,
+    RunsMaterialProvider,
+    SupplementsMaterialProvider,
+    WeekMetricsMaterialProvider,
+)
 from task_center.storage.db import Database
 from task_center.timeutil import iso
+
+
+@pytest.fixture(autouse=True)
+def _register_material_sources():
+    clear_material_sources()
+    for provider in (
+        CardsMaterialProvider(),
+        CapturesMaterialProvider(),
+        FilesMaterialProvider(),
+        RunsMaterialProvider(),
+        LinksMaterialProvider(),
+        SupplementsMaterialProvider(),
+        PeriodContextMaterialProvider(),
+        GarminHealthMaterialProvider(),
+        WeekMetricsMaterialProvider(),
+    ):
+        register_material_source(provider)
+    yield
+    clear_material_sources()
 
 
 @pytest_asyncio.fixture
@@ -243,8 +274,8 @@ async def test_multiturn_same_draft_and_material_supplement(database) -> None:
         actor=admin,
     )
     sections = [
-        {"title": "意图", "content": "交付接口", "sources": []},
-        {"title": "输入", "content": "完成接口 [card_x]", "sources": []},
+        {"title": "目标回顾", "content": "交付接口", "sources": ["card_x"]},
+        {"title": "进展与成果", "content": "完成接口", "sources": []},
     ]
     provider = MockProvider(
         [
@@ -252,9 +283,10 @@ async def test_multiturn_same_draft_and_material_supplement(database) -> None:
             _payload(
                 "已根据纠正更新",
                 [
-                    {"title": "意图", "content": "交付接口并补测试", "sources": []},
-                    {"title": "输入", "content": "完成接口", "sources": []},
-                    {"title": "输出", "content": "输出说明", "sources": []},
+                    {"title": "目标回顾", "content": "交付接口并补测试", "sources": []},
+                    {"title": "进展与成果", "content": "完成接口 [card_x]", "sources": ["card_x"]},
+                    {"title": "反思与收获", "content": "从数据看：产出集中在接口。", "sources": []},
+                    {"title": "下周期重点", "content": "- 补测试用例", "sources": []},
                 ],
                 next_steps=["补测试用例"],
                 strengthen=["下周期提前拆任务"],
@@ -268,10 +300,13 @@ async def test_multiturn_same_draft_and_material_supplement(database) -> None:
     )
     assert started["started"] is True
     state = started["state"]
-    assert [s["title"] for s in state["draft"]["sections"]] == list(
-        review_philosophy.DEFAULT_PHILOSOPHY
-    )
+    assert [s["title"] for s in state["draft"]["sections"]] == [
+        *review_philosophy.DEFAULT_PHILOSOPHY,
+        "其他",
+    ]
     assert len(provider.calls) == 1
+    assert state["messages"][0]["role"] == "assistant"
+    assert "材料汇总" in state["messages"][0]["content"]
     # Second turn: user corrects AI; AI must receive materials + current draft + history.
     result = await review_chat.send_message(
         database,
@@ -292,11 +327,15 @@ async def test_multiturn_same_draft_and_material_supplement(database) -> None:
     assert "补测试用例" in draft["next_steps"]
     assert "下周期提前拆任务" in draft["strengthen"]
     assert draft["gaps"][0]["question"] == "缺少运行结果，有本周运行吗？"
+    # Raw source ids never leak into human-readable content / rules.
+    content_blob = "\n".join(str(s.get("content") or "") for s in draft["sections"])
+    assert "card_x" not in content_blob
     # Explicit user statement preserved, and never silently rewritten by a later turn.
     assert any("我做了接口也补了测试" in s for s in draft["statements"])
     markdown = result["working_markdown"]
-    assert "## 意图" in markdown and "交付接口并补测试" in markdown
-    assert "## 下一步" in markdown and "补测试用例" in markdown
+    assert "## 目标回顾" in markdown and "交付接口并补测试" in markdown
+    assert "## 下周期重点" in markdown and "补测试用例" in markdown
+    assert "card_x" not in markdown and "来源：" not in markdown
     # Same process row; no summary exists until explicitly saved.
     assert result["process"]["id"] == started["process"]["id"]
     assert (
@@ -370,7 +409,10 @@ async def test_custom_philosophy_titles_and_boundary(database, config) -> None:
     assert process is not None
     messages_before = list(process["state"]["messages"])
     state_before = process["state"]["draft"]["sections"]
-    assert [s["title"] for s in state_before] == list(review_philosophy.DEFAULT_PHILOSOPHY)
+    assert [s["title"] for s in state_before] == [
+        *review_philosophy.DEFAULT_PHILOSOPHY,
+        "其他",
+    ]
     assert len(messages_before) == 1
     # Next week's review uses the new philosophy, and custom titles in AI output
     # flow into draft + Markdown even if AI returns an unknown title.
@@ -382,6 +424,7 @@ async def test_custom_philosophy_titles_and_boundary(database, config) -> None:
         "回顾",
         "成果",
         "下一步",
+        "其他",
     ]
     working = review_chat.render_draft_markdown(started["state"]["draft"])
     assert "自定义内容" in working
@@ -396,8 +439,8 @@ async def test_view_switch_no_ai_and_markdown_only_end(database) -> None:
             _payload(
                 "草稿",
                 [
-                    {"title": "意图", "content": "目标", "sources": ["card_1"]},
-                    {"title": "下一步", "content": "- 写周报", "sources": []},
+                    {"title": "目标回顾", "content": "目标", "sources": ["card_1"]},
+                    {"title": "下周期重点", "content": "- 写周报", "sources": []},
                 ],
             )
         ]
@@ -428,7 +471,9 @@ async def test_view_switch_no_ai_and_markdown_only_end(database) -> None:
     )
     assert len(provider.calls) == calls
     assert card_view["draft_markdown"] == md_view["draft_markdown"]
-    assert "## 意图" in card_view["draft_markdown"]
+    assert "## 目标回顾" in card_view["draft_markdown"]
+    assert "card_1" not in card_view["draft_markdown"]
+    assert "来源：" not in card_view["draft_markdown"]
     assert card_view["draft"]["sections"] == md_view["draft"]["sections"]
 
     # Save process draft as static summary in one step; exact same Markdown.
@@ -464,8 +509,8 @@ async def test_confirm_candidates_idempotent_source_and_strengthen(database) -> 
             _payload(
                 "草稿",
                 [
-                    {"title": "意图", "content": "意图", "sources": []},
-                    {"title": "下一步", "content": "- 写周报\n- 补测试", "sources": []},
+                    {"title": "目标回顾", "content": "目标", "sources": []},
+                    {"title": "下周期重点", "content": "- 写周报\n- 补测试", "sources": []},
                 ],
                 next_steps=["写周报", "补测试"],
                 strengthen=["下周期提前规划"],
@@ -661,10 +706,12 @@ async def test_rule_fallback_and_empty_message_validation(database) -> None:
     started = await review_chat.start_or_resume(
         database, period["id"], gateway=None, config=None, actor=admin
     )
-    assert [s["title"] for s in started["state"]["draft"]["sections"]] == list(
-        review_philosophy.DEFAULT_PHILOSOPHY
-    )
+    assert [s["title"] for s in started["state"]["draft"]["sections"]] == [
+        *review_philosophy.DEFAULT_PHILOSOPHY,
+        "其他",
+    ]
     assert started["state"]["draft"]["gaps"]
+    assert "材料汇总" in started["state"]["messages"][0]["content"]
     with pytest.raises(ValidationError):
         await review_chat.send_message(
             database, period["id"], "   ", gateway=None, config=None, actor=admin

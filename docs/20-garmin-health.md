@@ -10,7 +10,7 @@
 - 输出按天 JSON、按 ISO 周的聚合 JSON，以及一个 `index.json` 汇总。
 - 生成周总结时自动把周健康数据追加到 `## 本周数据`。
 - 新增 `task-center health append`，把 `## 本周健康（Garmin）` 追加到历史周总结；支持 `--dry-run`、幂等跳过和 `--update` 整节替换。
-- 新增每周日 22:00（Asia/Shanghai）抓取上一完整 ISO 周的脚本与 Task Center 任务注册命令。
+- 新增每周一 06:00（Asia/Shanghai）抓取最近完整 ISO 周的脚本与 Task Center 任务注册命令。
 - 支持交互登录一次并保存 token；后续只读 token。
 - 支持 `--fixture` 使用本地样例响应离线运行，方便无凭据时验证和测试。
 - 不实现：账号密码落盘、自动续期守护、数据库表、图表、日志自动轮转。
@@ -38,7 +38,7 @@ uv run python scripts/health/fetch_garmin.py \
 # 历史周总结追加健康小节；先 dry-run，确认后再去掉 --dry-run
 uv run task-center health append 2026-W49 --dry-run
 
-# 注册每周日 22:00（Asia/Shanghai）抓取上一完整 ISO 周的任务（幂等）
+# 注册每周一 06:00（Asia/Shanghai）抓取最近完整 ISO 周的任务（幂等）
 uv run task-center health register-fetch-task
 
 # 手动执行上一周抓取（定时任务内部也调用这个脚本）
@@ -374,11 +374,11 @@ uv run task-center health append 2026-W49
 
 新增 `scripts/health/fetch_prev_week.py`：
 
-- 按 `Asia/Shanghai` 计算上一个完整 ISO 周（周一到周日），调用 `fetch_garmin.py --cn --from <周一> --to <周日> --out <health.data_dir>`。
+- 按 `Asia/Shanghai` 计算截至运行时刻最近一个完整 ISO 周（周一到周日），调用 `fetch_garmin.py --cn --from <周一> --to <周日> --out <health.data_dir>`；定时任务为每周一 06:00（`0 6 * * 1`），`register-fetch-task` 会把已有任务的 executable/cwd/`--out` 同步到当前运行环境。
 - 日志追加到 `<health.data_dir>/fetch-prev-week.log`，同时输出到 Task Center 运行日志。
 - 可用 `--today YYYY-MM-DD` 覆盖「今天」做回填/调试；正常定时不传。
 
-注册每周日 22:00 的 Task Center 任务：
+注册每周一 06:00 的 Task Center 任务：
 
 ```bash
 cd /path/to/task_center
@@ -389,7 +389,7 @@ uv run task-center health register-fetch-task
 
 - 脚本 `Garmin 上周健康取数`：当前虚拟环境 Python + `-m scripts.health.fetch_prev_week --out <health.data_dir>`，工作目录为项目根目录，超时 3600 秒。
 - 任务 `Garmin 上周健康取数`：无参数。
-- 定时：cron `0 22 * * 0`，启用，使用 Task Center 全局时区（应为 `Asia/Shanghai`）。
+- 定时：cron `0 6 * * 1`，启用，使用 Task Center 全局时区（应为 `Asia/Shanghai`）。
 
 命令会打印脚本 ID、任务 ID、下次运行时间，以及执行记录入口。重复执行不会重复创建脚本/任务，只会复用并更新定时。
 
@@ -397,7 +397,7 @@ uv run task-center health register-fetch-task
 
 1. `/scripts/import` 导入命令 `python -m scripts.health.fetch_prev_week --out var/health`（或使用注册命令自动创建）。
 2. `/tasks/new` 保存为任务。
-3. 任务详情页 `/tasks/<task_id>` 设置 cron `0 22 * * 0`、启用定时。
+3. 任务详情页 `/tasks/<task_id>` 设置 cron `0 6 * * 1`、启用定时。
 
 查执行记录：
 
@@ -442,7 +442,7 @@ uv run task-center health register-fetch-task
 - 代码：
   - `scripts/health/fetch_garmin.py`：CLI、日期/ISO 周、按天/按周输出与汇总。
   - `scripts/health/garmin_client.py`：token、端点 URL、请求、归一化、设备选择、fixture 读取。
-  - `scripts/health/fetch_prev_week.py`：计算上一完整 ISO 周、调用取数、写文件日志。
+  - `scripts/health/fetch_prev_week.py`：计算最近完整 ISO 周、调用取数、写文件日志。
   - `src/task_center/services/health.py`：读取周健康文件、渲染「本周数据」健康行和追加小节、父总结剥离。
   - `src/task_center/services/planner_summaries/`（包；门面 `__init__.py`，周总结生成/重新生成见 `weekly.py`/`regenerate.py`，`append_health_section` 见 `health.py`）。
   - `src/task_center/cli/main.py`：`task-center health append` 与 `register-fetch-task`。
@@ -463,7 +463,7 @@ uv run task-center health register-fetch-task
 - 周总结接入：健康行顺序、缺文件「未记录」、字段 `null`「未记录」、缺失项映射。
 - 父总结不复制健康行和 `## 本周健康（Garmin）` 小节。
 - 历史追加/更新：`--dry-run` 不写库、默认幂等跳过、`--update` 只替换健康小节并保留其余正文、无周总结报错、固定小节格式（含跑步动态两行）。
-- 每周定时：上一完整 ISO 周计算、日志文件、`register-fetch-task` 幂等创建脚本/任务/定时。
+- 每周定时：最近完整 ISO 周计算、日志文件、`register-fetch-task` 幂等创建脚本/任务/定时。
 - token 文件权限、环境变量优先级、不把 token 写入输出。
 
 ## 9. 已知限制

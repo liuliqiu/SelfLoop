@@ -24,6 +24,7 @@ from typing import Any
 
 from task_center.api.pages import create_templates
 from task_center.jobs import JOB_STATUS_SKIPPED, JobContext, JobResult
+from task_center.services.review_material_providers import CapturesMaterialProvider
 
 
 def _load_sibling(module_file: str, name: str) -> Any:
@@ -82,6 +83,7 @@ class Plugin:
         self.source = CaptureSource()
         self.handler = CapturePlaceholderJobHandler()
         ctx.register_job_handler("capture.poll", self.handler)
+        ctx.register_material_source(CapturesMaterialProvider())
 
         pages_module = _load_sibling("pages.py", "pages")
         templates = create_templates(ctx.app_config)

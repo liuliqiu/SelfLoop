@@ -19,7 +19,7 @@ SelfLoop 是一个**本地优先**的任务中心。v0.1.0 聚焦：把一条 sh
 
 - 技术栈：Python 3.11+、uv、FastAPI、Jinja2、原生 JS/CSS（无 Node 构建）、markdown-it-py（结果文件渲染）、Pydantic v2、SQLAlchemy 2 async + SQLite、Typer/Rich；可选外部出图工具 imagekit（Node，独立子进程，不进入构建链）。
 - 独立附加功能：`/visuals` 最近周数据可视化（v0.4.1，见 [19](docs/19-weekly-visuals.md)）；只读 planner 指标，调用外部 imagekit 生成 PNG，不接入周总结/调度器。
-- 独立附加工具：`scripts/health/` 下的 Garmin 健康取数（睡眠/身体电量（7 天窗口切片）/训练状态/HRV，按天 JSON 与 ISO 周聚合，见 [20](docs/20-garmin-health.md)）；周总结自动带健康行、`self-loop health append` 历史追加、每周日 22:00 抓取上一周；不改数据库 schema。
+- 独立附加工具：`scripts/health/` 下的 Garmin 健康取数（睡眠/身体电量（7 天窗口切片）/训练状态/HRV，按天 JSON 与 ISO 周聚合，见 [20](docs/20-garmin-health.md)）；周总结自动带健康行、`self-loop health append` 历史追加、每周一 06:00 抓取最近完整周；不改数据库 schema。
 - 独立附加功能：`self-loop health runs` 拉取 Garmin 跑步活动、下载解析 FIT 跑步动态（触地平衡/触地时间/垂直振幅/垂直比率/步幅），按公里分段、写入 `var/health/runs/` 与 weekly `runs`，回写 `life/运动` 周计划卡片的 `<!-- garmin:run -->` 机器块，并把跑步动态写进周总结「本周数据」（见 [21](docs/21-garmin-runs.md) 与 [18](docs/18-v0.4.0-weekly-planner.md)）；复用同一 token，不改数据库 schema。
 - 领域模型：**Script（脚本模板+参数）→ Task（脚本+保存参数）→ Run（一次执行）**。
 - 运行模型：`self-loop serve` 启动 Web 服务 + 进程内执行器；SQLite 是唯一状态源；任务在子进程中以 argv 执行，不经过 shell。

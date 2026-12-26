@@ -18,11 +18,13 @@ import typer
 
 from task_center.config import ConfigError
 from task_center.errors import AppError
+from task_center.parsing import content_hash
 from task_center.services import access, auth, health_runs, planner_summaries, schedules
 from task_center.services import scripts as scripts_service
 from task_center.services import tasks as tasks_service
 from task_center.storage.db import Database, DatabaseError
-from task_center.timeutil import local_time
+from task_center.storage.models import Script
+from task_center.timeutil import local_time, now_iso
 
 
 def load_config() -> Any:
@@ -32,6 +34,8 @@ def load_config() -> Any:
 
     return cli_main.load_config()
 
+
+GARMIN_FETCH_CRON = "0 6 * * 1"
 
 health_app = typer.Typer(help="Garmin 健康数据与周总结。", no_args_is_help=True)
 
@@ -310,7 +314,7 @@ def health_register_fetch_task(
         typer.Option("--user", help="归属账号（默认使用默认 admin 空间）"),
     ] = None,
 ) -> None:
-    """Register the Sunday 22:00 Garmin previous-week fetch task."""
+    """Register the Monday 06:00 latest-complete-week Garmin fetch task."""
     try:
         config = load_config()
     except ConfigError as exc:
@@ -350,25 +354,26 @@ def health_register_fetch_task(
             )
             if script is not None and script.get("archived_at"):
                 raise AppError("同名脚本已归档，请先恢复或改名", code="script_archived")
+            argv_template = [
+                {"kind": "literal", "value": "-m"},
+                {"kind": "literal", "value": "scripts.health.fetch_prev_week"},
+                {"kind": "literal", "value": "--out"},
+                {"kind": "literal", "value": str(config.health.data_dir)},
+            ]
+            source_command = (
+                f"{sys.executable} -m scripts.health.fetch_prev_week --out {config.health.data_dir}"
+            )
             if script is None:
                 created_script = await scripts_service.create_script(
                     db,
                     name=script_name,
-                    description="每周日 22:00 抓取上一个完整 ISO 周的 Garmin 健康数据。",
+                    description="每周一 06:00 抓取最近一个完整 ISO 周的 Garmin 健康数据。",
                     executable=sys.executable,
-                    argv_template=[
-                        {"kind": "literal", "value": "-m"},
-                        {"kind": "literal", "value": "scripts.health.fetch_prev_week"},
-                        {"kind": "literal", "value": "--out"},
-                        {"kind": "literal", "value": str(config.health.data_dir)},
-                    ],
+                    argv_template=argv_template,
                     params=[],
                     cwd=str(config.project_root),
                     timeout_seconds=3600,
-                    source_command=(
-                        f"{sys.executable} -m scripts.health.fetch_prev_week "
-                        f"--out {config.health.data_dir}"
-                    ),
+                    source_command=source_command,
                     warnings=[],
                     project_root=config.project_root,
                     actor=actor,
@@ -376,6 +381,32 @@ def health_register_fetch_task(
                 script_id = created_script.id
             else:
                 script_id = str(script["id"])
+                # Keep an existing task pointing at the current runtime/project
+                # root (server deployments may have moved from an older repo).
+                await scripts_service.update_script(
+                    db,
+                    script_id,
+                    description="每周一 06:00 抓取最近一个完整 ISO 周的 Garmin 健康数据。",
+                    cwd=str(config.project_root),
+                    project_root=config.project_root,
+                    actor=actor,
+                )
+                async with db.write_lock, db.session() as session:
+                    row = await session.get(Script, script_id)
+                    if row is not None:
+                        row.executable = sys.executable
+                        row.argv_template = argv_template
+                        row.source_command = source_command
+                        row.content_hash = content_hash(
+                            row.executable,
+                            argv_template,
+                            list(row.params or []),
+                            str(row.cwd),
+                            int(row.timeout_seconds),
+                        )
+                        row.actor_id = actor.id
+                        row.updated_at = now_iso()
+                        await session.commit()
 
             task = next(
                 (
@@ -394,7 +425,7 @@ def health_register_fetch_task(
                     db,
                     config,
                     name=task_name,
-                    description="每周日 22:00 抓取上一个完整 ISO 周的 Garmin 健康数据。",
+                    description="每周一 06:00 抓取最近一个完整 ISO 周的 Garmin 健康数据。",
                     script_id=script_id,
                     params={},
                     actor=actor,
@@ -408,7 +439,7 @@ def health_register_fetch_task(
                 config,
                 task_id,
                 actor=actor,
-                cron="0 22 * * 0",
+                cron=GARMIN_FETCH_CRON,
                 enabled=True,
                 allow_dangerous=False,
                 success_policy=schedules.SUCCESS_KEEP,
@@ -436,7 +467,7 @@ def health_register_fetch_task(
     typer.echo(f"任务: {result['task_id']}")
     typer.echo(f"健康目录: {config.health.data_dir}")
     typer.echo(
-        f"定时: 0 22 * * 0（{config.timezone}），"
+        f"定时: {GARMIN_FETCH_CRON}（{config.timezone}），"
         f"下次运行: {local_time(schedule.get('next_run_at'), config.timezone)}"
     )
     typer.echo(

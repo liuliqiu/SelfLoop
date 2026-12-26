@@ -77,27 +77,118 @@
 <div class="review-grid" data-review-workspace>
   <aside class="panel review-materials" id="review-materials">
     <div class="panel-head">
-      <h2>当前周期材料</h2>
-      <span class="muted small">动态查询，只列实际有内容的类别；每条可回到原对象</span>
-    </div>
-    {% if materials.categories %}
-      {% for category in materials.categories %}
-      <div class="review-material-group" data-material-category="{{ category.key }}">
-        <h3>{{ category.label }} <span class="badge status-muted">{{ category.count }}</span></h3>
-        <ul class="plain-list">
-          {% for item in category["items"] %}
-          <li class="review-material-item" data-material-id="{{ item.source_id }}">
-            <div class="muted small">{{ item.time }} · {{ item.source }}</div>
-            <div><a href="{{ item.href }}" target="_blank" rel="noreferrer">{{ item.href }}</a></div>
-            <div><strong>{{ item.title }}</strong></div>
-            <div class="small muted">{{ item.summary }}</div>
-            {% if item.edit_href is defined and item.edit_href %}
-            <a class="small" href="{{ item.edit_href }}">编辑原卡片</a>
-            {% endif %}
-          </li>
-          {% endfor %}
-        </ul>
+      <div>
+        <h2>当前周期材料</h2>
+        <span class="muted small">已按内容/标签整理并自动关联到周计划卡片；点击卡片或材料查看详情</span>
       </div>
+      {% if period.kind != 'week' %}
+      <a class="btn small ghost" href="?{% if owner_id %}owner_id={{ owner_id }}&{% endif %}raw={{ '0' if include_raw else '1' }}">{{ '只看子周期总结' if include_raw else '核对原始材料' }}</a>
+      {% endif %}
+    </div>
+    {% if materials.groups %}
+      {% set card_source_options = materials.cards %}
+      {% for group in materials.groups %}
+      <div class="review-material-group" data-material-category="{{ group.key }}">
+        <h3>{{ group.label }} <span class="badge status-muted">{{ group.cards|length + group.materials|length }}</span></h3>
+        {% if group.cards %}
+        <div class="material-card-list">
+          {% for card in group.cards %}
+          <button type="button" class="material-row material-card-row" data-dialog-open="material-card-g{{ loop.index0 }}-{{ group.key }}">
+            <strong>{{ card.title }}</strong>
+            <span class="muted small">{{ card.time }}</span>
+            <span class="badge status-muted">{{ card.material_count }} 条关联</span>
+          </button>
+          {% endfor %}
+        </div>
+        {% endif %}
+        {% if group.materials %}
+        <div class="material-unlinked-list">
+          <div class="muted small">未关联到卡片的材料</div>
+          {% for item in group.materials %}
+          <button type="button" class="material-row" data-dialog-open="material-item-g{{ group.key }}-u{{ loop.index0 }}">
+            <span>{{ item.title }}</span>
+            <span class="muted small">{{ item.source }}</span>
+          </button>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+
+      {% for group in materials.groups %}
+        {% for card in group.cards %}
+        <dialog class="summary-dialog material-dialog" id="material-card-g{{ loop.index0 }}-{{ group.key }}">
+          <div class="modal stack">
+            <div class="panel-head">
+              <h3>{{ card.title }}</h3>
+              <button type="button" class="btn small ghost" data-close-dialog>关闭</button>
+            </div>
+            <div class="muted small">{{ card.time }} · {{ card.source }} · {{ card.stage_label }}</div>
+            <div class="small" style="white-space:pre-wrap">{{ card.detail }}</div>
+            <div class="row">
+              {% if card.href %}<a class="btn small ghost" href="{{ card.href }}" target="_blank" rel="noreferrer">打开原卡片</a>{% endif %}
+              {% if card.metadata.edit_href %}<a class="btn small ghost" href="{{ card.metadata.edit_href }}">编辑原卡片</a>{% endif %}
+            </div>
+            <h4>关联材料（{{ card.materials|length }}）</h4>
+            {% if card.materials %}
+            <ul class="plain-list">
+              {% for item in card.materials %}
+              <li>
+                <div><strong>{{ item.title }}</strong> <span class="muted small">{{ item.time }} · {{ item.source }}</span></div>
+                <div class="small muted">{{ item.summary }}</div>
+                <div class="row">
+                  {% if item.href %}<a class="small" href="{{ item.href }}" target="_blank" rel="noreferrer">打开原对象</a>{% endif %}
+                </div>
+                {% if can_write and view_state == 'draft' %}
+                <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/material-links{{ owner_query }}" class="row">
+                  <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                  <input type="hidden" name="material_source_id" value="{{ item.source_id }}">
+                  <select name="card_source_id" aria-label="关联到周计划卡片">
+                    <option value="">未关联</option>
+                    {% for option_card in materials.cards %}
+                    <option value="{{ option_card.source_id }}" {{ 'selected' if option_card.source_id == card.source_id else '' }}>{{ option_card.time }} · {{ option_card.title }}</option>
+                    {% endfor %}
+                  </select>
+                  <button class="btn small ghost" type="submit">调整关联</button>
+                </form>
+                {% endif %}
+              </li>
+              {% endfor %}
+            </ul>
+            {% else %}
+            <p class="muted small">这张卡片暂时没有自动关联材料。</p>
+            {% endif %}
+          </div>
+        </dialog>
+        {% endfor %}
+        {% for item in group.materials %}
+        <dialog class="summary-dialog material-dialog" id="material-item-g{{ group.key }}-u{{ loop.index0 }}">
+          <div class="modal stack">
+            <div class="panel-head">
+              <h3>{{ item.title }}</h3>
+              <button type="button" class="btn small ghost" data-close-dialog>关闭</button>
+            </div>
+            <div class="muted small">{{ item.time }} · {{ item.source }} · {{ item.stage_label }} · {{ item.tag_labels|join(' / ') }}</div>
+            <div class="small" style="white-space:pre-wrap">{{ item.detail }}</div>
+            {% if item.href %}<div><a class="small" href="{{ item.href }}" target="_blank" rel="noreferrer">打开原对象</a></div>{% endif %}
+            {% if can_write and view_state == 'draft' %}
+            <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/material-links{{ owner_query }}" class="stack">
+              <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+              <input type="hidden" name="material_source_id" value="{{ item.source_id }}">
+              <label class="small">关联到周计划卡片
+                <select name="card_source_id">
+                  <option value="" {{ 'selected' if not item.related_card_ids else '' }}>未关联（不挂到卡片）</option>
+                  {% for card in materials.cards %}
+                  <option value="{{ card.source_id }}" {{ 'selected' if item.related_card_ids and item.related_card_ids[0] == card.source_id else '' }}>{{ card.time }} · {{ card.title }}</option>
+                  {% endfor %}
+                </select>
+              </label>
+              <div class="row"><button class="btn small primary" type="submit">保存关联</button></div>
+            </form>
+            {% endif %}
+          </div>
+        </dialog>
+        {% endfor %}
       {% endfor %}
     {% else %}
       <p class="muted">当前周期还没有材料。</p>
@@ -226,14 +317,6 @@
           <article class="review-card-section" data-section-title="{{ section.title }}">
             <h3>{{ section.title }}</h3>
             {% if section.content %}<div class="small" style="white-space:pre-wrap">{{ section.content }}</div>{% else %}<p class="muted small">（暂无内容）</p>{% endif %}
-            {% if section.sources %}
-            <div class="muted small" data-section-sources>来源：
-              {% for sid in section.sources %}
-                {% set item = source_map.get(sid) %}
-                {% if item %}<a href="{{ item.href }}" target="_blank" rel="noreferrer"><code>{{ sid }}</code></a>{% else %}<code>{{ sid }}</code>{% endif %}{{ '、' if not loop.last else '' }}
-              {% endfor %}
-            </div>
-            {% endif %}
           </article>
           {% endfor %}
         {% else %}
@@ -247,8 +330,9 @@
       <summary>在未确认草稿里补充自己的内容</summary>
       <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/draft{{ owner_query }}" class="stack">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <select name="section_title">
+        <select name="section_title" aria-label="写入段落">
           {% for item in philosophy %}<option value="{{ item.title }}">{{ item.title }}</option>{% endfor %}
+          <option value="其他">其他</option>
         </select>
         <textarea name="content" rows="2" placeholder="要写入草稿的内容（用户明确说法会保留）"></textarea>
         <div class="row"><button class="btn small" type="submit">写入未确认草稿</button></div>
@@ -331,4 +415,8 @@
   </form>
 </section>
 {% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="/static/summary_dialog.js" defer></script>
+<script src="/static/review_workbench.js" defer></script>
 {% endblock %}

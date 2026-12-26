@@ -41,7 +41,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from task_center import jobs, review_sections
+from task_center import jobs, material_sources, review_sections
 from task_center.config import Config, read_plugin_configs, read_plugin_state
 from task_center.plugins import (
     ENTRY_POINT_GROUP,
@@ -169,6 +169,9 @@ class PluginContext:
     def register_review_section_provider(self, provider: Any) -> None:
         self._runtime.register_review_provider(self.plugin_id, provider)
 
+    def register_material_source(self, provider: Any) -> None:
+        self._runtime.register_material_source(self.plugin_id, provider)
+
     def register_ai_tool(self, tool: Any) -> None:
         self._runtime.register_ai_tool(self.plugin_id, tool)
 
@@ -270,6 +273,7 @@ class PluginRuntime:
         self._load_failures: dict[str, str] = {}
         self._job_owners: dict[str, str] = {}
         self._review_providers: dict[str, Any] = {}
+        self._material_sources: dict[str, list[Any]] = {}
         self._ai_tools: dict[str, str] = {}
         self._prompts: dict[str, list[str]] = {}
         self._cli_commands: dict[str, dict[str, Any]] = {}
@@ -725,6 +729,34 @@ class PluginRuntime:
 
         self._track_cleanup(plugin_id, _cleanup)
 
+    def register_material_source(self, plugin_id: str, provider: Any) -> None:
+        if provider is None:
+            raise PluginRegistrationError("MaterialSourceProvider 不能为空")
+        spec = getattr(provider, "spec", None)
+        source_id = str(getattr(spec, "id", "") or "").strip()
+        if not source_id:
+            raise PluginRegistrationError("MaterialSourceProvider 缺少 spec.id")
+        if self.register_globals:
+            existing = material_sources.get_material_sources()
+            if any(item is provider for item in existing):
+                self._record_contribution_error(
+                    plugin_id, f"MaterialSource 重复注册: {source_id}（跳过）"
+                )
+                return
+            material_sources.register_material_source(provider)
+        self._material_sources.setdefault(plugin_id, []).append(provider)
+
+        def _cleanup() -> None:
+            if self.register_globals:
+                material_sources.unregister_material_source(provider)
+            providers = self._material_sources.get(plugin_id)
+            if providers and provider in providers:
+                providers.remove(provider)
+            if providers == []:
+                self._material_sources.pop(plugin_id, None)
+
+        self._track_cleanup(plugin_id, _cleanup)
+
     def register_ai_tool(self, plugin_id: str, tool: Any) -> None:
         """Register a plugin-contributed AITool into the global ToolRegistry."""
 
@@ -1083,6 +1115,8 @@ class PluginRuntime:
             self._rollback(plugin_id, call_unload=False)
         for plugin_id in list(self._review_providers):
             self._rollback(plugin_id, call_unload=False)
+        for plugin_id in list(self._material_sources):
+            self._rollback(plugin_id, call_unload=False)
         for slot in list(self._ui_slots):
             self._ui_slots[slot] = [
                 entry
@@ -1117,6 +1151,7 @@ class PluginRuntime:
             get_event_bus().unsubscribe_owner(plugin_id)
         self._api_routes.pop(plugin_id, None)
         self._review_providers.pop(plugin_id, None)
+        self._material_sources.pop(plugin_id, None)
         self._ai_tools = {
             name: owner for name, owner in self._ai_tools.items() if owner != plugin_id
         }
@@ -1182,6 +1217,9 @@ class PluginRuntime:
     def review_providers(self) -> dict[str, Any]:
         return dict(self._review_providers)
 
+    def material_sources(self) -> dict[str, builtins.list[Any]]:
+        return {key: list(value) for key, value in self._material_sources.items()}
+
     def cli_commands(self) -> dict[str, dict[str, Any]]:
         return {name: dict(entry) for name, entry in self._cli_commands.items()}
 
@@ -1226,6 +1264,11 @@ class PluginRuntime:
             "plugins": self.loaded_ids(),
             "job_handlers": sorted(self._job_owners),
             "review_section_providers": sorted(self._review_providers),
+            "material_sources": sorted(
+                str(getattr(getattr(item, "spec", None), "id", ""))
+                for items in self._material_sources.values()
+                for item in items
+            ),
             "ai_tools": sorted(self._ai_tools),
             "prompts": sorted(f"{key}" for items in self._prompts.values() for key in items),
             "cli_commands": sorted(self._cli_commands),

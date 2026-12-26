@@ -24,3 +24,4 @@ ai = false
 job_handlers = ["automation.argv"]
 api_routes = ["/api/v1/commands/parse", "/api/v1/scripts", "/api/v1/tasks", "/api/v1/runs"]
 ui_slots = ["nav"]
+material_sources = ["runs"]

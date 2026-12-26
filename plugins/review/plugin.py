@@ -22,6 +22,13 @@ from pathlib import Path
 from typing import Any
 
 from task_center.api.pages import create_templates
+from task_center.services.review_material_providers import (
+    CardsMaterialProvider,
+    FilesMaterialProvider,
+    PeriodContextMaterialProvider,
+    SupplementsMaterialProvider,
+    WeekMetricsMaterialProvider,
+)
 
 
 def _load_sibling(module_file: str, name: str) -> Any:
@@ -57,6 +64,15 @@ class Plugin:
         ctx.register_api_router(self.period_router)
         self.settings_router = settings_module.create_router(templates)
         ctx.register_api_router(self.settings_router)
+
+        for provider in (
+            CardsMaterialProvider(),
+            FilesMaterialProvider(),
+            PeriodContextMaterialProvider(),
+            SupplementsMaterialProvider(),
+            WeekMetricsMaterialProvider(),
+        ):
+            ctx.register_material_source(provider)
 
         ctx.register_cli_command(
             "metrics",

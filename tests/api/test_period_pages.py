@@ -184,7 +184,7 @@ async def test_philosophy_settings_controls_and_effect_boundary(
     assert 'data-philosophy-move="up"' in html
     assert 'data-philosophy-move="down"' in html
     assert "data-philosophy-remove" in html
-    assert "恢复默认六方面" in html
+    assert "恢复默认四方面" in html
     assert '<script src="/static/review_workbench.js" defer></script>' in html
     assert "onclick=" not in html
     js = await client.get("/static/review_workbench.js")
@@ -225,7 +225,7 @@ async def test_philosophy_settings_controls_and_effect_boundary(
     # In-progress review keeps its starting philosophy; no message inserted.
     current_again = await client.get(f"/periods/week/{current_week}", follow_redirects=True)
     assert (
-        "本次复盘理念（只读）：意图 / 输入 / 输出 / 做成了什么 / 自身改变 / 下一步"
+        "本次复盘理念（只读）：目标回顾 / 进展与成果 / 反思与收获 / 下周期重点"
         in current_again.text
     )
     assert "调整理念" not in current_again.text
@@ -236,12 +236,12 @@ async def test_philosophy_settings_controls_and_effect_boundary(
     assert next_page.status_code == 200
     assert "本次复盘理念（只读）：回顾 / 成果 / 下一步" in next_page.text
 
-    # Reset restores the default six aspects.
+    # Reset restores the default four aspects.
     reset = await client.post("/settings/periods/philosophy/reset", follow_redirects=False)
     assert reset.status_code == 303
     after_reset = await client.get(reset.headers["location"])
-    assert "已恢复默认六方面复盘理念" in after_reset.text
-    assert 'value="意图"' in after_reset.text
+    assert "已恢复默认四方面复盘理念" in after_reset.text
+    assert 'value="目标回顾"' in after_reset.text
 
     # Member cannot save/reset; missing CSRF rejected.
     database = app.state.tc.database
@@ -296,9 +296,10 @@ async def test_review_workbench_flows_unconfirmed_draft_save_and_edit(
     assert "data-start-review" in page.text
     assert "data-draft-card-view" not in page.text
     assert "本周完成的卡片" in page.text
-    assert 'data-material-category="cards"' in page.text
-    assert 'data-material-category="files"' not in page.text
-    assert 'data-material-category="links"' not in page.text
+    assert 'data-material-category="work"' in page.text
+    assert "本周完成的卡片" in page.text
+    assert 'data-material-category="file"' not in page.text
+    assert 'data-material-category="link"' not in page.text
     period = await _period_dict(app, "week", current_week)
     assert (
         await review_process.get_process_for_period(
@@ -351,7 +352,7 @@ async def test_review_workbench_flows_unconfirmed_draft_save_and_edit(
     )
     assert supp.status_code == 303
     after = await client.get(supp.headers["location"])
-    assert 'data-material-category="supplements"' in after.text
+    assert "补充项目" in after.text
     assert "补充项目" in after.text.split("data-draft-card-view")[1]
 
     # Ensure a next-step candidate exists, then save summary in one step.
@@ -364,7 +365,7 @@ async def test_review_workbench_flows_unconfirmed_draft_save_and_edit(
     if not candidates:
         appended = await client.post(
             f"/periods/week/{current_week}/review/draft",
-            data={"section_title": "下一步", "content": "- 验证候选"},
+            data={"section_title": "下周期重点", "content": "- 验证候选"},
             follow_redirects=False,
         )
         assert appended.status_code == 303
@@ -691,3 +692,56 @@ async def test_cross_month_week_boundary_switch_on_period_page(client, app) -> N
     assert "跨月周归属：2026-12 月" in readonly.text
     assert "保存归属" not in readonly.text
     assert "恢复默认" not in readonly.text
+
+
+async def test_review_material_modal_and_manual_association_route(
+    client: httpx.AsyncClient, app
+) -> None:
+    from task_center.services import captures, planner, review_process
+
+    state = app.state.tc
+    admin = await access.ensure_default_admin(state.database)
+    today = local_today(state.config)
+    current_week = week_label(week_start(today))
+    card = await planner.create_entry(
+        state.database,
+        entry_date=today.isoformat(),
+        tag="work",
+        start_time=None,
+        end_time=None,
+        content="整理接口文档",
+        actor=admin,
+    )
+    capture = await captures.create_capture(
+        state.database,
+        title="外部参考文章",
+        body="与接口无关的阅读记录",
+        occurred_at=f"{today.isoformat()}T10:00:00+08:00",
+        actor=admin,
+    )
+    started = await client.post(
+        f"/periods/week/{current_week}/review/start", follow_redirects=False
+    )
+    assert started.status_code == 303
+    page = await client.get(f"/periods/week/{current_week}")
+    assert page.status_code == 200
+    assert "summary_dialog.js" in page.text
+    assert "material-dialog" in page.text
+    assert 'data-dialog-open="material-card-' in page.text
+    assert "/review/material-links" in page.text
+    assert "整理接口文档" in page.text
+    period = await _period_dict(app, "week", current_week)
+    posted = await client.post(
+        f"/periods/week/{current_week}/review/material-links",
+        data={
+            "material_source_id": f"cap_{capture['id']}",
+            "card_source_id": f"card_{card['id']}",
+        },
+        follow_redirects=False,
+    )
+    assert posted.status_code == 303
+    process = await review_process.get_process_for_period(
+        state.database, period["id"], actor=admin, owner_id=admin.id
+    )
+    assert process is not None
+    assert process["state"]["material_links"][f"cap_{capture['id']}"] == f"card_{card['id']}"

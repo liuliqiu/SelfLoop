@@ -396,14 +396,17 @@ def _rollup_sections(
     body = "\n\n".join(lines).strip()
     sections: list[dict[str, Any]] = []
     for item in philosophy:
-        content = body if item["title"] in ("输入", "输入区") else ""
+        title = item["title"]
+        is_progress = any(keyword in title for keyword in ("进展", "成果", "输入", "产出", "输出"))
+        content = body if is_progress else ""
         sections.append(
             {
-                "title": item["title"],
+                "title": title,
                 "content": content,
                 "sources": list(sources) if content else [],
             }
         )
+    sections.append({"title": review_philosophy.EXTRA_SECTION_TITLE, "content": "", "sources": []})
     return sections
 
 

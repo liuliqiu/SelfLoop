@@ -1,30 +1,42 @@
-"""Review materials by period level (issue #29).
+"""Review materials by period level, collected from plugin-registered sources.
 
-* Week review: raw materials that actually exist in the current week —
-  planner cards, captures, uploaded files, runs and per-click link events.
-  Only categories with at least one item are returned (no empty/zero rows).
+* Week review: query every registered ``MaterialSourceProvider`` with the week's
+  time range.  The review service never hard-codes concrete categories; plugins
+  declare their own metadata (description, tags, stage) and time-range query.
+  Items are grouped by content tags and associated to week-plan cards (AI /
+  heuristic auto-linking, user overrides allowed); unlinked items stay in an
+  "未关联材料" group.
 * Month / quarter / year / multi_year review: read ONLY the saved static
-  summaries of direct child periods (never child raw cards/captures/files/
-  runs).  Unfinished children never enter materials; missing/skipped children
-  are listed as gaps with a ``去补这一期复盘`` link.
+  summaries of direct child periods by default.  Raw materials from registered
+  sources are only queried when explicitly requested for verification.
 
 Every item carries time, source label, title/summary and a link back to the
-original object.  All queries are owner scoped.
+original object.  Structured provenance stays on the material item; it is not
+rendered into the summary Markdown.
 """
 
 from __future__ import annotations
 
-import asyncio
-from datetime import date, datetime, time, timedelta
+import re
+from datetime import date
 from typing import Any
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
 
 from task_center.config import Config
-from task_center.errors import AppError
-from task_center.services import access, captures, links, planner, runs, uploads
+from task_center.material_sources import (
+    STAGE_SELF_OUTPUT,
+    TAG_LABELS,
+    MaterialItem,
+    MaterialQuery,
+    MaterialSpec,
+    collect_material_sources,
+    stage_label,
+    tag_label,
+)
+from task_center.services import periods
 from task_center.storage.db import Database
-from task_center.weekutil import parse_date, week_label
+from task_center.weekutil import parse_date
 
 LONG_KINDS = ("month", "quarter", "year", "multi_year")
 KIND_LABELS = {
@@ -41,8 +53,64 @@ CATEGORY_LABELS = {
     "runs": "运行",
     "links": "读过的链接",
     "supplements": "对话补充",
+    "health": "健康与运动（Garmin）",
+    "context": "周期上下文",
+    "metrics": "周指标",
+    "children": "直接子周期已保存总结",
 }
 CHILD_KIND_LABELS = {"week": "周", "month": "月", "quarter": "季", "year": "年"}
+GENERIC_TAGS = {
+    "plan",
+    "file",
+    "run",
+    "link",
+    "capture",
+    "supplement",
+    "metrics",
+    "context",
+    "intent",
+    "next_steps",
+    "next_focus",
+}
+GROUP_ORDER = [
+    "work",
+    "life",
+    "study",
+    "health",
+    "sport",
+    "sleep",
+    "metrics",
+    "context",
+    "run",
+    "file",
+    "link",
+    "capture",
+    "supplement",
+    "other",
+]
+_STOP_WORDS = {
+    "本周",
+    "计划",
+    "完成",
+    "实现",
+    "继续",
+    "推进",
+    "工作",
+    "生活",
+    "今天",
+    "明天",
+    "项目",
+    "问题",
+    "支持",
+    "使用",
+    "进行",
+    "一个",
+    "一些",
+    "and",
+    "the",
+    "for",
+    "with",
+}
 
 
 def _tz(config: Config | None) -> ZoneInfo:
@@ -53,270 +121,323 @@ def _tz(config: Config | None) -> ZoneInfo:
         return ZoneInfo("UTC")
 
 
-def _local_date(stamp: str | None, tz: ZoneInfo) -> date | None:
-    if not stamp:
-        return None
-    text = str(stamp).strip()
-    if not text:
-        return None
-    try:
-        if len(text) == 10:
-            return parse_date(text)
-        parsed = datetime.fromisoformat(text)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=ZoneInfo("UTC"))
-    return parsed.astimezone(tz).date()
-
-
-def _local_window(start: date, end: date, tz: ZoneInfo) -> tuple[datetime, datetime]:
-    begin = datetime.combine(start, time.min, tzinfo=tz)
-    finish = datetime.combine(end + timedelta(days=1), time.min, tzinfo=tz)
-    return begin, finish
-
-
-def _excerpt(text: str, limit: int = 160) -> str:
+def _excerpt(text: str, limit: int = 220) -> str:
     cleaned = " ".join(str(text or "").split())
     if len(cleaned) <= limit:
         return cleaned
     return cleaned[: limit - 1] + "…"
 
 
-def _owner_query(owner_id: str | None) -> str:
-    return f"?owner_id={quote(owner_id)}" if owner_id else ""
+def _item_dict(spec: MaterialSpec, item: MaterialItem) -> dict[str, Any]:
+    stage = item.stage or spec.stage
+    tags = list(dict.fromkeys(item.tags or spec.tags or ("other",)))
+    return {
+        "source_id": item.source_id,
+        "category": spec.id,
+        "category_label": spec.title,
+        "time": item.time,
+        "source": item.source,
+        "title": item.title,
+        "summary": item.summary,
+        "href": item.href,
+        "object_id": item.object_id,
+        "tags": tags,
+        "tag_labels": [tag_label(tag) for tag in tags],
+        "stage": stage,
+        "stage_label": stage_label(stage),
+        "detail": item.detail or item.summary,
+        "metadata": dict(item.metadata),
+    }
 
 
-async def _week_cards(
-    db: Database, *, owner_id: str, start: date, end: date, owner_id_hint: str | None
+def _keyword_tokens(text: str) -> set[str]:
+    tokens = set(re.findall(r"[A-Za-z0-9_#]{2,}|[\u4e00-\u9fff]{2,}", str(text or "")))
+    cleaned: set[str] = set()
+    for token in tokens:
+        low = token.lower()
+        if low in _STOP_WORDS:
+            continue
+        if len(token) >= 2:
+            cleaned.add(low)
+    return cleaned
+
+
+def _keyword_score(card_text: str, item_text: str) -> int:
+    card_tokens = _keyword_tokens(card_text)
+    item_tokens = _keyword_tokens(item_text)
+    if not card_tokens or not item_tokens:
+        return 0
+    score = 0
+    for token in card_tokens:
+        if token in item_tokens or any(
+            token in other or other in token for other in item_tokens if len(other) >= 3
+        ):
+            score += 1
+        if score >= 3:
+            break
+    return min(score, 3) * 3
+
+
+def _content_tags(item: dict[str, Any]) -> list[str]:
+    tags = [str(tag) for tag in item.get("tags") or [] if str(tag)]
+    return tags or ["other"]
+
+
+def _primary_tag(item: dict[str, Any]) -> str:
+    content = [tag for tag in _content_tags(item) if tag not in GENERIC_TAGS]
+    if content:
+        return content[0]
+    tags = _content_tags(item)
+    return tags[0] if tags else "other"
+
+
+def _same_day(item: dict[str, Any], card: dict[str, Any]) -> bool:
+    item_day = str(item.get("time") or "")[:10]
+    card_day = str((card.get("metadata") or {}).get("entry_date") or card.get("time") or "")[:10]
+    return bool(item_day and card_day and item_day == card_day)
+
+
+def _link_materials(
+    items: list[dict[str, Any]],
+    overrides: dict[str, str] | None = None,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Associate non-card materials to cards; return (cards_with_links, unlinked)."""
+
+    cards = [item for item in items if item.get("category") == "cards"]
+    others = [item for item in items if item.get("category") != "cards"]
+    by_source = {item["source_id"]: item for item in items}
+    overrides = dict(overrides or {})
+    for card in cards:
+        card["materials"] = []
+        card["material_count"] = 0
+    for item in others:
+        item["related_card_ids"] = []
+        item["linked_by"] = ""
+        target_id = ""
+        override = overrides.get(item["source_id"])
+        if override is not None:
+            if override == "":
+                item["linked_by"] = "manual"
+                continue
+            if override in by_source and by_source[override].get("category") == "cards":
+                target_id = override
+                item["linked_by"] = "manual"
+        if not target_id:
+            explicit_card = str((item.get("metadata") or {}).get("card_id") or "")
+            for card in cards:
+                if explicit_card and card.get("object_id") == explicit_card:
+                    target_id = card["source_id"]
+                    item["linked_by"] = "explicit"
+                    break
+        if not target_id and cards:
+            best_score = 0
+            best_ids: list[str] = []
+            item_text = (
+                f"{item.get('title', '')} {item.get('summary', '')} {item.get('detail', '')}"
+            )
+            item_tags = set(_content_tags(item))
+            for card in cards:
+                score = 0
+                card_text = (
+                    f"{card.get('title', '')} {card.get('summary', '')} {card.get('detail', '')}"
+                )
+                score += _keyword_score(card_text, item_text)
+                card_tags = set(_content_tags(card))
+                if item_tags & card_tags:
+                    score += 3
+                if _same_day(item, card):
+                    score += 1
+                if score > best_score:
+                    best_score = score
+                    best_ids = [card["source_id"]]
+                elif score == best_score and score > 0:
+                    best_ids.append(card["source_id"])
+            if best_score >= 3 and len(best_ids) == 1:
+                target_id = best_ids[0]
+                item["linked_by"] = "auto"
+        if target_id and target_id in by_source:
+            card = by_source[target_id]
+            item["related_card_ids"] = [target_id]
+            card.setdefault("materials", []).append(item)
+            card["material_count"] = len(card["materials"])
+    unlinked = [item for item in others if not item.get("related_card_ids")]
+    return cards, unlinked
+
+
+def _group_materials(
+    cards: list[dict[str, Any]], unlinked: list[dict[str, Any]]
 ) -> list[dict[str, Any]]:
-    entries = await planner.list_entries_between(
-        db, owner_id=owner_id, start_date=start, end_date=end
+    groups: dict[str, dict[str, Any]] = {}
+
+    def _group(key: str) -> dict[str, Any]:
+        if key not in groups:
+            groups[key] = {
+                "key": key,
+                "label": tag_label(key),
+                "cards": [],
+                "materials": [],
+            }
+        return groups[key]
+
+    for card in cards:
+        _group(_primary_tag(card))["cards"].append(card)
+    for item in unlinked:
+        _group(_primary_tag(item))["materials"].append(item)
+    order = {key: index for index, key in enumerate(GROUP_ORDER)}
+    return sorted(
+        groups.values(),
+        key=lambda group: (order.get(str(group["key"]), len(order)), str(group["key"])),
     )
-    week_key = week_label(start)
-    items: list[dict[str, Any]] = []
-    for entry in entries:
-        time_text = str(entry.get("entry_date") or "")
-        if entry.get("time_label"):
-            time_text = f"{time_text} {entry['time_label']}"
-        items.append(
-            {
-                "source_id": f"card_{entry['id']}",
-                "category": "cards",
-                "time": time_text,
-                "source": f"周计划 · {entry.get('tag_display') or entry.get('tag') or ''}".strip(),
-                "title": _excerpt(str(entry.get("content") or ""), 80) or "（无内容卡片）",
-                "summary": _excerpt(str(entry.get("content") or ""), 220),
-                "href": f"/planner?week={quote(week_key)}#{quote(str(entry['id']))}",
-                "edit_href": f"/planner/entries/{quote(str(entry['id']))}/edit",
-                "object_id": str(entry["id"]),
-            }
+
+
+def material_summary_text(materials: dict[str, Any]) -> str:
+    """Deterministic plain-language material summary used as first AI message."""
+
+    categories = materials.get("categories") or []
+    total = int(materials.get("total") or 0)
+    if total == 0:
+        lines = ["本周材料汇总：当前周期还没有可用材料。"]
+        if materials.get("gaps"):
+            lines.append(
+                "缺口："
+                + "；".join(
+                    str(gap.get("label") or gap.get("key") or "") for gap in materials["gaps"][:5]
+                )
+            )
+        return "\n".join(lines)
+    lines = ["本周材料汇总（先做简单整理，可在对话中继续补充）："]
+    cat_parts = [
+        f"{category.get('label', '')} {category.get('count', 0)} 条" for category in categories
+    ]
+    if cat_parts:
+        lines.append("- 材料：" + "、".join(cat_parts))
+    cards = materials.get("cards") or []
+    unlinked = materials.get("unlinked") or []
+    linked_count = sum(int(card.get("material_count") or 0) for card in cards)
+    if cards:
+        lines.append(
+            f"- 周计划卡片 {len(cards)} 张，已自动关联材料 {linked_count} 条；"
+            f"未关联材料 {len(unlinked)} 条。"
         )
-    return items
-
-
-async def _week_captures(
-    db: Database, *, owner_id: str, period_id: str, start: date, end: date, tz: ZoneInfo
-) -> list[dict[str, Any]]:
-    actor = await access.owner_actor(db, owner_id)
-    rows = await captures.list_captures(db, actor=actor, owner_id=owner_id, limit=1000)
-    items: list[dict[str, Any]] = []
-    for row in rows:
-        meta_period = str((row.get("meta") or {}).get("period_id") or "")
-        matched = meta_period == period_id
-        if not matched:
-            day = _local_date(str(row.get("occurred_at") or ""), tz)
-            if day is not None and start <= day <= end and row.get("source") != "other":
-                matched = True
-        if not matched:
-            continue
-        title = str(row.get("title") or "").strip()
-        body = str(row.get("body") or "").strip()
-        link = str(row.get("link") or "").strip()
-        summary = _excerpt(body or link or title, 220)
-        items.append(
-            {
-                "source_id": f"cap_{row['id']}",
-                "category": "captures",
-                "time": str(row.get("occurred_at") or row.get("created_at") or "")[:19],
-                "source": f"捕获 · {row.get('source') or 'manual'}",
-                "title": title or _excerpt(body or link or row["id"], 80),
-                "summary": summary,
-                "href": f"/capture{_owner_query(owner_id)}#capture-{row['id']}",
-                "object_id": str(row["id"]),
-            }
+        for card in cards[:8]:
+            rel = card.get("materials") or []
+            suffix = f"（关联 {len(rel)} 条）" if rel else "（暂无关联材料）"
+            lines.append(f"  · {card.get('title', '')}{suffix}")
+        if len(cards) > 8:
+            lines.append(f"  · 其余 {len(cards) - 8} 张卡片见材料区。")
+    if unlinked:
+        lines.append(
+            "- 未关联到卡片的材料："
+            + "、".join(f"{item.get('title', '')}" for item in unlinked[:8])
+            + ("等" if len(unlinked) > 8 else "")
         )
-    return items
-
-
-async def _week_files(
-    db: Database,
-    config: Config | None,
-    *,
-    owner_id: str,
-    start: date,
-    end: date,
-    tz: ZoneInfo,
-) -> list[dict[str, Any]]:
-    if config is None:
-        return []
-    admin = await access.ensure_default_admin(db)
-    legacy_admin = admin.id
-    try:
-        files = await asyncio.to_thread(
-            uploads.list_uploads, config, owner_ids=[owner_id], legacy_admin_id=legacy_admin
+    groups = materials.get("groups") or []
+    if groups:
+        group_parts = [
+            f"{group['label']} {len(group['cards']) + len(group['materials'])} 项"
+            for group in groups
+        ]
+        lines.append("- 按标签分组：" + "、".join(group_parts))
+    context_items = [
+        item
+        for category in categories
+        if category.get("key") == "context"
+        for item in category.get("items") or []
+    ]
+    if context_items:
+        lines.append(
+            "- 周期上下文："
+            + "；".join(
+                f"{item.get('title', '')}：{item.get('summary', '')}" for item in context_items[:3]
+            )
         )
-    except AppError:
-        return []
-    items: list[dict[str, Any]] = []
-    for item in files:
-        if item.get("owner_id") not in (owner_id, None):
-            continue
-        day = _local_date(str(item.get("mtime") or ""), tz)
-        if day is None or not (start <= day <= end):
-            continue
-        path = str(item.get("path") or "")
-        relative = str(item.get("relative") or item.get("name") or "")
-        href = (
-            f"/artifacts/view?path={quote(path)}"
-            if item.get("is_markdown")
-            else f"/artifacts/download?path={quote(path)}"
+    else:
+        lines.append("- 周期上下文：未找到本周期意图，想先确认：本周期你最想推进什么？")
+    lines.append("- 复盘时也顺便确认：下一周期（下周）的重点/意图是什么？")
+    if materials.get("gaps"):
+        lines.append(
+            "- 缺口："
+            + "；".join(
+                str(gap.get("label") or gap.get("key") or "") for gap in materials["gaps"][:5]
+            )
         )
-        items.append(
-            {
-                "source_id": f"file_{item.get('name')}",
-                "category": "files",
-                "time": str(item.get("mtime") or "")[:19],
-                "source": "文件",
-                "title": str(item.get("title") or item.get("name") or ""),
-                "summary": f"{relative} · {item.get('size')} bytes",
-                "href": href,
-                "object_id": relative,
-            }
-        )
-    return items
+    return "\n".join(lines)
 
 
-async def _week_runs(
-    db: Database, *, owner_id: str, start: date, end: date, tz: ZoneInfo
-) -> list[dict[str, Any]]:
-    listing = await runs.list_runs(db, owner_ids=[owner_id], limit=200)
-    items: list[dict[str, Any]] = []
-    for item in listing.get("items") or []:
-        day = _local_date(str(item.get("created_at") or ""), tz)
-        if day is None or not (start <= day <= end):
-            continue
-        summary = str(item.get("summary_text") or item.get("command_preview") or "").strip()
-        items.append(
-            {
-                "source_id": f"run_{item.get('id')}",
-                "category": "runs",
-                "time": str(item.get("created_at") or "")[:19],
-                "source": f"运行 · {item.get('status') or ''}".strip(),
-                "title": str(item.get("script_name") or item.get("id") or ""),
-                "summary": _excerpt(summary, 220),
-                "href": f"/runs/{quote(str(item.get('id')))}{_owner_query(owner_id)}",
-                "object_id": str(item.get("id")),
-            }
-        )
-    return items
-
-
-async def _week_links(
-    db: Database, *, owner_id: str, start: date, end: date, tz: ZoneInfo
-) -> list[dict[str, Any]]:
-    begin, finish = _local_window(start, end, tz)
-    try:
-        events = await links.list_link_clicks_between(
-            db, owner_id=owner_id, start_utc=begin, end_utc=finish
-        )
-    except Exception:  # pragma: no cover - defensive
-        return []
-    items: list[dict[str, Any]] = []
-    for event in events:
-        title = str(event.get("title") or "").strip() or str(event.get("url") or "")
-        items.append(
-            {
-                "source_id": f"link_{event['link_id']}_{event['id']}",
-                "category": "links",
-                "time": str(event.get("clicked_at") or "")[:19],
-                "source": f"链接 · {event.get('source') or 'link'}",
-                "title": title,
-                "summary": str(event.get("url") or ""),
-                "href": str(event.get("proxy_path") or ""),
-                "object_id": str(event["link_id"]),
-                "clicked_at": event.get("clicked_at"),
-            }
-        )
-    return items
-
-
-def _supplement_items(extras: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    items: list[dict[str, Any]] = []
-    for extra in extras:
-        items.append(
-            {
-                "source_id": f"supp_{extra.get('id')}",
-                "category": "supplements",
-                "time": str(extra.get("added_at") or "")[:19],
-                "source": "对话补充",
-                "title": str(extra.get("title") or "补充材料"),
-                "summary": _excerpt(str(extra.get("text") or ""), 240),
-                "href": "#review-materials",
-                "object_id": str(extra.get("id") or ""),
-            }
-        )
-    return items
-
-
-async def week_materials(
+async def _week_materials(
     db: Database,
     *,
     owner_id: str,
     period: dict[str, Any],
     config: Config | None,
-    extras: list[dict[str, Any]] | None = None,
+    extras: list[dict[str, Any]] | None,
+    actor: Any = None,
+    include_raw: bool = False,
+    overrides: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    tz = _tz(config)
     start = parse_date(str(period["start_date"]))
     end = parse_date(str(period["end_date"]))
-    categories: list[dict[str, Any]] = []
-    cards = await _week_cards(db, owner_id=owner_id, start=start, end=end, owner_id_hint=None)
-    capture_items = await _week_captures(
-        db, owner_id=owner_id, period_id=str(period["id"]), start=start, end=end, tz=tz
+    query = MaterialQuery(
+        owner_id=owner_id,
+        period=period,
+        start_date=start,
+        end_date=end,
+        config=config,
+        database=db,
+        actor=actor,
+        extras=tuple(item for item in (extras or []) if isinstance(item, dict)),
+        include_raw=include_raw,
     )
-    file_items = await _week_files(db, config, owner_id=owner_id, start=start, end=end, tz=tz)
-    run_items = await _week_runs(db, owner_id=owner_id, start=start, end=end, tz=tz)
-    link_items = await _week_links(db, owner_id=owner_id, start=start, end=end, tz=tz)
-    supplement_items = _supplement_items(list(extras or []))
-    groups = {
-        "cards": cards,
-        "captures": capture_items,
-        "files": file_items,
-        "runs": run_items,
-        "links": link_items,
-        "supplements": supplement_items,
-    }
-    for key in ("cards", "captures", "files", "runs", "links", "supplements"):
-        items = groups[key]
-        if not items:
+    return await _collect_from_sources(query, overrides=overrides)
+
+
+async def _collect_from_sources(
+    query: MaterialQuery, *, overrides: dict[str, str] | None = None
+) -> dict[str, Any]:
+    results, notes = await collect_material_sources(query)
+    categories: list[dict[str, Any]] = []
+    all_items: list[dict[str, Any]] = []
+    for spec, items in results:
+        normalized = [_item_dict(spec, item) for item in items]
+        if not normalized:
             continue
+        all_items.extend(normalized)
         categories.append(
             {
-                "key": key,
-                "label": CATEGORY_LABELS[key],
-                "items": items,
-                "count": len(items),
+                "key": spec.id,
+                "label": spec.title,
+                "description": spec.description,
+                "tags": list(spec.tags),
+                "stage": spec.stage,
+                "items": normalized,
+                "count": len(normalized),
             }
         )
-    return {
-        "level": "week",
+    cards, unlinked = _link_materials(all_items, overrides)
+    groups = _group_materials(cards, unlinked)
+    result: dict[str, Any] = {
+        "level": str(query.period.get("kind") or "week"),
         "categories": categories,
+        "groups": groups,
+        "cards": cards,
+        "unlinked": unlinked,
         "gaps": [],
         "children": [],
-        "notes": [],
-        "total": sum(cat["count"] for cat in categories),
+        "notes": notes,
+        "total": len(all_items),
+        "source_specs": [
+            {
+                "id": spec.id,
+                "title": spec.title,
+                "description": spec.description,
+                "tags": list(spec.tags),
+                "stage": spec.stage,
+            }
+            for spec, _items in results
+        ],
     }
+    result["summary_text"] = material_summary_text(result)
+    return result
 
 
 async def long_period_materials(
@@ -324,11 +445,16 @@ async def long_period_materials(
     *,
     owner_id: str,
     period: dict[str, Any],
+    actor: Any = None,
+    include_raw: bool = False,
+    config: Config | None = None,
+    extras: list[dict[str, Any]] | None = None,
+    overrides: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     """Materials for month/quarter/year/multi_year: saved child summaries only."""
     from task_center.services import review_chat, reviews, rollup
 
-    plan = await rollup.rollup_plan(db, str(period["id"]), actor=None, owner_id=owner_id)
+    plan = await rollup.rollup_plan(db, str(period["id"]), actor=actor, owner_id=owner_id)
     categories_items: list[dict[str, Any]] = []
     gaps: list[dict[str, Any]] = []
     children_summary: list[dict[str, Any]] = []
@@ -384,6 +510,10 @@ async def long_period_materials(
                         else ""
                     ),
                     "object_id": str(summary_id or ""),
+                    "tags": ["context"],
+                    "stage": STAGE_SELF_OUTPUT,
+                    "detail": markdown,
+                    "metadata": {"kind": kind, "key": key},
                 }
             )
             children_summary.append(
@@ -423,20 +553,85 @@ async def long_period_materials(
             {
                 "key": "children",
                 "label": "直接子周期已保存总结",
+                "description": "默认只汇总直接子周期已保存总结；不直接读取原始材料。",
+                "tags": ["context"],
+                "stage": STAGE_SELF_OUTPUT,
                 "items": categories_items,
                 "count": len(categories_items),
             }
         )
-    return {
+    notes = (
+        [f"仅读取直接子周期已保存总结（{len(categories_items)} 份）；未保存/缺期见下。"]
+        if plan["children"]
+        else []
+    )
+    if include_raw:
+        start, end = _long_bounds(period, config)
+        if start is not None and end is not None:
+            query = MaterialQuery(
+                owner_id=owner_id,
+                period=period,
+                start_date=start,
+                end_date=end,
+                config=config,
+                database=db,
+                actor=actor,
+                extras=tuple(item for item in (extras or []) if isinstance(item, dict)),
+                include_raw=True,
+            )
+            raw = await _collect_from_sources(query, overrides=overrides)
+            for category in raw["categories"]:
+                category["raw"] = True
+                categories.append(category)
+            notes.append("已按需核对原始材料（长周期默认不直接读取）。")
+            result = raw
+            result["categories"] = categories
+            result["gaps"] = gaps
+            result["children"] = children_summary
+            result["notes"] = notes
+            result["total"] = sum(cat["count"] for cat in categories)
+            result["summary_text"] = material_summary_text(result)
+            return result
+    result = {
         "level": str(period.get("kind") or ""),
         "categories": categories,
+        "groups": _group_materials(
+            [],
+            [item for category in categories for item in category.get("items") or []],
+        ),
+        "cards": [],
+        "unlinked": [item for category in categories for item in category.get("items") or []],
         "gaps": gaps,
         "children": children_summary,
-        "notes": [f"仅读取直接子周期已保存总结（{len(categories_items)} 份）；未保存/缺期见下。"]
-        if plan["children"]
-        else [],
+        "notes": notes,
         "total": len(categories_items),
+        "source_specs": [
+            {
+                "id": "children",
+                "title": "直接子周期已保存总结",
+                "description": "默认只汇总直接子周期已保存总结",
+                "tags": ["context"],
+                "stage": STAGE_SELF_OUTPUT,
+            }
+        ],
     }
+    result["summary_text"] = material_summary_text(result)
+    return result
+
+
+def _long_bounds(period: dict[str, Any], config: Config | None) -> tuple[date | None, date | None]:
+    try:
+        if period.get("start_date") and period.get("end_date"):
+            return parse_date(str(period["start_date"])), parse_date(str(period["end_date"]))
+        raw_config = period.get("config")
+        bounds = periods.container_bounds(
+            str(period.get("kind") or ""),
+            str(period.get("key") or ""),
+            raw_config if isinstance(raw_config, dict) else {},
+        )
+        return bounds
+    except Exception:
+        return None, None
 
 
 async def collect_materials(
@@ -446,22 +641,50 @@ async def collect_materials(
     period: dict[str, Any],
     config: Config | None = None,
     extras: list[dict[str, Any]] | None = None,
+    actor: Any = None,
+    include_raw: bool = False,
+    overrides: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     kind = str(period.get("kind") or "")
     if kind == "week":
-        return await week_materials(
-            db, owner_id=owner_id, period=period, config=config, extras=extras
+        return await _week_materials(
+            db,
+            owner_id=owner_id,
+            period=period,
+            config=config,
+            extras=extras,
+            actor=actor,
+            include_raw=include_raw,
+            overrides=overrides,
         )
     if kind in LONG_KINDS:
-        return await long_period_materials(db, owner_id=owner_id, period=period)
+        return await long_period_materials(
+            db,
+            owner_id=owner_id,
+            period=period,
+            actor=actor,
+            include_raw=include_raw,
+            config=config,
+            extras=extras,
+            overrides=overrides,
+        )
     return {
         "level": kind,
         "categories": [],
+        "groups": [],
+        "cards": [],
+        "unlinked": [],
         "gaps": [],
         "children": [],
         "notes": [],
         "total": 0,
+        "source_specs": [],
+        "summary_text": "当前周期还没有可用材料。",
     }
+
+
+def group_label(key: str) -> str:
+    return TAG_LABELS.get(key, key)
 
 
 __all__ = [
@@ -470,6 +693,7 @@ __all__ = [
     "KIND_LABELS",
     "LONG_KINDS",
     "collect_materials",
+    "group_label",
     "long_period_materials",
-    "week_materials",
+    "material_summary_text",
 ]

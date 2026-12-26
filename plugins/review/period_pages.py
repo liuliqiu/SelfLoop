@@ -656,6 +656,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         notice: str = "",
         error: str = "",
         ai_error: str = "",
+        include_raw: bool = False,
     ) -> dict[str, Any]:
         period, target, can_write = await period_home.resolve_period_view(
             state.database, actor=actor, kind=kind, key=key, owner_id=owner_id, ensure=True
@@ -669,6 +670,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             can_write=can_write,
             gateway=gateway,
             actor=actor,
+            include_raw=include_raw,
         )
         breadcrumb = await period_home.breadcrumb_for(
             state.database,
@@ -803,6 +805,9 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             + ("&owner_id=" + quote(owner_id) if owner_id else ""),
             "planner_href": "/planner",
             "materials": data["materials"],
+            "material_summary": data.get("material_summary", ""),
+            "material_links": data.get("material_links", {}),
+            "include_raw": include_raw,
             "philosophy": data["philosophy"],
             "draft": data["draft"],
             "draft_markdown": data["draft_markdown"],
@@ -1243,7 +1248,19 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 summaries_href="/periods/summaries" + _owner_query(owner_id),
                 summary_href="/periods/summaries" + _owner_query(owner_id),
                 planner_href="/planner",
-                materials={"categories": [], "gaps": [], "children": [], "notes": [], "total": 0},
+                materials={
+                    "categories": [],
+                    "groups": [],
+                    "cards": [],
+                    "unlinked": [],
+                    "gaps": [],
+                    "children": [],
+                    "notes": [],
+                    "total": 0,
+                    "summary_text": "",
+                },
+                material_summary="",
+                material_links={},
                 philosophy=[],
                 draft=None,
                 draft_markdown="",
@@ -1274,6 +1291,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
             "draft_added": "已写入未确认草稿",
             "gap_now": "已标记为现在补充：请在对话中补充具体内容",
             "gap_next": "已标记为下周期加强，保存总结时会进入候选",
+            "material_linked": "已更新材料关联",
         }
         request_notice = request.query_params.get("notice", "") or done_map.get(
             request.query_params.get("done", ""), ""
@@ -1289,6 +1307,7 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 notice=request_notice,
                 error=request.query_params.get("error", ""),
                 ai_error=request.query_params.get("ai_error", ""),
+                include_raw=request.query_params.get("raw") == "1",
             )
         except AppError as exc:
             return _error_page(
@@ -1323,7 +1342,19 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
                 summaries_href="/periods/summaries" + _owner_query(owner_id),
                 summary_href="/periods/summaries" + _owner_query(owner_id),
                 planner_href="/planner",
-                materials={"categories": [], "gaps": [], "children": [], "notes": [], "total": 0},
+                materials={
+                    "categories": [],
+                    "groups": [],
+                    "cards": [],
+                    "unlinked": [],
+                    "gaps": [],
+                    "children": [],
+                    "notes": [],
+                    "total": 0,
+                    "summary_text": "",
+                },
+                material_summary="",
+                material_links={},
                 philosophy=[],
                 draft=None,
                 draft_markdown="",
@@ -1405,6 +1436,29 @@ def create_router(templates: Jinja2Templates) -> APIRouter:
         except AppError as exc:
             return _redirect_to_review(kind, key, owner_id, error=exc.message)
         return _redirect_to_review(kind, key, owner_id, done="supplement", view="card")
+
+    @router.post("/periods/{kind}/{key}/review/material-links")
+    async def period_review_material_link(request: Request, kind: str, key: str) -> Response:
+        state = _state(request)
+        actor = get_current_user(request)
+        owner_id = request.query_params.get("owner_id")
+        form = await request.form()
+        try:
+            await period_actions.assert_write_space(state.database, actor=actor, owner_id=owner_id)
+            period, target, _cw = await period_home.resolve_period_view(
+                state.database, actor=actor, kind=kind, key=key, owner_id=owner_id
+            )
+            await review_chat.set_material_link(
+                state.database,
+                str(period["id"]),
+                material_source_id=_form_text(form, "material_source_id"),
+                card_source_id=_form_text(form, "card_source_id"),
+                actor=actor,
+                owner_id=target,
+            )
+        except AppError as exc:
+            return _redirect_to_review(kind, key, owner_id, error=exc.message)
+        return _redirect_to_review(kind, key, owner_id, done="material_linked", view="card")
 
     @router.post("/periods/{kind}/{key}/review/draft")
     async def period_review_draft_append(request: Request, kind: str, key: str) -> Response:

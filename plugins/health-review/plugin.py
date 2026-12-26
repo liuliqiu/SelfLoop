@@ -17,6 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 from task_center.services.review_health import HealthReviewSectionProvider
+from task_center.services.review_material_providers import GarminHealthMaterialProvider
 
 
 class Plugin:
@@ -28,6 +29,7 @@ class Plugin:
     def register(self, ctx: Any) -> None:
         self.provider = HealthReviewSectionProvider()
         ctx.register_review_section_provider(self.provider)
+        ctx.register_material_source(GarminHealthMaterialProvider())
 
     def unload(self) -> None:
         self.provider = None
