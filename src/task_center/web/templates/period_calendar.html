@@ -58,7 +58,7 @@
           {% else %}<span class="muted small">未准备</span>{% endif %}
         </td>
         <td>
-          {% if row.coverage is not none %}{{ row.coverage.confirmed }}/{{ row.coverage.denominator }}（{{ row.coverage.percent }}%）
+          {% if row.coverage is not none %}{{ row.coverage.summarized }}/{{ row.coverage.denominator }}（{{ row.coverage.percent }}%）
           {% else %}<span class="muted small">—</span>{% endif %}
           {% if row.stale %}<span class="badge status-warn">可能过期</span>{% endif %}
         </td>
@@ -83,7 +83,7 @@
   {% for row in rollup_rows %}
   <div style="margin-bottom:12px">
     <strong>{{ row.parent.key }}</strong>
-    <span class="muted small">确认 {{ row.coverage.confirmed }}/{{ row.coverage.denominator }}（{{ row.coverage.percent }}%）</span>
+    <span class="muted small">确认 {{ row.coverage.summarized }}/{{ row.coverage.denominator }}（{{ row.coverage.percent }}%）</span>
     {% if row.gaps %}<div class="muted small">缺口：{% for gap in row.gaps %}{{ gap.key }}（{{ gap.reason }}）{{ '、' if not loop.last else '' }}{% endfor %}</div>{% endif %}
     {% if row.incomplete %}<div class="muted small">未完整覆盖：{% for item in row.incomplete %}{{ item.key }}{{ '、' if not loop.last else '' }}{% endfor %}</div>{% endif %}
   </div>

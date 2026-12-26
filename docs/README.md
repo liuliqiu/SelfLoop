@@ -16,11 +16,11 @@ SelfLoop 是一个本地优先的任务中心：v0.1.0 已实现「一条 shell 
 | 0 | [plugin-dev-guide.md](plugin-dev-guide.md) | 插件开发者路径（flows → plugins → ADR-002 → template）；从模板到上线、清单字段现状、`config_schema`/`ctx.config`/`settings_section`、钩子对照表、降级与协作约定、测试示例 | 插件开发者 |
 | 0 | [plugins.md](plugins.md) | 插件运行时事实来源：发现/清单/生命周期/贡献点/事件总线/`plugin_migrations`/配置与启停/失败隔离/内置插件与模板 | 插件开发者、架构 |
 | 0 | [ai-gateway.md](ai-gateway.md) | AI Gateway 配置、profile、prompt/tool、审计/预算/限流与 AI 工作流（预备/陪练/上卷/分类/计划/维护/反馈） | 用户、运维、插件开发者 |
-| 0 | [adr/ADR-001](adr/ADR-001-domain-boundaries.md) ~ [ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md) | 架构决策：领域边界、插件 SPI 与贡献点、BoundaryDecision 与上卷、空间/归属/隔离、认证与智能体空间、投递副本与请求、AI Gateway 与工作流、插件所有权声明与冲突让位 | 架构、开发者 |
+| 0 | [adr/ADR-001](adr/ADR-001-domain-boundaries.md) ~ [ADR-009](adr/ADR-009-review-process-static-summary.md) | 架构决策：领域边界、插件 SPI 与贡献点、BoundaryDecision 与上卷、空间/归属/隔离、认证与智能体空间、投递副本与请求、AI Gateway 与工作流、插件所有权声明与冲突让位、动态过程 + 静态总结 | 架构、开发者 |
 | 0 | [migration-strategy.md](migration-strategy.md)、[glossary.md](glossary.md)、[open-source-scope.md](open-source-scope.md) | 旧 Task Center → SelfLoop 迁移策略、领域词典、开源范围 | 所有人 |
 | 0 | [task-center-overview.md](task-center-overview.md) | 入口概览（旧结构 + 新模型指针） | 所有人 |
 
-> 说明：`docs/flows.md`、`docs/plugin-dev-guide.md`、`docs/plugins.md`、`docs/ai-gateway.md` 与 ADR-001~008 是当前已实现行为的文档；`#9` 等后续 issue 的能力尚未实现，不在这些文档中写成已完成。`docs/planning/` 为规划输入，`docs/selfdev/` 为历史归档。
+> 说明：`docs/flows.md`、`docs/plugin-dev-guide.md`、`docs/plugins.md`、`docs/ai-gateway.md` 与 ADR-001~009 是当前已实现行为的文档；`#9` 等后续 issue 的能力尚未实现，不在这些文档中写成已完成。`docs/planning/` 为规划输入，`docs/selfdev/` 为历史归档。
 
 ### 2.2 旧 Task Center 历史设计（`docs/01`–`docs/21`，冲突时以新 ADR 为准）
 
@@ -48,7 +48,7 @@ SelfLoop 是一个本地优先的任务中心：v0.1.0 已实现「一条 shell 
 | 20 | [20-garmin-health.md](20-garmin-health.md) | Garmin 健康数据取数脚本：睡眠/身体电量/训练状态/HRV、token、fixture、按天 JSON | 所有人 |
 | 21 | [21-garmin-runs.md](21-garmin-runs.md) | Garmin 跑步 FIT 动态：活动列表、FIT 解析、按公里分段、周聚合、周计划卡片回写 | 所有人 |
 
-刚接触 SelfLoop 时先读 2.1 的当前文档（flows → plugin-dev-guide/plugins → ADR-001~008 → ai-gateway）；需要追旧 Task Center 背景时再读 01、10、02、08、09；修命令导入时读 11，修定时时读 14，改链接代理/文件中心时读 15，改技术雷达周报时读 13/16，改默认阅读模式时读 17，改周计划/周总结时读 18，改周数据可视化时读 19，改 Garmin 健康取数时读 20，改 Garmin 跑步动态/卡片回写时读 21。**实现 v0.1.0 时以文档 10 为准，v0.2.0 定时以文档 14 为准，v0.2.1 链接代理以文档 15 为准，v0.2.2 安全阅读模式以文档 17 为准，v0.4.0 周计划/周总结以文档 18 为准，技术雷达周报以文档 16 为准**；文档 03–07 描述的是长期方向，与当前版本的差异已在各文档开头标注。
+刚接触 SelfLoop 时先读 2.1 的当前文档（flows → plugin-dev-guide/plugins → ADR-001~009 → ai-gateway）；需要追旧 Task Center 背景时再读 01、10、02、08、09；修命令导入时读 11，修定时时读 14，改链接代理/文件中心时读 15，改技术雷达周报时读 13/16，改默认阅读模式时读 17，改周计划/周总结时读 18，改周数据可视化时读 19，改 Garmin 健康取数时读 20，改 Garmin 跑步动态/卡片回写时读 21。**实现 v0.1.0 时以文档 10 为准，v0.2.0 定时以文档 14 为准，v0.2.1 链接代理以文档 15 为准，v0.2.2 安全阅读模式以文档 17 为准，v0.4.0 周计划/周总结以文档 18 为准，技术雷达周报以文档 16 为准**；文档 03–07 描述的是长期方向，与当前版本的差异已在各文档开头标注。
 
 ## 3. 设计先行规则
 
@@ -107,6 +107,7 @@ SelfLoop 是一个本地优先的任务中心：v0.1.0 已实现「一条 shell 
 | Garmin 健康取数脚本 | ✅ | 睡眠/身体电量（7 天窗口切片）/训练状态/HRV 按天 JSON、ISO 周聚合、missing/空数据标记、周总结健康行、历史追加、每周日定时；见 [20](20-garmin-health.md) |
 | Garmin 跑步 FIT 动态 | ✅ | 跑步活动列表、FIT 下载解析、概要/跑步动态/按公里分段、weekly `runs` 聚合、`life/运动` 卡片机器块回写、周总结「本周数据」跑步动态两行；见 [21](21-garmin-runs.md)（当前 613 tests） |
 | 周期复盘对话化（#29） | ✅ | 周期中心收为周计划/复盘/总结三页签（旧 `/periods/calendar`、`/periods/catchup` 仍可达）；周材料覆盖卡片/捕获/文件/运行/逐次 LinkClick 链接（空类别不显示），长周期只读直接子周期已确认总结与缺口去补；多轮对话同一份草稿（卡片/Markdown 双视图同源、切换不调 AI）；结束仅 Markdown 定稿+候选勾选、PlannerEntry 来源幂等建卡；设置→周期「复盘理念」可增删改名排序恢复默认（仅下次新复盘生效、不打断当前）；schema v12 增量迁移（`link_clicks`、`reviews.markdown`、`planner_entries.source`），旧复盘/周总结仍可读 |
+| 动态过程 + 静态总结（ADR-009，schema v13） | ✅ | 材料动态、过程动态（`review_processes`）、总结静态（`reviews.markdown`，无 draft/confirmed 状态）；工作台三态（静态总结 / 未确认草稿 / 尚未保存总结）；已有总结后只可编辑 Markdown 并保留 `review_summary_revisions` 修改历史；父周期覆盖率只统计有静态总结的子周期；`scripts/migrate_legacy_summaries.py` 迁移旧周总结/父总结为静态总结（dry-run/备份/幂等/冲突跳过/可选周计划卡片）；旧 `/summaries` 与旧表保留 |
 | P2 插件运行时 + 设置中心（#1–#6 已落地） | ✅ | 插件发现/清单/依赖/生命周期/贡献点/事件/`plugin_migrations`/默认禁用+设置页热启停与配置/账号/模型；周期 Period/Review/Capture/Evidence/PlanItem/BoundaryDecision/rollup；U4 请求与投递副本；AI Gateway + AI 工作流；个人插件 garmin/health-review/visuals/radar/automation/review/capture/assistant。流程见 [flows.md](flows.md)，开发者路径见 [plugin-dev-guide.md](plugin-dev-guide.md)，运行时见 [plugins.md](plugins.md)，AI 见 [ai-gateway.md](ai-gateway.md)，ADR 见 [adr/](adr/)（当前 904 tests） |
 
 实现进度以 [09-roadmap.md](09-roadmap.md) 与文档 10 的工作计划为准。README 只做入口介绍，不重复设计细节。

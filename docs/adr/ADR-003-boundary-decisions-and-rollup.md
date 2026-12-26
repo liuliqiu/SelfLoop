@@ -2,7 +2,8 @@
 
 - 状态：已接受（P0），细节在 P3 实施阶段定稿
 - 日期：2026-12-21
-- 相关：[ADR-001](ADR-001-domain-boundaries.md)、[ADR-006](ADR-006-delivery-copy-and-requests.md)、[docs/planning/规划输入说明.md](../planning/规划输入说明.md) §5、决定 D2
+- 相关：[ADR-001](ADR-001-domain-boundaries.md)、[ADR-006](ADR-006-delivery-copy-and-requests.md)、[ADR-009](ADR-009-review-process-static-summary.md)、[docs/planning/规划输入说明.md](../planning/规划输入说明.md) §5、决定 D2
+- 注：§2.4、§2.5 与 §5 中关于 Review `confirmed/draft/skipped` 状态机、确认冻结证据、只汇总已确认子复盘的旧实现约定，已由 ADR-009（动态过程 + 静态总结、取消复盘状态机）替代；归属决定与覆盖率/缺口计算规则仍然有效。
 
 ## 1. 背景
 
@@ -98,7 +99,7 @@
   - `quarter → year`：`prev` = 上一年，`next` = 下一年。
 - `boundary_decisions` 唯一键 `(owner_id, child_kind, child_key, parent_kind)`；覆盖决定时把旧值追加到 `history`（可审计）；删除即回到默认。决定只影响上卷归属，不修改 `periods.start_date/end_date/status` 或子周期复盘内容。
 - 上卷解析：`services/rollup.py` 的 `rollup_plan` 为每个父周期枚举可能归属的子周期槽位（跨月周/跨季月会被相邻父周期各枚举一次，再按决定/默认只保留唯一归属，因此一个子周期只属于一个父周期，绝不 50/50）。
-- 覆盖率：分母 = 归属到父**且已存在**的子周期数；分子 = 其中复盘状态为 `confirmed` 的子周期数；`skipped` 计入分母不计入分子；不存在的槽位作为 `gaps`（`missing_period`）列出，不静默丢弃。缺失复盘记为 `missing_review`，草稿记为 `unconfirmed`。
+- 覆盖率（按 ADR-009 更新）：分母 = 归属到父**且已存在**的子周期数；分子 = 其中**已有静态总结（`reviews.markdown` 非空）**的子周期数；已跳过（`review_processes.skipped_at`）计入分母不计入分子；不存在的槽位作为 `gaps`（`missing_period`）列出，不静默丢弃。尚无总结记为 `missing_review`，不再存在 `confirmed/unconfirmed` 状态。
 - `multi_year`：只汇总**完整包含**的年份；边界年份列入 `incomplete`（`reason=incomplete_coverage`），既不计入覆盖率也不丢弃。
-- 父复盘草稿（P3A 规则拼接逻辑保留；P4B 已接入 `services/ai_workflows/`（包门面 `__init__.py`）的 `generate_rollup_draft`）：只聚合已确认子复盘；AI 草稿经 AI Gateway 生成并独立保存，不覆盖人工内容（AI 内容写入空的人工字段并始终记录在 `reviews.ai_meta`（`ai_fields`/`ai_source`/`ai_generated`/`rollup.sources`））；无 AI 或 AI 失败/关闭时保留 P3A 规则拼接降级（`fallback=true`）；父复盘已 `confirmed` 时 `regenerate` 不自动修改（返回 `reason=parent_confirmed`）；`ai_meta.rollup.sources` 记录每个子复盘的 `updated_at/status`，子复盘变化即 `stale=True`，重新生成刷新。
-- 旧数据：`services/period_migration.py` 提供只读 dry-run（`legacy_report`）与 `adapt_legacy(apply=True)` 适配器：`planner_summaries` → `periods` + `reviews`（manual 内容写 `output_text`/`intent`，生成内容与原始元数据保存在 `ai_meta.legacy`），`planner_entries` → `plan_items`（确定性 id `pi_legacy_<entry_id>`，幂等）；非日历区间（custom）跳过并报告。
+- 父周期上卷（按 ADR-009 更新）：只聚合已有静态总结的直接子周期；AI/规则上卷草稿写入父周期 `review_processes`（不再直接写总结）；父周期已有静态总结时 `regenerate` 不自动修改并返回 `reason=summary_exists`；父总结的 `ai_meta.rollup.sources` 记录子总结 `summary_id/updated_at`，子总结变化即 `stale=True`。人工显式保存/编辑总结才会写 `reviews.markdown`。
+- 旧数据（按 ADR-009 更新）：`services/period_migration.py` 的 `migrate_legacy_summaries` / `adapt_legacy` 与脚本 `scripts/migrate_legacy_summaries.py` 把 `planner_summaries.content` 原样写入静态总结 `reviews.markdown`（不生成草稿/过程/状态，元数据保存到 `ai_meta.legacy`）；`planner_entries` 可选迁为 `plan_items`（确定性 id `pi_legacy_<entry_id>`，幂等）；非日历区间（custom）跳过并报告；旧表保留只读。

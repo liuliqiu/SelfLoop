@@ -211,7 +211,7 @@ task-center serve [--host 127.0.0.1] [--port 8765] [--no-api]
 | D10 | v1 无鉴权、默认回环 | 内置 token/RBAC | 降低复杂度；通过部署边界控制风险 |
 | D11 | v0.x 用 `create_all` + schema 版本号 | 立即引入 Alembic | 快速迭代；1.0 前引入正式迁移并禁止破坏性变更 |
 | D12 | 任务清单是定义源，DB 是运行态缓存 | DB 作为定义源 | 定义可 review、可回滚；运行时启用/禁用作为覆盖存 DB |
-| D13 | 周期复盘过程用单一草稿状态（`reviews.ai_meta.review_chat`），确认后唯一权威结果存 `reviews.markdown` | 维护卡片/Markdown 两份可编辑正文 | 双视图同源、切换不调 AI、结束只确认定稿；旧六字段/旧总结只读兼容并从字段派生 Markdown（issue #29） |
+| D13 | 动态材料 + 动态过程 + 静态总结（ADR-009）：过程存 `review_processes`，静态总结存 `reviews.markdown`，无复盘状态机 | 把材料/过程/总结分层，避免状态机阻塞历史总结显示 | 有静态总结即已确认，可显式编辑 Markdown 并保留修改历史；未确认草稿只在工作台展示；旧数据直接迁成静态总结 |
 
 被推翻的决策不删除，追加「状态：已废弃，由 Dxx 替代」并说明原因。
 

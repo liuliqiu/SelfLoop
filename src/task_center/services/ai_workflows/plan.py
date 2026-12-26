@@ -98,7 +98,7 @@ async def suggest_plan(
         done = len([item for item in prev_items if item.get("status") == "done"])
         last_load_parts.append(
             f"上一周期 {previous['key']}: 计划项 {len(prev_items)}（完成 {done}），"
-            f"关联捕获 {count_caps}，复盘状态 {prev_review['status'] if prev_review else 'missing'}"
+            f"关联捕获 {count_caps}，复盘状态 {'已有总结' if prev_review else '尚未复盘'}"
         )
     open_text = "\n".join(
         f"- {item['title']}{'：' + item['detail'] if item.get('detail') else ''}"

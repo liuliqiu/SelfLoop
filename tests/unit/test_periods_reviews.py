@@ -3,8 +3,8 @@ from __future__ import annotations
 import pytest
 import pytest_asyncio
 
-from task_center.errors import NotFoundError, ValidationError
-from task_center.services import access, auth, captures, periods, reviews
+from task_center.errors import ConflictError, NotFoundError, ValidationError
+from task_center.services import access, auth, captures, periods, review_process, reviews
 from task_center.storage.db import Database
 
 
@@ -119,110 +119,89 @@ async def test_period_owner_isolation_status_and_breadcrumb(database) -> None:
     assert {item["key"] for item in in_range} == {"2026-W51", "2026-12"}
 
 
-async def test_review_fields_confirm_snapshot_skip_and_ai_isolation(database) -> None:
+async def test_summary_save_edit_revisions_and_legacy_evidence(database) -> None:
     admin, _bob = await _actors(database)
     period = await periods.ensure_period(database, "week", "2026-W51", actor=admin)
-    review = await reviews.get_or_create_review(database, period["id"], actor=admin)
-    assert review["status"] == "draft"
-    again = await reviews.get_or_create_review(database, period["id"], actor=admin)
-    assert again["id"] == review["id"]
+    # No draft summary exists before save.
+    assert await reviews.get_review_for_period(database, period["id"], actor=admin) is None
+    with pytest.raises(ValidationError):
+        await reviews.get_or_create_review(database, period["id"], actor=admin)
 
-    saved = await reviews.save_review(
+    summary = await reviews.save_summary(
         database,
-        review["id"],
-        actor=admin,
-        fields={
-            "intent": "把接口做稳",
-            "input_summary": "输入",
-            "output_text": "我的表达",
-            "change_did": "做了A",
-            "change_self": "更耐心",
-            "next_steps": "继续B",
-        },
-    )
-    assert saved["output_text"] == "我的表达"
-    assert saved["edited_at"] is not None
-
-    # AI draft never overwrites human fields and is recorded separately.
-    ai = await reviews.apply_ai_draft(
-        database,
-        review["id"],
-        generated={"output_text": "AI表达", "next_steps": "AI下一步", "input_summary": "AI输入"},
-        source="test",
-        model="fake",
+        period["id"],
+        "## 意图\n把接口做稳\n\n## 输出\n我的表达",
         actor=admin,
     )
-    assert ai["output_text"] == "我的表达"
-    assert ai["input_summary"] == "输入"
-    assert ai["ai_meta"]["ai_fields"]["output_text"] == "AI表达"
-    assert ai["ai_meta"]["ai_generated"] is True
-    assert ai["ai_meta"]["ai_source"] == "test"
+    assert summary["has_summary"] is True
+    assert summary["markdown"].startswith("## 意图")
+    assert "status" not in summary and "confirmed_at" not in summary
+    # Creating a second summary for the same period is rejected.
+    with pytest.raises(ConflictError):
+        await reviews.save_summary(database, period["id"], "另一份", actor=admin)
 
-    # Capture -> Evidence snapshot; capture later changes, confirm freezes it.
+    edited = await reviews.edit_summary_markdown(
+        database,
+        summary["id"],
+        "## 意图\n把接口做稳\n\n## 输出\n微调后的表达",
+        note="微调",
+        actor=admin,
+    )
+    assert "微调后的表达" in edited["markdown"]
+    assert edited["edited_at"] is not None
+    revisions = await reviews.list_summary_revisions(
+        database, summary["id"], actor=admin, owner_id=admin.id
+    )
+    assert len(revisions) == 1
+    assert revisions[0]["markdown"] == summary["markdown"]
+    assert revisions[0]["note"] == "微调"
+    # No review process is created by editing a summary.
+    process = await review_process.get_process_for_period(
+        database, period["id"], actor=admin, owner_id=admin.id
+    )
+    assert process is None
+
+    # Legacy Evidence API remains readable/compatible.
     capture = await captures.create_capture(
         database, title="原始标题", body="原始正文", actor=admin
     )
     evidence = await reviews.add_evidence(
         database,
-        review_id=review["id"],
+        review_id=summary["id"],
         role="input",
         source_type="capture",
         capture_id=capture["id"],
         actor=admin,
     )
     assert evidence["text_snapshot"] == "原始标题\n\n原始正文"
-    await captures.update_capture(database, capture["id"], body="已修改正文", actor=admin)
-    # Before confirm the evidence still holds the creation-time snapshot.
-    listed = await reviews.list_evidence(database, review["id"], role="input", actor=admin)
+    listed = await reviews.list_evidence(database, summary["id"], role="input", actor=admin)
     assert listed[0]["text_snapshot"] == "原始标题\n\n原始正文"
-
-    confirmed = await reviews.confirm_review(database, review["id"], actor=admin)
-    assert confirmed["status"] == "confirmed"
-    assert confirmed["confirmed_at"] is not None
-    listed = await reviews.list_evidence(database, review["id"], actor=admin)
-    assert "已修改正文" in listed[0]["text_snapshot"]
-    assert listed[0]["text_snapshot"] != evidence["text_snapshot"]
-
-    # Confirming again is idempotent.
-    again_confirmed = await reviews.confirm_review(database, review["id"], actor=admin)
-    assert again_confirmed["confirmed_at"] == confirmed["confirmed_at"]
-
-    # Manual edit after confirm bumps updated_at (rollup staleness signal).
-    edited = await reviews.save_review(
-        database, review["id"], actor=admin, fields={"next_steps": "修订下一步"}
-    )
-    assert edited["updated_at"] > confirmed["updated_at"]
-    assert edited["status"] == "confirmed"
-
-    skipped = await reviews.skip_review(database, review["id"], actor=admin)
-    assert skipped["status"] == "skipped"
-    assert skipped["confirmed_at"] is None
-
-    # Evidence role filtering and deletion.
     await reviews.add_evidence(
         database,
-        review_id=review["id"],
+        review_id=summary["id"],
         role="change",
         source_type="link",
         source_ref="https://example.com",
         text_snapshot="链接",
         actor=admin,
     )
-    changes = await reviews.list_evidence(database, review["id"], role="change", actor=admin)
+    changes = await reviews.list_evidence(database, summary["id"], role="change", actor=admin)
     assert len(changes) == 1
     await reviews.delete_evidence(database, changes[0]["id"], actor=admin)
-    assert await reviews.list_evidence(database, review["id"], role="change", actor=admin) == []
+    assert await reviews.list_evidence(database, summary["id"], role="change", actor=admin) == []
     with pytest.raises(ValidationError):
-        await reviews.add_evidence(database, review_id=review["id"], role="bad", actor=admin)
+        await reviews.add_evidence(database, review_id=summary["id"], role="bad", actor=admin)
 
 
 async def test_review_owner_isolation(database) -> None:
     admin, bob = await _actors(database)
     period = await periods.ensure_period(database, "week", "2026-W51", actor=admin)
-    review = await reviews.get_or_create_review(database, period["id"], actor=admin)
+    summary = await reviews.save_summary(database, period["id"], "## 输出\n内容", actor=admin)
     with pytest.raises(NotFoundError):
-        await reviews.get_review(database, review["id"], actor=bob)
+        await reviews.get_review(database, summary["id"], actor=bob)
     with pytest.raises(NotFoundError):
-        await reviews.save_review(database, review["id"], actor=bob, fields={"output_text": "hack"})
+        await reviews.edit_summary_markdown(database, summary["id"], "hack", actor=bob)
     with pytest.raises(NotFoundError):
-        await reviews.get_or_create_review(database, period["id"], actor=bob)
+        await reviews.get_review_for_period(database, period["id"], actor=bob)
+    with pytest.raises(NotFoundError):
+        await reviews.save_summary(db=database, period_id=period["id"], markdown="x", actor=bob)

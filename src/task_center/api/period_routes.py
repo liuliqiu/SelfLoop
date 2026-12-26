@@ -27,6 +27,7 @@ from task_center.services import (
     review_chat,
     review_materials,
     review_philosophy,
+    review_process,
     reviews,
     rollup,
 )
@@ -79,6 +80,8 @@ class ReviewSave(BaseModel):
     change_did: str | None = None
     change_self: str | None = None
     next_steps: str | None = None
+    markdown: str | None = None
+    note: str = ""
 
 
 class EvidenceCreate(BaseModel):
@@ -289,24 +292,39 @@ async def reset_boundary_decision(
 @router.get("/periods/{period_id}/review")
 async def get_period_review(request: Request, period_id: str) -> dict[str, object]:
     app = state(request)
-    review = await reviews.get_review_for_period(
+    summary = await reviews.get_review_for_period(
         app.database,
         period_id,
         actor=actor_of(request),
         owner_id=_optional_owner(request),
     )
-    return {"review": review}
+    process = await review_process.get_process_for_period(
+        app.database,
+        period_id,
+        actor=actor_of(request),
+        owner_id=_optional_owner(request),
+    )
+    return {"review": summary, "summary": summary, "process": process}
 
 
 @router.post("/periods/{period_id}/review", status_code=201)
-async def create_period_review(request: Request, period_id: str) -> dict[str, object]:
+async def start_period_review_api(request: Request, period_id: str) -> dict[str, object]:
     app = state(request)
-    return await reviews.get_or_create_review(
+    result = await review_chat.start_or_resume(
         app.database,
         period_id,
+        gateway=_gateway_for(request),
+        config=app.config,
         actor=actor_of(request),
         owner_id=_optional_owner(request),
     )
+    return {
+        "review": result.get("summary"),
+        "summary": result.get("summary"),
+        "process": result["process"],
+        "state": result["state"],
+        "started": result["started"],
+    }
 
 
 @router.get("/reviews/{review_id}")
@@ -321,7 +339,16 @@ async def get_review(request: Request, review_id: str) -> dict[str, object]:
 @router.put("/reviews/{review_id}")
 async def save_review(request: Request, review_id: str, payload: ReviewSave) -> dict[str, object]:
     app = state(request)
-    fields = payload.model_dump(exclude_none=True)
+    if payload.markdown is not None:
+        return await reviews.edit_summary_markdown(
+            app.database,
+            review_id,
+            payload.markdown,
+            note=payload.note,
+            actor=actor_of(request),
+            owner_id=_optional_owner(request),
+        )
+    fields = payload.model_dump(exclude_none=True, exclude={"markdown", "note"})
     return await reviews.save_review(
         app.database,
         review_id,
@@ -331,20 +358,34 @@ async def save_review(request: Request, review_id: str, payload: ReviewSave) -> 
     )
 
 
-@router.post("/reviews/{review_id}/confirm")
-async def confirm_review(request: Request, review_id: str) -> dict[str, object]:
+@router.get("/reviews/{review_id}/revisions")
+async def list_review_revisions(request: Request, review_id: str) -> dict[str, object]:
     app = state(request)
-    return await reviews.confirm_review(
-        app.database, review_id, actor=actor_of(request), owner_id=_optional_owner(request)
+    items = await reviews.list_summary_revisions(
+        app.database,
+        review_id,
+        actor=actor_of(request),
+        owner_id=_optional_owner(request),
     )
+    return {"items": items, "total": len(items)}
 
 
-@router.post("/reviews/{review_id}/skip")
-async def skip_review(request: Request, review_id: str) -> dict[str, object]:
+@router.get("/reviews/{review_id}/revisions/{revision_id}")
+async def get_review_revision(
+    request: Request, review_id: str, revision_id: str
+) -> dict[str, object]:
     app = state(request)
-    return await reviews.skip_review(
-        app.database, review_id, actor=actor_of(request), owner_id=_optional_owner(request)
+    revision = await reviews.get_summary_revision(
+        app.database,
+        revision_id,
+        actor=actor_of(request),
+        owner_id=_optional_owner(request),
     )
+    if revision["summary_id"] != review_id:
+        from task_center.errors import NotFoundError
+
+        raise NotFoundError("修改记录不存在", code="revision_not_found")
+    return revision
 
 
 @router.post("/reviews/{review_id}/evidence", status_code=201)
@@ -602,10 +643,10 @@ async def get_period_materials(request: Request, period_id: str) -> dict[str, ob
     owner_id = _optional_owner(request) or actor.id
     period_row = await periods.get_period(app.database, period_id, actor=actor, owner_id=owner_id)
     period = periods.period_dict(period_row)
-    review = await reviews.get_review_for_period(
+    process = await review_process.get_process_for_period(
         app.database, period_id, actor=actor, owner_id=owner_id
     )
-    state_data = review_chat.chat_state(review)
+    state_data = review_chat.chat_state(process)
     extras = list((state_data or {}).get("supplements") or [])
     materials = await review_materials.collect_materials(
         app.database,
@@ -628,7 +669,13 @@ async def start_period_review(request: Request, period_id: str) -> dict[str, obj
         actor=actor_of(request),
         owner_id=_optional_owner(request),
     )
-    return {"review": result["review"], "state": result["state"], "started": result["started"]}
+    return {
+        "review": result.get("summary"),
+        "summary": result.get("summary"),
+        "process": result["process"],
+        "state": result["state"],
+        "started": result["started"],
+    }
 
 
 @router.post("/periods/{period_id}/review/messages")
@@ -696,24 +743,18 @@ async def post_period_review_gap(
     )
 
 
-@router.post("/periods/{period_id}/review/end")
-async def end_period_review(request: Request, period_id: str) -> dict[str, object]:
+@router.post("/periods/{period_id}/review/save")
+async def save_period_review_summary(
+    request: Request, period_id: str, payload: ReviewConfirmRequest | None = None
+) -> dict[str, object]:
     app = state(request)
-    return await review_chat.end_review(
+    keys = list(payload.selected_keys) if payload is not None else []
+    return await review_chat.save_process_as_summary(
         app.database,
         period_id,
-        config=app.config,
-        gateway=_gateway_for(request),
+        selected_keys=keys,
         actor=actor_of(request),
         owner_id=_optional_owner(request),
-    )
-
-
-@router.post("/periods/{period_id}/review/continue")
-async def continue_period_review(request: Request, period_id: str) -> dict[str, object]:
-    app = state(request)
-    return await review_chat.continue_review(
-        app.database, period_id, actor=actor_of(request), owner_id=_optional_owner(request)
     )
 
 
@@ -721,9 +762,10 @@ async def continue_period_review(request: Request, period_id: str) -> dict[str, 
 async def confirm_period_review_with_candidates(
     request: Request, period_id: str, payload: ReviewConfirmRequest | None = None
 ) -> dict[str, object]:
+    """Compatibility alias for the single-step save summary action."""
     app = state(request)
     keys = list(payload.selected_keys) if payload is not None else []
-    return await review_chat.confirm_review_with_candidates(
+    return await review_chat.save_process_as_summary(
         app.database,
         period_id,
         selected_keys=keys,

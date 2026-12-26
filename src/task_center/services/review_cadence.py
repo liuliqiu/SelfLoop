@@ -25,11 +25,10 @@ from typing import Any
 from sqlalchemy import select
 
 from task_center.errors import ValidationError
-from task_center.services import access, captures, periods, reviews
+from task_center.services import access, periods, review_process, reviews
 from task_center.services.auth import AuthUser
 from task_center.storage.db import Database
 from task_center.storage.models import Capture
-from task_center.timeutil import now_iso
 from task_center.weekutil import (
     parse_date,
     parse_week_label,
@@ -47,9 +46,9 @@ RHYTHM_LABELS = {
     "overdue": "已逾期",
 }
 REVIEW_STATUS_LABELS = {
-    "missing": "未准备",
-    "draft": "草稿",
-    "confirmed": "已确认",
+    "missing": "尚未复盘",
+    "in_progress": "进行中",
+    "saved": "已有总结",
     "skipped": "已跳过",
 }
 GRACE_DAYS = 3
@@ -226,15 +225,12 @@ async def prepare_week_review(
     owner_id: str | None = None,
     today: date | None = None,
 ) -> dict[str, Any]:
-    """Create/prepare a review draft for one ISO week without AI.
-
-    Existing confirmed/skipped reviews are left untouched.  Rule-based evidence
-    summary is recorded through ``reviews.apply_ai_draft`` so human edits are
-    never overwritten.
-    """
+    """Create/open the dynamic review process for one ISO week (no summary)."""
     day = today or date.today()
     start = parse_week_label(week_key)
     label = week_label(start)
+    from task_center.services import review_chat
+
     chain = await ensure_period_chain(db, "week", label, actor=actor, owner_id=owner_id)
     week_period = next(
         (item for item in chain if item["kind"] == "week" and item["key"] == label), None
@@ -242,58 +238,57 @@ async def prepare_week_review(
     if week_period is None:  # pragma: no cover - defensive
         week_period = await periods.ensure_period(db, "week", label, actor=actor, owner_id=owner_id)
     period_id = str(week_period["id"])
-    target_owner = str(week_period["owner_id"])
-    existing = await reviews.get_review_for_period(db, period_id, actor=actor, owner_id=owner_id)
     rhythm = week_rhythm(label, day)
-    if existing is not None and existing["status"] in ("confirmed", "skipped"):
+    summary = await reviews.get_review_for_period(db, period_id, actor=actor, owner_id=owner_id)
+    if summary is not None:
         return {
             "week": label,
             "period": week_period,
-            "review": existing,
+            "review": summary,
+            "process": None,
+            "state": None,
             "rhythm": rhythm,
             "action": "unchanged",
-            "evidence_summary": "",
         }
-
-    # Ensure write permission on the target space before preparing a draft.
-    acting = await access.resolve_actor(db, actor)
-    await access.assert_can_write(db, acting, target_owner)
-
-    review = await reviews.get_or_create_review(db, period_id, actor=actor, owner_id=owner_id)
-    capture_rows = await _captures_for_week(
-        db,
-        owner_id=target_owner,
-        period_id=period_id,
-        start=start,
-        end=week_end(start),
+    process = await review_process.get_process_for_period(
+        db, period_id, actor=actor, owner_id=owner_id
     )
-    plan_items = await captures.list_plan_items(
-        db, actor=actor, owner_id=owner_id, period_id=period_id
-    )
-    generated = _rules_evidence_summary(capture_rows, plan_items)
-    metadata: dict[str, Any] = {
-        "prepared_by": "rules",
-        "prepared_at": now_iso(),
-        "rhythm_stage": rhythm["stage"],
-        "ai_pending": "P4",
-    }
-    updated = await reviews.apply_ai_draft(
+    if process is not None and process.get("skipped_at"):
+        return {
+            "week": label,
+            "period": week_period,
+            "review": None,
+            "process": process,
+            "state": process.get("state") or {},
+            "rhythm": rhythm,
+            "action": "unchanged",
+        }
+    if process is not None and isinstance((process.get("state") or {}).get("draft"), dict):
+        return {
+            "week": label,
+            "period": week_period,
+            "review": None,
+            "process": process,
+            "state": process.get("state") or {},
+            "rhythm": rhythm,
+            "action": "unchanged",
+        }
+    started = await review_chat.start_or_resume(
         db,
-        str(review["id"]),
-        generated=generated,
-        source="rules_prepare",
-        model=None,
-        metadata=metadata,
+        period_id,
+        gateway=None,
+        config=None,
         actor=actor,
         owner_id=owner_id,
     )
     return {
         "week": label,
         "period": week_period,
-        "review": updated,
+        "review": None,
+        "process": started["process"],
+        "state": started["state"],
         "rhythm": rhythm,
-        "action": "prepared" if existing is None else "updated",
-        "evidence_summary": generated.get("input_summary", ""),
+        "action": "prepared",
     }
 
 
@@ -335,57 +330,39 @@ async def week_catchup_entries(
         key = week_label(start)
         rhythm = week_rhythm(key, day)
         period = await periods.get_period_by_key(db, "week", key, actor=actor, owner_id=target)
-        review: dict[str, Any] | None = None
+        summary: dict[str, Any] | None = None
+        process: dict[str, Any] | None = None
         if period is not None:
-            review = await reviews.get_review_for_period(
+            summary = await reviews.get_review_for_period(
                 db, period.id, actor=actor, owner_id=target
             )
-        if rhythm["stage"] == "upcoming" and review is None:
+            process = await review_process.get_process_for_period(
+                db, period.id, actor=actor, owner_id=target
+            )
+        if rhythm["stage"] == "upcoming" and summary is None and process is None:
             continue
-        status = str(review["status"]) if review is not None else "missing"
+        if summary is not None:
+            status = "saved"
+        elif process is not None and process.get("skipped_at"):
+            status = "skipped"
+        elif process is not None:
+            status = "in_progress"
+        else:
+            status = "missing"
         entries.append(
             {
                 "week": key,
                 "period_id": period.id if period is not None else None,
-                "review_id": review["id"] if review is not None else None,
+                "review_id": summary["id"] if summary is not None else None,
                 "status": status,
                 "status_label": review_status_label(status),
                 "rhythm": rhythm,
-                "needs_action": status in ("missing", "draft"),
-                "review": review,
+                "needs_action": status in ("missing", "in_progress"),
+                "review": summary,
+                "process": process,
             }
         )
     return entries
-
-
-async def confirm_weeks(
-    db: Database,
-    week_keys: list[str],
-    *,
-    actor: AuthUser | None = None,
-    owner_id: str | None = None,
-    today: date | None = None,
-) -> list[dict[str, Any]]:
-    """Prepare (when needed) and confirm multiple weeks in one call."""
-    day = today or date.today()
-    results: list[dict[str, Any]] = []
-    for raw in week_keys:
-        label = week_label(parse_week_label(raw))
-        prepared = await prepare_week_review(db, label, actor=actor, owner_id=owner_id, today=day)
-        review = prepared["review"]
-        if review["status"] != "confirmed":
-            review = await reviews.confirm_review(
-                db, str(review["id"]), actor=actor, owner_id=owner_id
-            )
-        results.append(
-            {
-                "week": label,
-                "review": review,
-                "rhythm": prepared["rhythm"],
-                "action": "confirmed",
-            }
-        )
-    return results
 
 
 async def skip_weeks(
@@ -398,21 +375,20 @@ async def skip_weeks(
 ) -> list[dict[str, Any]]:
     """Explicitly skip multiple weeks (no penalty, no red dot)."""
     day = today or date.today()
+    from task_center.services import review_chat
+
     results: list[dict[str, Any]] = []
     for raw in week_keys:
         label = week_label(parse_week_label(raw))
         period = await periods.ensure_period(db, "week", label, actor=actor, owner_id=owner_id)
-        review = await reviews.get_or_create_review(
+        process = await review_chat.skip_period_review(
             db, str(period["id"]), actor=actor, owner_id=owner_id
         )
-        if review["status"] != "skipped":
-            review = await reviews.skip_review(
-                db, str(review["id"]), actor=actor, owner_id=owner_id
-            )
         results.append(
             {
                 "week": label,
-                "review": review,
+                "review": None,
+                "process": process,
                 "rhythm": week_rhythm(label, day),
                 "action": "skipped",
             }
@@ -431,7 +407,6 @@ __all__ = [
     "REVIEW_STATUS_LABELS",
     "RHYTHM_LABELS",
     "RHYTHM_STAGES",
-    "confirm_weeks",
     "ensure_period_chain",
     "prepare_week_review",
     "prepare_weeks",

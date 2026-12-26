@@ -428,7 +428,12 @@ class Period(Base):
 
 
 class Review(Base):
-    """One review per period with human fields and a separate ai_meta blob."""
+    """Static period summary (one per period); existence means confirmed.
+
+    ``markdown`` is the authoritative static summary. Old human fields are
+    retained for migration compatibility only and are never used to derive
+    new summary content.
+    """
 
     __tablename__ = "reviews"
     __table_args__ = (UniqueConstraint("period_id", name="uq_reviews_period"),)
@@ -445,15 +450,46 @@ class Review(Base):
     change_did: Mapped[str] = mapped_column(Text, nullable=False, default="")
     change_self: Mapped[str] = mapped_column(Text, nullable=False, default="")
     next_steps: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    # Authoritative Markdown result of the multi-turn review conversation (issue #29).
     markdown: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="draft", index=True)
     ai_meta: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     generated_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
-    confirmed_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
     edited_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
     created_at: Mapped[str] = mapped_column(String(40), nullable=False)
     updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class ReviewProcess(Base):
+    """Mutable review process state for a period (conversation + working draft)."""
+
+    __tablename__ = "review_processes"
+    __table_args__ = (UniqueConstraint("period_id", name="uq_review_processes_period"),)
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    period_id: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    state: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    skipped_at: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
+    updated_at: Mapped[str] = mapped_column(String(40), nullable=False)
+
+
+class ReviewSummaryRevision(Base):
+    """Immutable history of previous summary Markdown versions."""
+
+    __tablename__ = "review_summary_revisions"
+
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    owner_id: Mapped[str] = mapped_column(
+        String(40), ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    actor_id: Mapped[str] = mapped_column(String(40), nullable=False)
+    summary_id: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    markdown: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    note: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    created_at: Mapped[str] = mapped_column(String(40), nullable=False)
 
 
 class Capture(Base):

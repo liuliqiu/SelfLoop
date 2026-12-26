@@ -345,7 +345,7 @@ async def test_run_turn_rejects_write_and_unknown_tool_calls(database, config, a
 async def test_run_turn_proposed_actions_are_pending_not_executed(database, config, actors) -> None:
     admin, _bob = actors
     week = await periods.ensure_period(database, "week", "2026-W51", actor=admin)
-    review = await reviews.get_or_create_review(database, week["id"], actor=admin)
+    review = await reviews.save_summary(database, week["id"], "## 输出\n内容", actor=admin)
     gateway = _gateway(
         database,
         responses=[
@@ -584,7 +584,7 @@ async def test_adopt_capture_and_plan_item_and_reject(database, config, actors) 
 async def test_adopt_update_review_intent_preserves_other_fields(database, config, actors) -> None:
     admin, _bob = actors
     week = await periods.ensure_period(database, "week", "2026-W51", actor=admin)
-    review = await reviews.get_or_create_review(database, week["id"], actor=admin)
+    review = await reviews.save_summary(database, week["id"], "## 输出\n内容", actor=admin)
     await reviews.save_review(
         database,
         review["id"],

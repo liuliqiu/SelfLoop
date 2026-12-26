@@ -176,7 +176,8 @@ async def review_items_for_capture(
         out.append(
             {
                 "id": item["id"],
-                "status": item["status"],
+                "status": "saved" if item.get("has_summary") else "missing",
+                "has_summary": bool(item.get("has_summary")),
                 "period_key": str(period.get("key") or item["period_id"]),
             }
         )

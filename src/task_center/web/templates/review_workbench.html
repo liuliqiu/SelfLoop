@@ -5,13 +5,7 @@
   {% if owner_id %}<span class="badge status-muted">只读空间</span>{% endif %}
   <a class="btn ghost" href="{{ summaries_href }}">总结</a>
   <a class="btn ghost" href="{{ calendar_href }}">时间线</a>
-  {% if can_write and review and review.status != 'confirmed' %}
-  <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/end{{ owner_query }}">
-    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <button class="btn ghost" type="submit" data-end-review>结束复盘</button>
-  </form>
-  {% endif %}
-  {% if can_write %}
+  {% if can_write and view_state not in ['saved'] %}
   <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/skip{{ owner_query }}">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <button class="btn ghost small" type="submit">跳过</button>
@@ -31,16 +25,14 @@
     <div>
       <h2>{{ period.key|default('') }} <span class="muted small">{{ period.start_date|default('') }} ~ {{ period.end_date|default('') }}</span></h2>
       <div class="muted small">
-        {{ kind_label }} · 周期状态 {{ period_status_label }} · 复盘状态 {{ review_status_label }}
+        {{ kind_label }} · 周期状态 {{ period_status_label }} · {{ review_status_label }}
         {% if rhythm %} · 节奏 {{ rhythm.label }}（{{ rhythm.prepare_date }} 预备 / {{ rhythm.grace_until }} 宽限止）{% endif %}
       </div>
     </div>
     <div class="row">
-      <span class="badge {{ status_class }}" data-review-status="{{ status }}">{{ review_status_label }}</span>
-      {% if review and review.status == 'confirmed' and review.confirmed_at %}
-      <span class="muted small">确认于 {{ review.confirmed_at }}</span>
+      <span class="badge {{ status_class }}" data-review-state="{{ view_state }}">{{ review_status_label }}</span>
+      {% if view_state == 'saved' %}
       <a class="btn small primary" href="{{ summary_href }}">查看总结</a>
-      <a class="btn small ghost" href="{{ planner_href }}">周计划</a>
       {% endif %}
     </div>
   </div>
@@ -53,13 +45,13 @@
   <p class="muted small" data-philosophy-readonly>本次复盘理念（只读）：{% for item in philosophy %}{{ item.title }}{{ ' / ' if not loop.last else '' }}{% endfor %}</p>
 </section>
 
-{% if not can_write %}<div class="alert warn">只读空间：只能查看材料、对话与当前草稿，不能发言、补材料或确认。</div>{% endif %}
+{% if not can_write %}<div class="alert warn">只读空间：只能查看材料、过程与总结，不能发言、补材料或编辑。</div>{% endif %}
 
 <div class="review-grid" data-review-workspace>
   <aside class="panel review-materials" id="review-materials">
     <div class="panel-head">
       <h2>当前周期材料</h2>
-      <span class="muted small">只列实际有内容的类别；每条可回到原对象</span>
+      <span class="muted small">动态查询，只列实际有内容的类别；每条可回到原对象</span>
     </div>
     {% if materials.categories %}
       {% for category in materials.categories %}
@@ -86,7 +78,7 @@
 
     {% if materials.gaps %}
     <div class="review-gaps" data-material-gaps>
-      <h3>缺口：未确认/缺失的子周期</h3>
+      <h3>缺口：未保存总结/缺失的子周期</h3>
       <ul class="plain-list">
         {% for gap in materials.gaps %}
         <li class="review-gap-row" data-gap-key="{{ gap.kind }}:{{ gap.key }}">
@@ -103,67 +95,117 @@
     {% endif %}
   </aside>
 
-  <section class="panel review-workspace" id="review-conversation">
+  {% if view_state == 'saved' %}
+  <section class="panel review-summary" id="review-summary" data-summary-panel>
     <div class="panel-head">
-      <h2>围绕当前周期讨论</h2>
-      <span class="muted small">补充事实 / 纠正 / 追问依据 / 补材料都会更新同一份当前草稿</span>
-    </div>
-    <div class="review-messages" data-review-messages>
-      {% for msg in messages %}
-      <div class="review-message {{ 'is-user' if msg.role == 'user' else 'is-ai' }}" data-message-role="{{ msg.role }}">
-        <div class="small muted">
-          <strong>{{ '我' if msg.role == 'user' else 'AI' }}</strong>
-          {% if msg.role != 'user' %}<span class="ai-badge">AI 生成</span>{% endif %}
-          {% if msg.created_at %}<span>{{ msg.created_at[:19] }}</span>{% endif %}
-        </div>
-        <div>{{ msg.content }}</div>
+      <div>
+        <h2>静态总结</h2>
+        <span class="muted small">该周期已有静态总结，复盘已结束，不再进入复盘过程；可编辑 Markdown 做微小调整</span>
       </div>
-      {% else %}
-      <p class="muted small">还没有对话记录。</p>
-      {% endfor %}
     </div>
-    {% if can_write and review and review.status not in ['confirmed', 'skipped'] %}
-    <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/messages{{ owner_query }}" class="stack" data-review-message-form>
-      <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-      <textarea name="message" rows="2" placeholder="补充事实、纠正 AI、追问依据…"></textarea>
-      <div class="row"><button class="btn primary" type="submit">发送</button></div>
-    </form>
-    <details class="review-supplement">
-      <summary>补充一份材料（立即进入材料列表与 AI 上下文）</summary>
-      <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/supplements{{ owner_query }}" class="stack" data-review-supplement-form>
+    {% if summary_html %}
+      <div class="markdown-body" data-summary-markdown>{{ summary_html|safe }}</div>
+    {% else %}
+      <p class="muted">（总结为空）</p>
+    {% endif %}
+    <details class="review-markdown-source">
+      <summary>查看 Markdown 源文</summary>
+      <pre class="code-block" data-summary-source>{{ summary_markdown }}</pre>
+    </details>
+    {% if can_write %}
+    <details class="review-summary-edit" open>
+      <summary>编辑总结 Markdown</summary>
+      <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/summary/edit{{ owner_query }}" class="stack" data-summary-edit-form>
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-        <input name="title" maxlength="120" placeholder="材料标题（可选）">
-        <textarea name="text" rows="2" placeholder="材料内容 / 刚想起来的事实"></textarea>
-        <div class="row"><button class="btn small" type="submit">加入材料与上下文</button></div>
+        <textarea name="markdown" rows="14" data-summary-edit-markdown>{{ summary_markdown }}</textarea>
+        <input name="note" maxlength="200" placeholder="修改说明（可选）">
+        <div class="row"><button class="btn primary" type="submit">保存 Markdown 修改</button></div>
       </form>
     </details>
     {% endif %}
+    <div class="review-summary-revisions" data-summary-revisions>
+      <h3>修改历史 <span class="muted small">{{ revisions|length }} 条</span></h3>
+      {% if revisions %}
+      {% for revision in revisions %}
+      <details class="review-summary-revision" data-summary-revision="{{ revision.id }}">
+        <summary>{{ revision.created_at[:19] }} · {{ revision.note or '无说明' }}</summary>
+        <pre class="code-block">{{ revision.markdown }}</pre>
+      </details>
+      {% endfor %}
+      {% else %}
+      <p class="muted small">暂无修改历史。</p>
+      {% endif %}
+    </div>
+  </section>
+  {% else %}
+  <section class="panel review-workspace" id="review-conversation">
+    <div class="panel-head">
+      <h2>围绕当前周期讨论</h2>
+      <span class="muted small">未确认草稿来自动态复盘过程；补充材料与对话会实时进入材料与上下文</span>
+    </div>
+    {% if view_state == 'empty' %}
+      <div data-review-empty>
+        <p class="muted">尚未保存总结，也还没有复盘过程。</p>
+        {% if can_write %}
+        <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/start{{ owner_query }}" data-start-review>
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button class="btn primary" type="submit">开始复盘</button>
+        </form>
+        {% else %}
+        <p class="muted small">只读空间：等待空间所有者开始复盘。</p>
+        {% endif %}
+      </div>
+    {% elif view_state == 'skipped' %}
+      <div data-review-skipped>
+        <p class="muted">本周期已跳过复盘（无惩罚，下周期继续）。</p>
+      </div>
+    {% else %}
+      <div class="review-messages" data-review-messages>
+        {% for msg in messages %}
+        <div class="review-message {{ 'is-user' if msg.role == 'user' else 'is-ai' }}" data-message-role="{{ msg.role }}">
+          <div class="small muted">
+            <strong>{{ '我' if msg.role == 'user' else 'AI' }}</strong>
+            {% if msg.role != 'user' %}<span class="ai-badge">AI 生成</span>{% endif %}
+            {% if msg.created_at %}<span>{{ msg.created_at[:19] }}</span>{% endif %}
+          </div>
+          <div>{{ msg.content }}</div>
+        </div>
+        {% else %}
+        <p class="muted small">还没有对话记录。</p>
+        {% endfor %}
+      </div>
+      {% if can_write %}
+      <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/messages{{ owner_query }}" class="stack" data-review-message-form>
+        <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+        <textarea name="message" rows="2" placeholder="补充事实、纠正 AI、追问依据…"></textarea>
+        <div class="row"><button class="btn primary" type="submit">发送</button></div>
+      </form>
+      <details class="review-supplement">
+        <summary>补充一份材料（立即进入动态材料列表与 AI 上下文）</summary>
+        <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/supplements{{ owner_query }}" class="stack" data-review-supplement-form>
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input name="title" maxlength="120" placeholder="材料标题（可选）">
+          <textarea name="text" rows="2" placeholder="材料内容 / 刚想起来的事实"></textarea>
+          <div class="row"><button class="btn small" type="submit">加入材料与上下文</button></div>
+        </form>
+      </details>
+      {% endif %}
+    {% endif %}
   </section>
 
-  <section class="panel review-draft" id="review-draft">
+  {% if view_state == 'draft' %}
+  <section class="panel review-draft" id="review-draft" data-unconfirmed-draft>
     <div class="panel-head">
       <div>
-        <h2>当前复盘草稿</h2>
-        <span class="muted small">卡片与 Markdown 都来自同一份草稿状态</span>
+        <h2>未确认草稿</h2>
+        <span class="muted small">尚未保存为静态总结；卡片与 Markdown 都来自同一份过程工作稿</span>
       </div>
-      {% if not ended and review and review.status != 'confirmed' %}
       <div class="row" data-draft-view-toggle>
         <a class="btn small {{ 'primary' if draft_view == 'card' else 'ghost' }}" href="/periods/{{ period.kind }}/{{ period.key }}?view=card{{ '&owner_id=' ~ owner_id if owner_id else '' }}" data-view-switch="card">卡片</a>
         <a class="btn small {{ 'primary' if draft_view == 'markdown' else 'ghost' }}" href="/periods/{{ period.kind }}/{{ period.key }}?view=markdown{{ '&owner_id=' ~ owner_id if owner_id else '' }}" data-view-switch="markdown">Markdown 渲染</a>
       </div>
-      {% endif %}
     </div>
-
-    {% if ended or (review and review.status == 'confirmed') %}
-      <div class="review-final" data-final-markdown>
-        <p class="muted small">已结束复盘：仅保留 Markdown 定稿（与草稿 Markdown 视图一致）。</p>
-        {% if draft_markdown_html %}<div class="markdown-body">{{ draft_markdown_html|safe }}</div>{% else %}<p class="muted">（定稿为空）</p>{% endif %}
-        <details class="review-markdown-source">
-          <summary>查看 Markdown 源文</summary>
-          <pre class="code-block">{{ draft_markdown }}</pre>
-        </details>
-      </div>
-    {% elif draft_view == 'markdown' %}
+    {% if draft_view == 'markdown' %}
       <div class="review-markdown-view" data-draft-markdown-view>
         {% if draft_markdown_html %}<div class="markdown-body">{{ draft_markdown_html|safe }}</div>{% else %}<p class="muted">（草稿为空）</p>{% endif %}
         <details class="review-markdown-source">
@@ -194,27 +236,29 @@
       </div>
     {% endif %}
 
-    {% if can_write and review and review.status not in ['confirmed', 'skipped'] %}
+    {% if can_write %}
     <details class="review-draft-append">
-      <summary>在当前草稿里补充自己的内容</summary>
+      <summary>在未确认草稿里补充自己的内容</summary>
       <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/draft{{ owner_query }}" class="stack">
         <input type="hidden" name="_csrf" value="{{ csrf_token }}">
         <select name="section_title">
           {% for item in philosophy %}<option value="{{ item.title }}">{{ item.title }}</option>{% endfor %}
         </select>
         <textarea name="content" rows="2" placeholder="要写入草稿的内容（用户明确说法会保留）"></textarea>
-        <div class="row"><button class="btn small" type="submit">写入当前草稿</button></div>
+        <div class="row"><button class="btn small" type="submit">写入未确认草稿</button></div>
       </form>
     </details>
     {% endif %}
   </section>
+  {% endif %}
+  {% endif %}
 </div>
 
-{% if not ended and draft and draft.gaps %}
+{% if view_state == 'draft' and draft and draft.gaps %}
 <section class="panel review-gap-questions" id="review-gap-questions">
   <div class="panel-head">
     <h2>材料缺口与提问</h2>
-    <span class="muted small">选择「现在补充」或「下周期加强」，下周期加强会保留到结束候选</span>
+    <span class="muted small">选择「现在补充」或「下周期加强」，下周期加强会保留到保存时候选</span>
   </div>
   <ul class="plain-list">
     {% for gap in draft.gaps %}
@@ -243,30 +287,22 @@
 </section>
 {% endif %}
 
-{% if ended and review and review.status != 'confirmed' %}
-<section class="panel review-confirm" id="review-confirm">
+{% if view_state == 'draft' and can_write %}
+<section class="panel review-save-summary" id="review-save-summary">
   <div class="panel-head">
-    <h2>结束复盘 · 确认 Markdown 定稿</h2>
-    <span class="muted small">确认后周期总结就是这份 Markdown；勾选的下一步会写入下一周期周计划</span>
+    <h2>保存为静态总结</h2>
+    <span class="muted small">单步保存；保存后该周期不再进入复盘过程，只可编辑 Markdown 微调</span>
   </div>
-  {% if draft and draft.gaps %}
-  <div class="alert warn" data-gap-reminders>
-    <strong>尚未补齐的材料提醒：</strong>
-    <ul>
-      {% for gap in draft.gaps %}
-      <li>{{ gap.question }}{% if gap.resolution == 'next_cycle' %}（已选下周期加强）{% elif gap.resolution == 'now' %}（现在补充）{% endif %}</li>
-      {% endfor %}
-    </ul>
-  </div>
-  {% endif %}
-  <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/confirm{{ owner_query }}" class="stack" data-confirm-form>
+  <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/save{{ owner_query }}" class="stack" data-save-summary-form>
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    {% if draft_markdown_html %}
     <div class="markdown-body" data-final-markdown-preview>{{ draft_markdown_html|safe }}</div>
+    {% endif %}
     <details class="review-markdown-source">
       <summary>查看 Markdown 源文</summary>
       <pre class="code-block">{{ draft_markdown }}</pre>
     </details>
-    <h3>下一步候选（来自当前草稿「下一步」与「下周期加强」）</h3>
+    <h3>下一步候选（来自未确认草稿「下一步」与「下周期加强」）</h3>
     {% if candidates %}
     <ul class="plain-list" data-next-candidates>
       {% for candidate in candidates %}
@@ -276,26 +312,17 @@
           <span class="badge status-muted">{{ candidate.label }}</span>
           {{ candidate.text }}
         </label>
-        {% if candidate.created %}<span class="badge status-success">已创建周计划卡片</span>{% endif %}
       </li>
       {% endfor %}
     </ul>
-    <p class="muted small">只创建勾选的候选为下一周期周计划卡片（复用 PlannerEntry，可改日期/标签/内容；重复确认不会重复建卡）。</p>
+    <p class="muted small">只创建勾选的候选为下一周期周计划卡片；重复保存不会重复建卡。</p>
     {% else %}
-    <p class="muted small">草稿的「下一步」为空，确认时不会创建卡片。</p>
+    <p class="muted small">草稿的「下一步」为空，保存时不会创建卡片。</p>
     {% endif %}
-    {% if can_write %}
     <div class="row">
-      <button class="btn primary" type="submit">确认复盘并保存 Markdown</button>
+      <button class="btn primary" type="submit">保存为静态总结</button>
     </div>
-    {% endif %}
   </form>
-  {% if can_write %}
-  <form method="post" action="/periods/{{ period.kind }}/{{ period.key }}/review/continue{{ owner_query }}" class="row">
-    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <button class="btn ghost" type="submit">继续讨论</button>
-  </form>
-  {% endif %}
 </section>
 {% endif %}
 {% endblock %}

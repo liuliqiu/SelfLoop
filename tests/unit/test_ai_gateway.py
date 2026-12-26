@@ -463,7 +463,7 @@ async def test_gateway_status_and_profiles(monkeypatch: pytest.MonkeyPatch) -> N
 async def test_invoke_with_real_services_as_context(database) -> None:
     admin, _bob = await _actors(database)
     week = await periods.ensure_period(database, "week", "2026-W51", actor=admin)
-    review = await reviews.get_or_create_review(database, week["id"], actor=admin)
+    review = await reviews.save_summary(database, week["id"], "## 输出\n旧输出", actor=admin)
     capture = await captures.create_capture(database, title="note", body="did work", actor=admin)
     gateway = _gateway(database, responses=["draft"])
     result = await gateway.invoke(

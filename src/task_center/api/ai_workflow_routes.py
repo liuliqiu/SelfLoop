@@ -29,7 +29,7 @@ from task_center.ai_gateway import AIGateway
 from task_center.api.deps import get_current_user
 from task_center.api.state import AppState
 from task_center.errors import NotFoundError
-from task_center.services import ai_workflows, reviews
+from task_center.services import ai_workflows, review_chat, reviews
 
 router = APIRouter(prefix="/api/v1")
 
@@ -96,6 +96,21 @@ class FeedbackRequest(BaseModel):
     note: str = ""
 
 
+async def _resolve_period_id(request: Request, ref: str, owner: str | None) -> str:
+    app = state(request)
+    actor = actor_of(request)
+    try:
+        existing = await reviews.get_review(app.database, ref, actor=actor, owner_id=owner)
+        return str(existing["period_id"])
+    except NotFoundError:
+        pass
+    try:
+        period = await _period(request, ref, owner)
+        return str(period["id"])
+    except NotFoundError:
+        raise NotFoundError("周期不存在", code="period_not_found") from None
+
+
 async def _resolve_review_id(request: Request, ref: str, owner: str | None) -> str:
     app = state(request)
     actor = actor_of(request)
@@ -104,22 +119,13 @@ async def _resolve_review_id(request: Request, ref: str, owner: str | None) -> s
         return str(existing["id"])
     except NotFoundError:
         pass
-    review: dict[str, Any] | None
-    try:
-        review = await reviews.get_review_for_period(app.database, ref, actor=actor, owner_id=owner)
-    except NotFoundError:
-        review = None
-    if review is None:
-        # Maybe the ref is an existing period without a review yet: create one.
-        try:
-            period = await _period(request, ref, owner)
-        except NotFoundError:
-            raise NotFoundError("复盘不存在", code="review_not_found") from None
-        created = await reviews.get_or_create_review(
-            app.database, str(period["id"]), actor=actor, owner_id=owner
-        )
-        return str(created["id"])
-    return str(review["id"])
+    period_id = await _resolve_period_id(request, ref, owner)
+    summary = await reviews.get_review_for_period(
+        app.database, period_id, actor=actor, owner_id=owner
+    )
+    if summary is None:
+        raise NotFoundError("总结不存在", code="review_not_found")
+    return str(summary["id"])
 
 
 async def _period(request: Request, period_id: str, owner: str | None) -> dict[str, Any]:
@@ -148,13 +154,10 @@ async def prepare_period_ai(request: Request, period_id: str) -> dict[str, objec
 async def prepare_review_ai(request: Request, review_ref: str) -> dict[str, object]:
     app = state(request)
     owner = _owner(request)
-    review_id = await _resolve_review_id(request, review_ref, owner)
-    review = await reviews.get_review(
-        app.database, review_id, actor=actor_of(request), owner_id=owner
-    )
+    period_id = await _resolve_period_id(request, review_ref, owner)
     return await ai_workflows.prepare_review_draft(
         app.database,
-        str(review["period_id"]),
+        period_id,
         gateway_for(request),
         actor=actor_of(request),
         owner_id=owner,
@@ -198,15 +201,22 @@ async def decide_review_ai_draft(
     request: Request, review_id: str, payload: DraftDecision
 ) -> dict[str, object]:
     app = state(request)
-    result = await reviews.decide_ai_draft(
+    owner = _owner(request)
+    period_id = await _resolve_period_id(request, review_id, owner)
+    result = await review_chat.decide_process_ai_draft(
         app.database,
-        review_id,
+        period_id,
         action=payload.action,
         fields=payload.fields,
         actor=actor_of(request),
-        owner_id=_owner(request),
+        owner_id=owner,
     )
-    return {"review": result, "action": payload.action}
+    return {
+        "review": None,
+        "process": result,
+        "ai_draft": result.get("ai_draft"),
+        "action": payload.action,
+    }
 
 
 @router.post("/periods/{period_id}/ai/rollup")

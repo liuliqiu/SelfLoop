@@ -24,7 +24,14 @@ from task_center.ai_gateway import AIGateway, AIResult
 from task_center.config import Config
 from task_center.context_builder import TRUST_FACTS, TRUST_UNTRUSTED, ContextSource
 from task_center.errors import NotFoundError, ValidationError
-from task_center.services import access, periods, planner, review_materials, reviews
+from task_center.services import (
+    access,
+    periods,
+    planner,
+    review_materials,
+    review_process,
+    reviews,
+)
 from task_center.services.auth import AuthUser
 from task_center.services.review_philosophy import (
     default_philosophy,
@@ -33,9 +40,7 @@ from task_center.services.review_philosophy import (
 )
 from task_center.storage.db import Database
 from task_center.storage.models import (
-    Period,
     PlannerEntry,
-    Review,
 )
 from task_center.timeutil import now_iso
 from task_center.weekutil import parse_date, parse_week_label, week_end, week_label, week_start
@@ -112,17 +117,9 @@ def legacy_fields_markdown(review: dict[str, Any]) -> str:
 
 
 def effective_review_markdown(review: dict[str, Any]) -> str:
-    """Return the authoritative Markdown for a review (new or legacy)."""
+    """Return the stored static summary Markdown (no field/AI fallback)."""
     markdown = str(review.get("markdown") or "").strip()
-    if markdown:
-        return markdown + "\n"
-    chat = dict((review.get("ai_meta") or {}).get(STATE_KEY) or {})
-    draft = chat.get("draft") if isinstance(chat.get("draft"), dict) else None
-    if draft:
-        rendered = render_draft_markdown(draft)
-        if rendered.strip():
-            return rendered
-    return legacy_fields_markdown(review)
+    return markdown + "\n" if markdown else ""
 
 
 # ---------------------------------------------------------------------------
@@ -157,10 +154,14 @@ def _initial_state(philosophy: list[dict[str, str]]) -> dict[str, Any]:
     }
 
 
-def chat_state(review: dict[str, Any] | None) -> dict[str, Any] | None:
-    if not review:
+def chat_state(process: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Return process state from a process dict (accepts legacy review dict)."""
+    if not process:
         return None
-    raw = (review.get("ai_meta") or {}).get(STATE_KEY)
+    raw = process.get("state")
+    if isinstance(raw, dict):
+        return dict(raw)
+    raw = (process.get("ai_meta") or {}).get(STATE_KEY)
     return dict(raw) if isinstance(raw, dict) else None
 
 
@@ -174,28 +175,16 @@ def _parse_missing_titles(state: dict[str, Any]) -> list[dict[str, str]]:
 async def _save_state(
     db: Database,
     *,
-    review_id: str,
+    process_id: str,
     state: dict[str, Any],
-    markdown: str | None = None,
     actor: AuthUser,
     owner_id: str,
 ) -> dict[str, Any]:
-    now = now_iso()
-    state["updated_at"] = now
-    async with db.write_lock, db.session() as session:
-        review = await session.get(Review, review_id)
-        if review is None or review.owner_id != owner_id:
-            raise NotFoundError("复盘不存在", code="review_not_found")
-        meta = dict(review.ai_meta or {})
-        meta[STATE_KEY] = state
-        review.ai_meta = meta
-        if markdown is not None:
-            review.markdown = markdown
-        review.actor_id = actor.id
-        review.updated_at = now
-        await session.commit()
-        period = await session.get(Period, review.period_id)
-        return reviews.review_dict(review, period=period)
+    """Persist mutable process state only; never touches static summary."""
+    updated = await review_process.save_process_state(
+        db, process_id, state, actor=actor, owner_id=owner_id
+    )
+    return updated
 
 
 # ---------------------------------------------------------------------------
@@ -591,7 +580,7 @@ async def _invoke_update(
     actor: AuthUser,
     owner_id: str,
     period: dict[str, Any],
-    review: dict[str, Any],
+    process: dict[str, Any],
     state: dict[str, Any],
     message: str,
     first_turn: bool = False,
@@ -744,12 +733,10 @@ async def _invoke_update(
     state["philosophy"] = philosophy
     state["messages"] = messages[-60:]
     state["draft"] = draft
-    markdown = render_draft_markdown(draft)
     updated = await _save_state(
         db,
-        review_id=str(review["id"]),
+        process_id=str(process["id"]),
         state=state,
-        markdown=markdown,
         actor=actor,
         owner_id=owner_id,
     )
@@ -759,8 +746,9 @@ async def _invoke_update(
         "status": "ok" if payload is not None else "fallback",
         "error": "" if payload is not None else ai_error,
         "reply": reply,
-        "review": updated,
-        "state": state,
+        "process": updated,
+        "state": updated["state"],
+        "working_markdown": render_draft_markdown(draft),
         "materials": materials,
     }
 
@@ -787,24 +775,39 @@ async def start_or_resume(
     actor: AuthUser | None = None,
     owner_id: str | None = None,
 ) -> dict[str, Any]:
-    """Return the in-progress review conversation state; start it on first entry."""
+    """Start or resume the mutable review process (never creates a summary)."""
     acting, target = await _owner_write(db, actor, owner_id)
     period = await _period_dict(db, period_id, actor=acting, owner_id=target)
-    review = await reviews.get_review_for_period(db, period_id, actor=acting, owner_id=target)
-    if review is not None and review["status"] in ("confirmed", "skipped"):
-        return {"review": review, "state": chat_state(review), "started": False}
-    review = review or await reviews.get_or_create_review(
+    summary = await reviews.get_review_for_period(db, period_id, actor=acting, owner_id=target)
+    if summary is not None:
+        raise ValidationError("该周期已有静态总结，不再进入复盘过程", code="summary_exists")
+    process = await review_process.get_process_for_period(
         db, period_id, actor=acting, owner_id=target
     )
-    state = chat_state(review)
-    if state is not None and isinstance(state.get("draft"), dict):
-        return {"review": review, "state": state, "started": False}
+    if process is not None and process.get("skipped_at"):
+        raise ValidationError("该周期复盘已跳过，请先取消跳过", code="review_skipped")
+    state = chat_state(process)
+    if process is not None and state is not None and isinstance(state.get("draft"), dict):
+        return {"process": process, "state": state, "started": False, "summary": None}
     philosophy = read_philosophy(config)
-    state = _initial_state(philosophy)
-    # Persist the initial snapshot first so concurrent reads see it; then call AI.
-    review = await _save_state(
-        db, review_id=str(review["id"]), state=state, actor=acting, owner_id=target
+    state = state or _initial_state(philosophy)
+    state.setdefault("philosophy", philosophy)
+    state.setdefault("messages", [])
+    state.setdefault("supplements", [])
+    state.setdefault("next_candidates", [])
+    state.setdefault("created_candidates", {})
+    process, created = await review_process.ensure_process(
+        db, period_id, state=state, actor=acting, owner_id=target
     )
+    process = await _save_state(
+        db,
+        process_id=str(process["id"]),
+        state=state,
+        actor=acting,
+        owner_id=target,
+    )
+    if not created and state.get("draft") and state.get("messages"):
+        return {"process": process, "state": state, "started": False, "summary": None}
     result = await _invoke_update(
         db,
         config=config,
@@ -812,12 +815,39 @@ async def start_or_resume(
         actor=acting,
         owner_id=target,
         period=period,
-        review=review,
+        process=process,
         state=state,
         message="",
         first_turn=True,
     )
-    return {"review": result["review"], "state": result["state"], "started": True}
+    return {
+        "process": result["process"],
+        "state": result["state"],
+        "started": True,
+        "summary": None,
+    }
+
+
+async def _process_for_write(
+    db: Database,
+    period_id: str,
+    *,
+    gateway: AIGateway | None,
+    config: Config | None,
+    actor: AuthUser,
+    owner_id: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    summary = await reviews.get_review_for_period(db, period_id, actor=actor, owner_id=owner_id)
+    if summary is not None:
+        raise ValidationError(
+            "该周期已有静态总结，只能编辑 Markdown，不能继续复盘过程",
+            code="summary_exists",
+        )
+    started = await start_or_resume(
+        db, period_id, gateway=gateway, config=config, actor=actor, owner_id=owner_id
+    )
+    state = started["state"] or _initial_state(read_philosophy(config))
+    return started["process"], state
 
 
 async def send_message(
@@ -830,7 +860,7 @@ async def send_message(
     actor: AuthUser | None = None,
     owner_id: str | None = None,
 ) -> dict[str, Any]:
-    """One user turn: AI replies with full context and updates the same draft."""
+    """One user turn: AI replies with full context and updates process state."""
     clean = str(message or "").strip()
     if not clean:
         raise ValidationError("发言不能为空", code="invalid_review_message")
@@ -838,15 +868,14 @@ async def send_message(
         raise ValidationError("发言过长（最多 4000 字）", code="invalid_review_message")
     acting, target = await _owner_write(db, actor, owner_id)
     period = await _period_dict(db, period_id, actor=acting, owner_id=target)
-    started = await start_or_resume(
-        db, period_id, gateway=gateway, config=config, actor=acting, owner_id=target
+    process, state = await _process_for_write(
+        db,
+        period_id,
+        gateway=gateway,
+        config=config,
+        actor=acting,
+        owner_id=target,
     )
-    review = started["review"]
-    if review["status"] in ("confirmed", "skipped"):
-        raise ValidationError("复盘已确认/跳过，不能继续写入草稿", code="review_finalized")
-    state = started["state"] or _initial_state(read_philosophy(config))
-    if state.get("ended"):
-        state["ended"] = False
     return await _invoke_update(
         db,
         config=config,
@@ -854,7 +883,7 @@ async def send_message(
         actor=acting,
         owner_id=target,
         period=period,
-        review=review,
+        process=process,
         state=state,
         message=clean,
     )
@@ -871,19 +900,20 @@ async def add_supplement(
     actor: AuthUser | None = None,
     owner_id: str | None = None,
 ) -> dict[str, Any]:
-    """Add a conversation-supplied material; it enters materials + AI context."""
+    """Add a conversation-supplied material; it enters dynamic materials + context."""
     clean_text = str(text or "").strip()
     clean_title = str(title or "").strip()
     if not clean_text and not clean_title:
         raise ValidationError("补充材料需要标题或内容", code="invalid_review_supplement")
     acting, target = await _owner_write(db, actor, owner_id)
-    started = await start_or_resume(
-        db, period_id, gateway=gateway, config=config, actor=acting, owner_id=target
+    process, state = await _process_for_write(
+        db,
+        period_id,
+        gateway=gateway,
+        config=config,
+        actor=acting,
+        owner_id=target,
     )
-    review = started["review"]
-    if review["status"] in ("confirmed", "skipped"):
-        raise ValidationError("复盘已确认/跳过，不能继续修改", code="review_finalized")
-    state = started["state"] or _initial_state(read_philosophy(config))
     now = now_iso()
     supplement = {
         "id": f"rs_{secrets.token_hex(6)}",
@@ -901,8 +931,6 @@ async def add_supplement(
             "supplement": True,
         }
     )
-    if state.get("ended"):
-        state["ended"] = False
     philosophy = _parse_missing_titles(state)
     draft = _as_draft(state.get("draft")) or _empty_draft(philosophy)
     sections = list(draft.get("sections") or [])
@@ -914,16 +942,14 @@ async def add_supplement(
     draft["sections"] = sections
     draft["updated_at"] = now
     state["draft"] = draft
-    markdown = render_draft_markdown(draft)
     updated = await _save_state(
         db,
-        review_id=str(review["id"]),
+        process_id=str(process["id"]),
         state=state,
-        markdown=markdown,
         actor=acting,
         owner_id=target,
     )
-    return {"review": updated, "state": state, "supplement": supplement}
+    return {"process": updated, "state": updated["state"], "supplement": supplement}
 
 
 async def append_to_draft(
@@ -937,18 +963,19 @@ async def append_to_draft(
     actor: AuthUser | None = None,
     owner_id: str | None = None,
 ) -> dict[str, Any]:
-    """Add the user's own content to the current draft (same state)."""
+    """Add the user's own content to the process working draft."""
     clean = str(content or "").strip()
     if not clean:
         raise ValidationError("草稿内容不能为空", code="invalid_review_draft")
     acting, target = await _owner_write(db, actor, owner_id)
-    started = await start_or_resume(
-        db, period_id, gateway=gateway, config=config, actor=acting, owner_id=target
+    process, state = await _process_for_write(
+        db,
+        period_id,
+        gateway=gateway,
+        config=config,
+        actor=acting,
+        owner_id=target,
     )
-    review = started["review"]
-    if review["status"] in ("confirmed", "skipped"):
-        raise ValidationError("复盘已确认/跳过，不能继续修改", code="review_finalized")
-    state = started["state"] or _initial_state(read_philosophy(config))
     draft = state.setdefault("draft", _empty_draft(_parse_missing_titles(state)))
     sections = draft.setdefault("sections", [])
     target_section: dict[str, Any] | None = None
@@ -971,18 +998,14 @@ async def append_to_draft(
             "draft_edit": True,
         }
     )
-    if state.get("ended"):
-        state["ended"] = False
-    markdown = render_draft_markdown(draft)
     updated = await _save_state(
         db,
-        review_id=str(review["id"]),
+        process_id=str(process["id"]),
         state=state,
-        markdown=markdown,
         actor=acting,
         owner_id=target,
     )
-    return {"review": updated, "state": state}
+    return {"process": updated, "state": updated["state"]}
 
 
 async def resolve_gap(
@@ -994,13 +1017,18 @@ async def resolve_gap(
     actor: AuthUser | None = None,
     owner_id: str | None = None,
 ) -> dict[str, Any]:
-    """Persist a gap decision: ``now`` (补充) or ``next_cycle`` (下周期加强)."""
+    """Persist a gap decision in process state: now / next_cycle."""
     if action not in ("now", "next_cycle"):
         raise ValidationError("无效缺口处理方式", code="invalid_review_gap")
     acting, target = await _owner_write(db, actor, owner_id)
-    review = await reviews.get_review_for_period(db, period_id, actor=acting, owner_id=target)
-    state = chat_state(review)
-    if review is None or state is None:
+    summary = await reviews.get_review_for_period(db, period_id, actor=acting, owner_id=target)
+    if summary is not None:
+        raise ValidationError("该周期已有静态总结，不能修改复盘过程", code="summary_exists")
+    process = await review_process.get_process_for_period(
+        db, period_id, actor=acting, owner_id=target
+    )
+    state = chat_state(process)
+    if process is None or state is None:
         raise NotFoundError("复盘尚未开始", code="review_not_started")
     draft = state.setdefault("draft", _empty_draft(_parse_missing_titles(state)))
     gaps = draft.get("gaps") or []
@@ -1017,16 +1045,19 @@ async def resolve_gap(
             strengthen,
         )
     draft["updated_at"] = now_iso()
-    markdown = render_draft_markdown(draft)
     updated = await _save_state(
         db,
-        review_id=str(review["id"]),
+        process_id=str(process["id"]),
         state=state,
-        markdown=markdown,
         actor=acting,
         owner_id=target,
     )
-    return {"review": updated, "state": state, "draft": draft, "gap": gap}
+    return {
+        "process": updated,
+        "state": updated["state"],
+        "draft": draft,
+        "gap": gap,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1092,45 +1123,94 @@ def next_week_for_period(period: dict[str, Any]) -> tuple[str, date]:
     return week_label(start), start
 
 
-async def end_review(
+async def save_process_as_summary(
     db: Database,
     period_id: str,
     *,
-    config: Config | None = None,
-    gateway: AIGateway | None = None,
+    selected_keys: list[str] | None = None,
     actor: AuthUser | None = None,
     owner_id: str | None = None,
 ) -> dict[str, Any]:
-    """End the conversation: keep only the Markdown final copy + candidates."""
+    """Single-step action: persist current process draft as static summary.
+
+    Creates selected next-step candidates idempotently.  No separate confirm
+    status or second confirmation step exists.
+    """
     acting, target = await _owner_write(db, actor, owner_id)
-    started = await start_or_resume(
-        db, period_id, gateway=gateway, config=config, actor=acting, owner_id=target
+    period = await _period_dict(db, period_id, actor=acting, owner_id=target)
+    existing = await reviews.get_review_for_period(db, period_id, actor=acting, owner_id=target)
+    if existing is not None:
+        raise ValidationError("该周期已有静态总结", code="summary_exists")
+    process = await review_process.get_process_for_period(
+        db, period_id, actor=acting, owner_id=target
     )
-    review = started["review"]
-    if review["status"] == "confirmed":
-        return {
-            "review": review,
-            "state": started["state"],
-            "markdown": effective_review_markdown(review),
-        }
-    state = started["state"] or _initial_state(read_philosophy(config))
+    state = chat_state(process)
+    if process is None or state is None:
+        raise NotFoundError("复盘尚未开始", code="review_not_started")
+    if process.get("skipped_at"):
+        raise ValidationError("该周期复盘已跳过", code="review_skipped")
     draft = _as_draft(state.get("draft")) or {}
     markdown = render_draft_markdown(draft)
+    if not markdown.strip():
+        raise ValidationError("复盘过程还没有可保存的内容", code="empty_summary")
+    summary_meta: dict[str, Any] = {
+        "source": "review_process",
+        "philosophy": list(state.get("philosophy") or []),
+    }
+    if isinstance(state.get("rollup"), dict):
+        summary_meta["rollup"] = state["rollup"]
+    summary = await reviews.save_summary(
+        db,
+        period_id,
+        markdown,
+        actor=acting,
+        owner_id=target,
+        metadata=summary_meta,
+    )
+    candidates = build_candidates(str(period["id"]), draft)
+    by_key = {
+        item["key"]: item
+        for item in state.get("next_candidates") or []
+        if isinstance(item, dict) and item.get("key")
+    }
+    for item in candidates:
+        by_key.setdefault(item["key"], item)
+    chosen_keys = list(selected_keys or [])
+    chosen = [by_key[key] for key in chosen_keys if key in by_key]
+    created_entries: list[dict[str, Any]] = []
+    skipped_entries: list[dict[str, Any]] = []
+    if chosen:
+        created_entries, skipped_entries = await _create_candidate_entries(
+            db,
+            period=period,
+            review=summary,
+            state=state,
+            chosen=chosen,
+            actor=acting,
+            owner_id=target,
+        )
+    state["next_candidates"] = list(by_key.values())
     state["ended"] = True
     state["ended_at"] = now_iso()
-    state["next_candidates"] = build_candidates(str(review["id"]), draft)
     updated = await _save_state(
         db,
-        review_id=str(review["id"]),
+        process_id=str(process["id"]),
         state=state,
-        markdown=markdown,
         actor=acting,
         owner_id=target,
     )
-    return {"review": updated, "state": state, "markdown": markdown}
+    return {
+        "summary": summary,
+        "review": summary,
+        "process": updated,
+        "state": updated["state"],
+        "markdown": markdown,
+        "created_entries": created_entries,
+        "skipped_entries": skipped_entries,
+    }
 
 
-async def continue_review(
+async def skip_period_review(
     db: Database,
     period_id: str,
     *,
@@ -1138,22 +1218,12 @@ async def continue_review(
     owner_id: str | None = None,
 ) -> dict[str, Any]:
     acting, target = await _owner_write(db, actor, owner_id)
-    review = await reviews.get_review_for_period(db, period_id, actor=acting, owner_id=target)
-    state = chat_state(review)
-    if review is None or state is None:
-        raise NotFoundError("复盘尚未开始", code="review_not_started")
-    if review["status"] == "confirmed":
-        raise ValidationError("复盘已确认，不能回到草稿", code="review_finalized")
-    state["ended"] = False
-    updated = await _save_state(
-        db,
-        review_id=str(review["id"]),
-        state=state,
-        markdown=render_draft_markdown(state.get("draft") or {}),
-        actor=acting,
-        owner_id=target,
+    summary = await reviews.get_review_for_period(db, period_id, actor=acting, owner_id=target)
+    if summary is not None:
+        raise ValidationError("该周期已有静态总结，无需跳过", code="summary_exists")
+    return await review_process.set_process_skipped(
+        db, period_id, skipped=True, actor=acting, owner_id=target
     )
-    return {"review": updated, "state": state}
 
 
 async def confirm_review_with_candidates(
@@ -1164,54 +1234,14 @@ async def confirm_review_with_candidates(
     actor: AuthUser | None = None,
     owner_id: str | None = None,
 ) -> dict[str, Any]:
-    """Confirm the review; idempotently create selected next-step planner cards."""
-    acting, target = await _owner_write(db, actor, owner_id)
-    period = await _period_dict(db, period_id, actor=acting, owner_id=target)
-    review = await reviews.get_review_for_period(db, period_id, actor=acting, owner_id=target)
-    state = chat_state(review)
-    created_entries: list[dict[str, Any]] = []
-    skipped_entries: list[dict[str, Any]] = []
-    if review is not None and state is not None and review["status"] != "confirmed":
-        draft = _as_draft(state.get("draft")) or {}
-        markdown = render_draft_markdown(draft)
-        candidates = build_candidates(str(review["id"]), draft)
-        if not state.get("next_candidates"):
-            state["next_candidates"] = candidates
-        by_key = {item["key"]: item for item in state["next_candidates"]}
-        for item in candidates:
-            by_key.setdefault(item["key"], item)
-        chosen = [by_key[key] for key in selected_keys if key in by_key]
-        if chosen:
-            created_entries, skipped_entries = await _create_candidate_entries(
-                db,
-                period=period,
-                review=review,
-                state=state,
-                chosen=chosen,
-                actor=acting,
-                owner_id=target,
-            )
-        state["ended"] = True
-        review = await _save_state(
-            db,
-            review_id=str(review["id"]),
-            state=state,
-            markdown=markdown,
-            actor=acting,
-            owner_id=target,
-        )
-    elif review is not None and state is None and review["status"] != "confirmed":
-        # Legacy review without conversation state: keep plain confirm flow.
-        review = review
-    if review is None:
-        raise NotFoundError("复盘不存在", code="review_not_found")
-    confirmed = await reviews.confirm_review(db, str(review["id"]), actor=acting, owner_id=target)
-    return {
-        "review": confirmed,
-        "state": state,
-        "created_entries": created_entries,
-        "skipped_entries": skipped_entries,
-    }
+    """Compatibility wrapper for the single-step save-summary action."""
+    return await save_process_as_summary(
+        db,
+        period_id,
+        selected_keys=selected_keys,
+        actor=actor,
+        owner_id=owner_id,
+    )
 
 
 async def _existing_candidate_entries(
@@ -1325,6 +1355,159 @@ async def _owner_read(
     return acting, target
 
 
+_AI_FIELD_TITLES = {
+    "intent": "意图",
+    "input_summary": "输入",
+    "output_text": "输出",
+    "change_did": "做成了什么",
+    "change_self": "自身改变",
+    "next_steps": "下一步",
+}
+
+
+def _apply_ai_fields_to_state(state: dict[str, Any], fields: dict[str, Any]) -> None:
+    philosophy = _parse_missing_titles(state)
+    draft = _as_draft(state.get("draft")) or _empty_draft(philosophy)
+    sections = list(draft.get("sections") or [])
+    by_title = {
+        str(section.get("title") or ""): section
+        for section in sections
+        if isinstance(section, dict)
+    }
+    for key, title in _AI_FIELD_TITLES.items():
+        value = str(fields.get(key) or "").strip()
+        if not value:
+            continue
+        section = by_title.get(title)
+        if section is None:
+            section = {"title": title, "content": "", "sources": []}
+            sections.append(section)
+            by_title[title] = section
+        if not str(section.get("content") or "").strip():
+            section["content"] = value
+    draft["sections"] = sections
+    draft["updated_at"] = now_iso()
+    state["draft"] = draft
+
+
+def process_ai_draft(process: dict[str, Any] | None) -> dict[str, Any] | None:
+    state = chat_state(process)
+    if not state:
+        return None
+    draft = state.get("ai_draft")
+    if isinstance(draft, dict):
+        return dict(draft)
+    legacy = state.get("legacy_review")
+    if isinstance(legacy, dict) and isinstance(legacy.get("ai_draft"), dict):
+        return dict(legacy["ai_draft"])
+    return None
+
+
+async def save_process_ai_draft(
+    db: Database,
+    period_id: str,
+    *,
+    draft: dict[str, Any],
+    meta: dict[str, Any] | None = None,
+    config: Config | None = None,
+    actor: AuthUser | None = None,
+    owner_id: str | None = None,
+) -> dict[str, Any] | None:
+    """Store an AI draft on the mutable review process (not on summary)."""
+    acting, target = await _owner_write(db, actor, owner_id)
+    summary = await reviews.get_review_for_period(db, period_id, actor=acting, owner_id=target)
+    if summary is not None:
+        return None
+    process = await review_process.get_process_for_period(
+        db, period_id, actor=acting, owner_id=target
+    )
+    state = chat_state(process)
+    if state is None:
+        state = _initial_state(read_philosophy(config))
+    state["ai_draft"] = dict(draft)
+    if meta:
+        ai_meta = dict(state.get("ai_meta") or {})
+        ai_meta.update(meta)
+        state["ai_meta"] = ai_meta
+    fields = draft.get("fields")
+    if isinstance(fields, dict):
+        _apply_ai_fields_to_state(state, fields)
+    if process is None:
+        process, _created = await review_process.ensure_process(
+            db, period_id, state=state, actor=acting, owner_id=target
+        )
+    updated = await _save_state(
+        db,
+        process_id=str(process["id"]),
+        state=state,
+        actor=acting,
+        owner_id=target,
+    )
+    updated = dict(updated)
+    updated["state"] = dict(updated.get("state") or {})
+    updated["ai_draft"] = updated["state"].get("ai_draft")
+    return updated
+
+
+async def decide_process_ai_draft(
+    db: Database,
+    period_id: str,
+    *,
+    action: str,
+    fields: list[str] | None = None,
+    actor: AuthUser | None = None,
+    owner_id: str | None = None,
+) -> dict[str, Any]:
+    if action not in ("adopt", "ignore"):
+        raise ValidationError(f"无效 AI 草稿操作: {action!r}", code="invalid_ai_draft")
+    acting, target = await _owner_write(db, actor, owner_id)
+    summary = await reviews.get_review_for_period(db, period_id, actor=acting, owner_id=target)
+    if summary is not None:
+        raise ValidationError("该周期已有静态总结，不能修改复盘过程", code="summary_exists")
+    process = await review_process.get_process_for_period(
+        db, period_id, actor=acting, owner_id=target
+    )
+    state = chat_state(process)
+    if process is None or state is None:
+        raise NotFoundError("复盘尚未开始", code="review_not_started")
+    draft = process_ai_draft(process)
+    if draft is None:
+        raise NotFoundError("没有可处理的 AI 草稿", code="ai_draft_missing")
+    now = now_iso()
+    draft = dict(draft)
+    if action == "ignore":
+        draft["status"] = "ignored"
+        draft["decided_at"] = now
+        draft["decided_by"] = acting.id
+    else:
+        raw_fields = draft.get("fields")
+        draft_fields = raw_fields if isinstance(raw_fields, dict) else {}
+        requested = fields if fields is not None else list(draft_fields)
+        adopted: list[str] = []
+        chosen: dict[str, Any] = {}
+        for key in requested:
+            if key in _AI_FIELD_TITLES and key in draft_fields:
+                text = str(draft_fields.get(key) or "")
+                if text:
+                    adopted.append(key)
+                    chosen[key] = text
+        _apply_ai_fields_to_state(state, chosen)
+        draft["status"] = "accepted"
+        draft["adopted_fields"] = adopted
+        draft["decided_at"] = now
+        draft["decided_by"] = acting.id
+    state["ai_draft"] = draft
+    updated = await _save_state(
+        db,
+        process_id=str(process["id"]),
+        state=state,
+        actor=acting,
+        owner_id=target,
+    )
+    updated["ai_draft"] = state.get("ai_draft")
+    return updated
+
+
 async def build_review_view(
     db: Database,
     *,
@@ -1335,23 +1518,14 @@ async def build_review_view(
     gateway: AIGateway | None = None,
     actor: AuthUser | None = None,
 ) -> dict[str, Any]:
-    """Assemble all data for the review workbench (read-only for AI spaces)."""
-    review = await reviews.get_review_for_period(
+    """Assemble review workbench data read-only (never starts AI or writes)."""
+    summary = await reviews.get_review_for_period(
         db, str(period["id"]), actor=actor, owner_id=owner_id
     )
-    state = chat_state(review)
-    if can_write and review is not None and review["status"] not in ("confirmed", "skipped"):
-        started = await start_or_resume(
-            db, str(period["id"]), gateway=gateway, config=config, actor=actor, owner_id=owner_id
-        )
-        review = started["review"]
-        state = started["state"]
-    if can_write and review is None:
-        started = await start_or_resume(
-            db, str(period["id"]), gateway=gateway, config=config, actor=actor, owner_id=owner_id
-        )
-        review = started["review"]
-        state = started["state"]
+    process = await review_process.get_process_for_period(
+        db, str(period["id"]), actor=actor, owner_id=owner_id
+    )
+    state = chat_state(process)
     philosophy = (
         normalize_philosophy(state.get("philosophy"))
         if state is not None
@@ -1373,31 +1547,40 @@ async def build_review_view(
                 **item,
                 "category_label": category.get("label", ""),
             }
-    markdown = ""
-    if draft is not None:
-        markdown = render_draft_markdown(draft)
-    elif review is not None:
-        markdown = effective_review_markdown(review)
+    summary_markdown = effective_review_markdown(summary) if summary else ""
+    draft_markdown = render_draft_markdown(draft) if draft is not None else ""
+    if summary is not None:
+        view_state = "saved"
+    elif process is not None and process.get("skipped_at"):
+        view_state = "skipped"
+    elif draft is not None:
+        view_state = "draft"
+    else:
+        view_state = "empty"
     messages = list(state.get("messages") or []) if state else []
-    ended = bool(state.get("ended")) if state else False
     candidates = list(state.get("next_candidates") or []) if state else []
-    if draft is not None and not candidates:
-        candidates = build_candidates(str(review["id"]), draft) if review else []
+    if draft is not None and not candidates and summary is None:
+        candidates = build_candidates(str(period["id"]), draft)
     created_map = dict(state.get("created_candidates") or {}) if state else {}
     for candidate in candidates:
         candidate["created"] = bool(created_map.get(candidate["key"]))
     return {
-        "review": review,
+        "review": summary,
+        "summary": summary,
+        "process": process,
         "state": state,
+        "view_state": view_state,
         "philosophy": philosophy,
         "draft": draft,
-        "draft_markdown": markdown,
+        "draft_markdown": draft_markdown,
+        "summary_markdown": summary_markdown,
         "markdown_html": None,
         "messages": messages,
         "materials": materials,
         "source_map": source_map,
         "supplements": supplements,
-        "ended": ended,
+        "skipped": bool(process and process.get("skipped_at")),
+        "ended": False,
         "candidates": candidates,
         "created_candidates": created_map,
     }
@@ -1411,14 +1594,17 @@ __all__ = [
     "build_review_view",
     "chat_state",
     "confirm_review_with_candidates",
-    "continue_review",
+    "decide_process_ai_draft",
     "effective_review_markdown",
-    "end_review",
     "legacy_fields_markdown",
     "load_review_or_none",
     "next_week_for_period",
+    "process_ai_draft",
     "render_draft_markdown",
     "resolve_gap",
+    "save_process_ai_draft",
+    "save_process_as_summary",
     "send_message",
+    "skip_period_review",
     "start_or_resume",
 ]

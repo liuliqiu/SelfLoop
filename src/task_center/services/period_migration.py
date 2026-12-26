@@ -1,29 +1,22 @@
-"""Read-old/write-new adapters for legacy ``planner_*`` rows (P3A).
+"""Migrate legacy ``planner_*`` rows into the new period/summary model.
 
-The legacy tables (``planner_entries``, ``planner_summaries``, ``planner_meta``)
-are never modified or deleted.  The adapter reads them and maps rows into the
-period domain:
-
-* ``planner_summaries`` (week / month / quarter / year intervals) ->
-  ``periods`` + ``reviews``.  ``source == "manual"`` content becomes the human
-  ``output_text``; generated content is preserved under ``reviews.ai_meta`` so
-  the old summary body is never lost and human fields stay human-only.
-* ``planner_entries`` -> ``plan_items`` linked to the ISO week period
-  (deterministic legacy ids keep the adapter idempotent).
-
-``apply=False`` (default) is a read-only dry-run report; ``apply=True`` writes
-the mapped rows.  Custom (non-calendar) summary intervals are reported as
-``skipped`` and left untouched.
+Legacy tables are never modified or deleted.  Legacy summaries (week / month /
+quarter / year calendar intervals) become **static summaries** directly: there
+is no draft/confirmed state machine and no review process is created.  The
+original Markdown content is copied verbatim into ``reviews.markdown`` and all
+legacy metadata is kept under ``ai_meta.legacy``.  ``planner_entries`` can
+optionally become ``plan_items`` linked to the ISO week period.
 """
 
 from __future__ import annotations
 
+import secrets
 from datetime import date
 from typing import Any
 
 from sqlalchemy import select
 
-from task_center.services import access, periods, reviews
+from task_center.services import access, periods, review_cadence
 from task_center.services.auth import AuthUser
 from task_center.storage.db import Database
 from task_center.storage.models import (
@@ -62,6 +55,12 @@ def _summary_key(kind: str, start: date) -> str:
     if kind == "quarter":
         return periods.quarter_key(start)
     return periods.year_key(start)
+
+
+async def list_legacy_owner_ids(db: Database) -> list[str]:
+    async with db.session() as session:
+        rows = (await session.execute(select(PlannerSummary.owner_id).distinct())).scalars().all()
+    return sorted(str(item) for item in rows)
 
 
 async def _legacy_rows(
@@ -110,16 +109,26 @@ def _review_plan(summary: PlannerSummary) -> dict[str, Any] | None:
     }
 
 
+async def _acting_for_owner(db: Database, actor: AuthUser | None, target: str) -> AuthUser:
+    if actor is not None:
+        await access.assert_can_write(db, actor, target)
+        return actor
+    return await access.owner_actor(db, target)
+
+
 async def legacy_report(
     db: Database,
     *,
     actor: AuthUser | None = None,
     owner_id: str | None = None,
 ) -> dict[str, Any]:
-    """Read-only dry-run report: what the adapter would create."""
-    acting = await access.resolve_actor(db, actor)
-    target = owner_id or acting.id
-    await access.assert_can_view(db, acting, target)
+    """Read-only dry-run report: what migration would create."""
+    acting = await access.resolve_actor(db, actor) if actor is not None else None
+    target = owner_id if owner_id is not None else (acting.id if acting is not None else None)
+    if target is None:
+        raise ValueError("owner_id required")
+    if acting is not None:
+        await access.assert_can_view(db, acting, target)
     summaries, entries = await _legacy_rows(db, target)
     mapped_summaries: list[dict[str, Any]] = []
     skipped_summaries: list[dict[str, Any]] = []
@@ -136,7 +145,14 @@ async def legacy_report(
                 }
             )
             continue
-        mapped_summaries.append({"id": summary.id, **plan})
+        mapped_summaries.append(
+            {
+                "id": summary.id,
+                "title": summary.title,
+                "source": summary.source,
+                **plan,
+            }
+        )
     week_entries = 0
     for entry in entries:
         try:
@@ -156,6 +172,182 @@ async def legacy_report(
     }
 
 
+async def migrate_legacy_summaries(
+    db: Database,
+    *,
+    actor: AuthUser | None = None,
+    owner_id: str | None = None,
+    apply: bool = False,
+    include_entries: bool = False,
+) -> dict[str, Any]:
+    """Migrate legacy planner summaries into static summaries idempotently."""
+    if not apply:
+        return await legacy_report(db, actor=actor, owner_id=owner_id)
+    target = owner_id
+    if target is None:
+        acting = await access.resolve_actor(db, actor)
+        target = acting.id
+    owner_actor = await _acting_for_owner(db, actor, target)
+    summaries, entries = await _legacy_rows(db, target)
+
+    created = 0
+    existing = 0
+    conflicts: list[dict[str, Any]] = []
+    skipped: list[dict[str, Any]] = []
+    period_ids_seen: set[str] = set()
+    created_plan_items = 0
+    existing_plan_items = 0
+    stamp = now_iso()
+
+    for summary in summaries:
+        plan = _review_plan(summary)
+        if plan is None:
+            skipped.append(
+                {
+                    "id": summary.id,
+                    "reason": "custom_interval",
+                    "period_kind": summary.period_kind,
+                    "period_start": summary.period_start,
+                    "period_end": summary.period_end,
+                }
+            )
+            continue
+        chain = await review_cadence.ensure_period_chain(
+            db, plan["kind"], plan["key"], actor=owner_actor, owner_id=target
+        )
+        period = next(
+            (item for item in chain if item["kind"] == plan["kind"] and item["key"] == plan["key"]),
+            None,
+        )
+        if period is None:  # pragma: no cover - defensive
+            continue
+        for item in chain:
+            period_ids_seen.add(str(item["id"]))
+        period_id = str(period["id"])
+        async with db.write_lock, db.session() as session:
+            existing_row = await session.scalar(
+                select(Review).where(Review.owner_id == target, Review.period_id == period_id)
+            )
+            if existing_row is not None:
+                meta = dict(existing_row.ai_meta or {})
+                legacy_meta = meta.get("legacy")
+                same_legacy = (
+                    isinstance(legacy_meta, dict)
+                    and legacy_meta.get("legacy_summary_id") == summary.id
+                )
+                if same_legacy and str(existing_row.markdown or "") == str(summary.content or ""):
+                    existing += 1
+                else:
+                    conflicts.append(
+                        {
+                            "id": summary.id,
+                            "period_kind": plan["kind"],
+                            "period_key": plan["key"],
+                            "existing_summary_id": existing_row.id,
+                        }
+                    )
+                continue
+            legacy_meta = {
+                "legacy_summary_id": summary.id,
+                "legacy_title": summary.title,
+                "legacy_source": summary.source,
+                "legacy_content": summary.content,
+                "legacy_meta": dict(summary.meta or {}),
+                "legacy_period_kind": summary.period_kind,
+                "legacy_period_start": summary.period_start,
+                "legacy_period_end": summary.period_end,
+                "legacy_parent_id": summary.parent_id,
+                "legacy_generated": bool(
+                    summary.source != "manual" or summary.meta.get("generation") == "ai"
+                ),
+                "legacy_generated_at": summary.generated_at,
+                "legacy_edited_at": summary.edited_at,
+                "legacy_created_at": summary.created_at,
+                "legacy_updated_at": summary.updated_at,
+                "migrated_at": stamp,
+                "migration": "planner_summaries",
+            }
+            row = Review(
+                id=f"rev_{secrets.token_hex(8)}",
+                owner_id=target,
+                actor_id=owner_actor.id,
+                period_id=period_id,
+                markdown=str(summary.content or ""),
+                ai_meta={"legacy": legacy_meta, "source": "legacy_migration"},
+                generated_at=summary.generated_at,
+                edited_at=summary.edited_at,
+                created_at=summary.created_at or stamp,
+                updated_at=summary.updated_at or stamp,
+            )
+            session.add(row)
+            await session.commit()
+            created += 1
+
+    if include_entries:
+        for entry in entries:
+            try:
+                entry_date = parse_date(entry.entry_date)
+            except ValueError:
+                skipped.append({"id": entry.id, "reason": "invalid_entry_date"})
+                continue
+            chain = await review_cadence.ensure_period_chain(
+                db, "week", week_label(entry_date), actor=owner_actor, owner_id=target
+            )
+            period = next(
+                (
+                    item
+                    for item in chain
+                    if item["kind"] == "week" and item["key"] == week_label(entry_date)
+                ),
+                None,
+            )
+            if period is None:  # pragma: no cover - defensive
+                continue
+            for item in chain:
+                period_ids_seen.add(str(item["id"]))
+            legacy_plan_id = f"pi_legacy_{entry.id}"[:40]
+            async with db.write_lock, db.session() as session:
+                existing_item = await session.get(PlanItem, legacy_plan_id)
+                if existing_item is not None:
+                    existing_plan_items += 1
+                    continue
+                lines = [line.strip() for line in entry.content.splitlines() if line.strip()]
+                title = (lines[0] if lines else entry.tag)[:200]
+                plan_item = PlanItem(
+                    id=legacy_plan_id,
+                    owner_id=target,
+                    actor_id=owner_actor.id,
+                    period_id=str(period["id"]),
+                    title=title,
+                    detail=entry.content,
+                    status="done",
+                    source_capture_id=None,
+                    sort_order=0,
+                    created_at=entry.created_at or stamp,
+                    updated_at=entry.updated_at or stamp,
+                )
+                session.add(plan_item)
+                await session.commit()
+                created_plan_items += 1
+
+    return {
+        "owner_id": target,
+        "dry_run": False,
+        "summaries_total": len(summaries),
+        "summaries_mappable": len(summaries) - len([s for s in skipped if "period_kind" in s]),
+        "summaries_created": created,
+        "reviews_created": created,
+        "summaries_existing": existing,
+        "reviews_existing": existing,
+        "conflicts": conflicts,
+        "periods_created": len(period_ids_seen),
+        "entries_total": len(entries),
+        "plan_items_created": created_plan_items,
+        "plan_items_existing": existing_plan_items,
+        "skipped": skipped,
+    }
+
+
 async def adapt_legacy(
     db: Database,
     *,
@@ -163,125 +355,14 @@ async def adapt_legacy(
     owner_id: str | None = None,
     apply: bool = False,
 ) -> dict[str, Any]:
-    """Adapt legacy planner rows into Period/Review/PlanItem.
-
-    ``apply=False`` returns the dry-run report; ``apply=True`` writes the new
-    rows idempotently (legacy rows stay untouched).
-    """
-    acting = await access.resolve_actor(db, actor)
-    target = owner_id or acting.id
-    if not apply:
-        return await legacy_report(db, actor=acting, owner_id=target)
-    await access.assert_can_write(db, acting, target)
-    summaries, entries = await _legacy_rows(db, target)
-
-    created_reviews = 0
-    existing_reviews = 0
-    created_plan_items = 0
-    existing_plan_items = 0
-    skipped: list[dict[str, Any]] = []
-    period_cache: dict[tuple[str, str], dict[str, Any]] = {}
-
-    async def _period(kind: str, key: str) -> dict[str, Any]:
-        if (kind, key) not in period_cache:
-            period_cache[(kind, key)] = await periods.ensure_period(
-                db, kind, key, actor=acting, owner_id=target
-            )
-        return period_cache[(kind, key)]
-
-    for summary in summaries:
-        plan = _review_plan(summary)
-        if plan is None:
-            skipped.append({"id": summary.id, "reason": "custom_interval"})
-            continue
-        period = await _period(plan["kind"], plan["key"])
-        async with db.write_lock, db.session() as session:
-            existing = await session.scalar(select(Review).where(Review.period_id == period["id"]))
-        if existing is not None:
-            existing_reviews += 1
-            continue
-        review = await reviews.get_or_create_review(
-            db, str(period["id"]), actor=acting, owner_id=target
-        )
-        created_reviews += 1
-        generated = bool(summary.source != "manual" or summary.meta.get("generation") == "ai")
-        legacy_meta = {
-            "legacy_summary_id": summary.id,
-            "legacy_title": summary.title,
-            "legacy_source": summary.source,
-            "legacy_content": summary.content,
-            "legacy_meta": dict(summary.meta or {}),
-            "legacy_period_kind": summary.period_kind,
-            "legacy_parent_id": summary.parent_id,
-            "legacy_generated": generated,
-        }
-        fields: dict[str, Any] = {}
-        if summary.source == "manual":
-            fields["output_text"] = summary.content
-            fields["intent"] = summary.title
-        if fields:
-            await reviews.save_review(
-                db, str(review["id"]), fields=fields, actor=acting, owner_id=target
-            )
-        async with db.write_lock, db.session() as session:
-            row = await session.get(Review, str(review["id"]))
-            if row is not None:
-                meta = dict(row.ai_meta or {})
-                meta["legacy"] = legacy_meta
-                row.ai_meta = meta
-                await session.commit()
-        if summary.edited_at:
-            async with db.write_lock, db.session() as session:
-                row = await session.get(Review, str(review["id"]))
-                if row is not None:
-                    row.edited_at = summary.edited_at
-                    await session.commit()
-
-    for entry in entries:
-        try:
-            entry_date = parse_date(entry.entry_date)
-        except ValueError:
-            skipped.append({"id": entry.id, "reason": "invalid_entry_date"})
-            continue
-        period = await _period("week", week_label(entry_date))
-        legacy_plan_id = f"pi_legacy_{entry.id}"[:40]
-        async with db.write_lock, db.session() as session:
-            existing_item = await session.get(PlanItem, legacy_plan_id)
-            if existing_item is not None:
-                existing_plan_items += 1
-                continue
-            lines = [line.strip() for line in entry.content.splitlines() if line.strip()]
-            title = (lines[0] if lines else entry.tag)[:200]
-            stamp = now_iso()
-            item = PlanItem(
-                id=legacy_plan_id,
-                owner_id=target,
-                actor_id=acting.id,
-                period_id=str(period["id"]),
-                title=title,
-                detail=entry.content,
-                status="done",
-                source_capture_id=None,
-                sort_order=0,
-                created_at=entry.created_at or stamp,
-                updated_at=entry.updated_at or stamp,
-            )
-            session.add(item)
-            await session.commit()
-            created_plan_items += 1
-
-    return {
-        "owner_id": target,
-        "dry_run": False,
-        "summaries_total": len(summaries),
-        "reviews_created": created_reviews,
-        "reviews_existing": existing_reviews,
-        "periods_created": len(period_cache),
-        "entries_total": len(entries),
-        "plan_items_created": created_plan_items,
-        "plan_items_existing": existing_plan_items,
-        "skipped": skipped,
-    }
+    """Compatibility wrapper used by ``POST /api/v1/periods/adapt-legacy``."""
+    return await migrate_legacy_summaries(
+        db,
+        actor=actor,
+        owner_id=owner_id,
+        apply=apply,
+        include_entries=True,
+    )
 
 
 async def legacy_capture_to_capture(
@@ -291,4 +372,10 @@ async def legacy_capture_to_capture(
     return []
 
 
-__all__ = ["adapt_legacy", "legacy_capture_to_capture", "legacy_report"]
+__all__ = [
+    "adapt_legacy",
+    "legacy_capture_to_capture",
+    "legacy_report",
+    "list_legacy_owner_ids",
+    "migrate_legacy_summaries",
+]

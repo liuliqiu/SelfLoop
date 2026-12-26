@@ -12,7 +12,14 @@ from task_center.context_builder import (
     ContextSource,
 )
 from task_center.review_sections import ReviewContext, collect_review_sections
-from task_center.services import captures, periods, review_cadence, reviews
+from task_center.services import (
+    captures,
+    periods,
+    review_cadence,
+    review_chat,
+    review_process,
+    reviews,
+)
 from task_center.services.ai_workflows._common import (
     AI_FIELD_KEYS,
     _ai_draft_payload,
@@ -234,23 +241,37 @@ async def prepare_review_draft(
     period_row = await periods.get_period(db, period_id, actor=acting, owner_id=target)
     period = periods.period_dict(period_row)
     existing = await reviews.get_review_for_period(db, period_id, actor=acting, owner_id=target)
-    if existing is not None and existing["status"] in ("confirmed", "skipped"):
+    if existing is not None:
         return {
             "status": "unchanged",
-            "reason": "review_finalized",
+            "reason": "summary_exists",
             "period": period,
             "review": existing,
-            "ai_draft": (existing.get("ai_meta") or {}).get("ai_draft"),
+            "process": None,
+            "ai_draft": None,
             "ai_generated": None,
             "disabled": False,
             "error": "",
             "fallback": False,
         }
-    review = existing or await reviews.get_or_create_review(
+    process = await review_process.get_process_for_period(
         db, period_id, actor=acting, owner_id=target
     )
+    if process is not None and process.get("skipped_at"):
+        return {
+            "status": "unchanged",
+            "reason": "review_skipped",
+            "period": period,
+            "review": None,
+            "process": process,
+            "ai_draft": review_chat.process_ai_draft(process),
+            "ai_generated": None,
+            "disabled": False,
+            "error": "",
+            "fallback": False,
+        }
     collected = await _collect_evidence(
-        db, actor=acting, owner_id=target, period=period, review=review
+        db, actor=acting, owner_id=target, period=period, review=None
     )
     period_label = f"{period['kind']} {period['key']} ({period['start_date']}~{period['end_date']})"
     human_fields = collected["human_fields"]
@@ -290,18 +311,20 @@ async def prepare_review_draft(
             source_ids=source_ids,
             extra={"period_id": period_id, "context_facts": collected["facts"]},
         )
-        updated = await reviews.save_ai_draft(
+        updated = await review_chat.save_process_ai_draft(
             db,
-            str(review["id"]),
+            period_id,
             draft=draft,
+            meta={"prepared_by": "ai"},
             actor=acting,
             owner_id=target,
         )
         return {
             "status": "ok",
             "period": period,
-            "review": updated,
-            "ai_draft": updated.get("ai_draft"),
+            "review": None,
+            "process": updated,
+            "ai_draft": updated.get("ai_draft") if updated else None,
             "ai_generated": draft["ai_generated"],
             "source_ids": source_ids,
             "disabled": False,
@@ -340,18 +363,20 @@ async def prepare_review_draft(
         "ai_status": status,
         "error": error,
     }
-    updated = await reviews.save_ai_draft(
+    updated = await review_chat.save_process_ai_draft(
         db,
-        str(review["id"]),
+        period_id,
         draft=draft,
+        meta={"prepared_by": "rules"},
         actor=acting,
         owner_id=target,
     )
     return {
         "status": status,
         "period": period,
-        "review": updated,
-        "ai_draft": updated.get("ai_draft"),
+        "review": None,
+        "process": updated,
+        "ai_draft": updated.get("ai_draft") if updated else None,
         "ai_generated": None,
         "source_ids": source_ids,
         "disabled": status == "disabled",
@@ -391,7 +416,7 @@ async def prepare_weekly_review(
     prepared["action"] = (
         "unchanged"
         if prepared.get("status") == "unchanged"
-        else ("prepared" if prepared["review"].get("ai_draft") else "updated")
+        else ("prepared" if prepared.get("ai_draft") else "updated")
     )
     return prepared
 
@@ -422,7 +447,7 @@ async def ensure_weekly_draft(
             db, key, gateway, actor=acting, owner_id=target, today=day
         )
     existing = await reviews.get_review_for_period(db, period.id, actor=acting, owner_id=target)
-    if existing is not None and existing["status"] in ("confirmed", "skipped"):
+    if existing is not None:
         return {
             "action": "unchanged",
             "week": key,
@@ -430,13 +455,25 @@ async def ensure_weekly_draft(
             "status": "skipped",
             "review": existing,
         }
-    draft = (existing or {}).get("ai_draft") if existing else None
+    process = await review_process.get_process_for_period(
+        db, period.id, actor=acting, owner_id=target
+    )
+    if process is not None and process.get("skipped_at"):
+        return {
+            "action": "unchanged",
+            "week": key,
+            "rhythm": rhythm,
+            "status": "skipped",
+            "process": process,
+        }
+    draft = review_chat.process_ai_draft(process)
     if isinstance(draft, dict) and draft.get("status") in ("pending", "accepted", "ignored"):
         return {
             "action": "existing",
             "week": key,
             "rhythm": rhythm,
             "status": "ok",
-            "review": existing,
+            "process": process,
+            "ai_draft": draft,
         }
     return await prepare_weekly_review(db, key, gateway, actor=acting, owner_id=target, today=day)

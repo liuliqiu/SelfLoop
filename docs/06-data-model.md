@@ -284,16 +284,21 @@ LIMIT :n;
 - 成功率的分子/分母使用 `status` 过滤，`skipped` 排除。
 - 每任务最近运行：`runs` 按 `(task_name, created_at DESC)` 取第一条；可接受子查询或窗口函数（SQLite 3.25+ 支持窗口函数）。
 
-## 6.6 周期复盘对话化（schema v12，issue #29）
+## 6.6 周期复盘：动态过程 + 静态总结（schema v13，ADR-009）
 
-- 新表 `link_clicks(id, owner_id, link_id, clicked_at)`：链接代理每次 `/l/{id}` 访问写入一条点击事件（同时保留 `links.click_count/first_clicked_at/last_clicked_at` 聚合列）。周复盘「读过的链接」按 `owner_id` + 当前周本地时间窗筛选 `link_clicks`，不使用 `last_clicked_at` 近似。
-- 增量列：`reviews.markdown`（TEXT，默认空）：确认后的唯一权威 Markdown 定稿；进行中的多轮对话/同一草稿/理念快照/补充材料/下一步候选与已建卡映射存 `reviews.ai_meta['review_chat']`（JSON，非固定列；复盘理念本身为管理员设置，存 `<data_dir>/plugins-state.json` 的 `review_philosophy` 键，不新增 DB 列）。
-- 增量列：`planner_entries.source`（JSON，默认 `{}`）：下一步候选创建的周计划卡片记录来源（`type=review`、`review_id/kind/key`、`candidate_key/kind`、`section`、`text`），用于幂等去重；卡片仍可经现有周计划编辑日期/标签/内容。
-- 迁移与兼容：schema v12 对 v5..v11 旧库只做增量建表/加列（`Base.metadata.create_all` + `_ensure_v12_columns`），旧表与旧数据不改写；旧已确认 `Review` 若无 `markdown`，总结页/材料通过 `review_chat.effective_review_markdown` 从旧六字段或 `ai_meta.legacy/ai_draft` 派生 Markdown，旧 `planner_summaries` 与 `/summaries` 仍可访问。
+- `periods`：周期容器（week/month/quarter/year/multi_year），与 ADR-003 一致。
+- `reviews`（静态总结表，schema v13 重建）：每个周期至多一行，`markdown` 非空是唯一权威总结内容。存在静态总结即已确认，不再有 `status`/`confirmed_at` 列和 `draft/confirmed/skipped` 状态机；旧六字段列仅作历史兼容保留，新流程不据此推导总结。
+- `review_processes`（动态过程表）：`period_id` 唯一；`state` JSON 保存消息、复盘理念快照、工作稿 sections、gaps、supplements、候选与已建卡映射及 AI 草稿元数据；`skipped_at` 是独立的跳过复盘标记。过程可继续讨论，但不直接写 `reviews.markdown`。
+- `review_summary_revisions`：静态总结显式编辑历史（`summary_id`、旧 `markdown`、`note`、`edited_at/created_at`、`owner_id/actor_id`）。编辑总结不启动复盘过程。
+- 材料（`review_materials`）继续动态查询周计划卡片/捕获/文件/运行/链接/补充材料与直接子周期静态总结，不做冻结快照；未确认草稿只在复盘工作台展示，不进入正式总结页、父周期材料或覆盖率。
+- 父周期覆盖率分子 = 已有静态总结的子周期数；缺口：`missing_period` / `missing_review` / `skipped`；父周期 AI/规则上卷草稿写入父周期 `review_processes`，不自动覆盖静态总结。
+- 增量列 `planner_entries.source` 保留：下一步候选创建的周计划卡片记录来源（`type=review`、`review_id/kind/key`、`candidate_key/kind`、`section`、`text`），用于幂等去重。
+- schema v13 升级：v12 的 `confirmed` Review 保留为静态总结（`markdown` 为空时用旧字段/legacy 内容补全一次）；旧适配器产生的带 `ai_meta.legacy.legacy_content` 的 draft 提升为静态总结；其他 draft 状态迁入 `review_processes`；skipped 写入 `review_processes.skipped_at`。
+- 老数据迁移：`scripts/migrate_legacy_summaries.py`（核心 `services/period_migration.migrate_legacy_summaries`）把旧 `planner_summaries.content` 原样写入 `reviews.markdown` 静态总结，元数据保存到 `ai_meta.legacy`，不创建草稿/过程/状态；默认 dry-run，`--apply` 前 SQLite backup，幂等、冲突跳过、自定义区间跳过，可选 `--with-entries` 迁移旧周计划卡片到 `plan_items`。旧 `planner_summaries`/`/summaries` 保持不变。
 
 ## 7. 模式版本与迁移
 
-- `schema_meta.schema_version` 当前为 `12`（v0.1.0 为 1，后续版本逐级增量迁移；当前实现见 `storage/db.py` 的 `SCHEMA_VERSION` 与内联迁移 `_ensure_v12_columns`）。
+- `schema_meta.schema_version` 当前为 `13`（v0.1.0 为 1，后续版本逐级增量迁移；当前实现见 `storage/db.py` 的 `SCHEMA_VERSION` 与内联迁移 `_ensure_v12_columns` / `_migrate_v13`）。
 - 空库：`metadata.create_all()` 建表，写入版本。
 - 已有库：读取版本；等于当前版本则继续；小于当前版本要求执行迁移；大于当前版本拒绝启动（提示升级程序）。
 - v0.x 阶段允许「破坏性 schema 变更 + 重置数据库」，但必须：

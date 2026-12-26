@@ -67,19 +67,35 @@ async def test_period_domain_api_end_to_end(app) -> None:
         ).status_code == 403
         await no_csrf.aclose()
 
-        # Review create, save, evidence, confirm, skip (with CSRF headers kept).
+        # Start dynamic process, then save it as a static summary in one step.
         csrf = alice.headers.get("X-CSRF-Token", "")
         assert csrf
-        review = (
-            await alice.post(f"/api/v1/periods/{week['id']}/review", headers={"X-CSRF-Token": csrf})
-        ).json()
-        saved = await alice.patch(
-            f"/api/v1/reviews/{review['id']}",
-            json={"output_text": "本周输出", "change_self": "反思"},
+        started = await alice.post(
+            f"/api/v1/periods/{week['id']}/review", headers={"X-CSRF-Token": csrf}
+        )
+        assert started.status_code == 201, started.text
+        assert started.json()["process"]["id"]
+        assert started.json()["summary"] is None
+        saved = await alice.post(
+            f"/api/v1/periods/{week['id']}/review/save",
+            json={"selected_keys": []},
             headers={"X-CSRF-Token": csrf},
         )
         assert saved.status_code == 200, saved.text
-        assert saved.json()["output_text"] == "本周输出"
+        review = saved.json()["summary"]
+        assert review["has_summary"] is True
+        assert "status" not in review
+
+        edited = await alice.patch(
+            f"/api/v1/reviews/{review['id']}",
+            json={"markdown": "# 本周总结\n\n本周输出", "note": "微调"},
+            headers={"X-CSRF-Token": csrf},
+        )
+        assert edited.status_code == 200, edited.text
+        assert "本周输出" in edited.json()["markdown"]
+        revisions = (await alice.get(f"/api/v1/reviews/{review['id']}/revisions")).json()
+        assert revisions["total"] == 1
+        assert revisions["items"][0]["markdown"] == review["markdown"]
 
         capture = await alice.post(
             "/api/v1/captures",
@@ -99,12 +115,6 @@ async def test_period_domain_api_end_to_end(app) -> None:
         assert evidence.json()["text_snapshot"] == "捕获\n\n正文"
         listed_evidence = (await alice.get(f"/api/v1/reviews/{review['id']}/evidence")).json()
         assert listed_evidence["total"] == 1
-
-        confirmed = await alice.post(
-            f"/api/v1/reviews/{review['id']}/confirm", headers={"X-CSRF-Token": csrf}
-        )
-        assert confirmed.status_code == 200
-        assert confirmed.json()["status"] == "confirmed"
 
         # Plan item CRUD/status.
         item = await alice.post(
@@ -146,7 +156,7 @@ async def test_period_domain_api_end_to_end(app) -> None:
 
         # Rollup plan/regenerate.
         plan = (await alice.get(f"/api/v1/rollups/{month['id']}")).json()
-        assert plan["coverage"]["confirmed"] == 1
+        assert plan["coverage"]["summarized"] == 1
         assert plan["coverage"]["denominator"] == 1
         regenerated = await alice.post(
             f"/api/v1/rollups/{month['id']}/regenerate",
@@ -154,7 +164,8 @@ async def test_period_domain_api_end_to_end(app) -> None:
         )
         assert regenerated.status_code == 200, regenerated.text
         assert regenerated.json()["generated"] is True
-        assert "本周输出" in regenerated.json()["review"]["output_text"]
+        assert regenerated.json()["review"] is None
+        assert "本周输出" in str(regenerated.json()["process"]["state"]["draft"])
 
         # Close period.
         closed = await alice.post(
@@ -168,8 +179,9 @@ async def test_period_domain_api_end_to_end(app) -> None:
         assert (await bob.get(f"/api/v1/plan-items/{item_id}")).status_code == 404
         assert (await bob.get(f"/api/v1/rollups/{month['id']}")).status_code == 404
         assert (
-            await bob.post(
-                f"/api/v1/reviews/{review['id']}/confirm",
+            await bob.patch(
+                f"/api/v1/reviews/{review['id']}",
+                json={"markdown": "hack"},
                 headers={"X-CSRF-Token": bob.headers.get("X-CSRF-Token", "")},
             )
         ).status_code == 404

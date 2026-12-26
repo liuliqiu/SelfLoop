@@ -207,7 +207,9 @@ async def test_inbox_flow_regression_with_mock_ai(client: httpx.AsyncClient, app
     state = app.state.tc
     admin = await access.ensure_default_admin(state.database)
     period = await periods.ensure_period(state.database, "week", "2026-W51", actor=admin)
-    review = await reviews.get_or_create_review(state.database, period["id"], actor=admin)
+    review = await reviews.save_summary(
+        state.database, period["id"], "## 输出\n收件箱复盘内容", actor=admin
+    )
 
     # Create (with period link) via the inbox form, keeping the 303 redirect.
     created = await client.post(

@@ -906,9 +906,11 @@ def _register_builtin_tools(registry: ToolRegistry) -> None:
                 fields={"intent": intent},
             )
         if period_id:
-            review = await reviews_service.get_or_create_review(
+            review = await reviews_service.get_review_for_period(
                 db, period_id, actor=acting, owner_id=target
             )
+            if review is None:
+                raise ValueError("该周期还没有静态总结")
             return await reviews_service.save_review(
                 db,
                 str(review["id"]),

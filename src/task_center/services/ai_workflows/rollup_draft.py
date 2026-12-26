@@ -1,4 +1,9 @@
-"""Rollup draft workflow (AI aggregation of confirmed child reviews)."""
+"""Rollup draft workflow (AI aggregation into parent review process state).
+
+Only saved static child summaries are aggregated.  Output is stored as a
+dynamic parent process draft/AI draft and never overwrites a saved parent
+summary.
+"""
 
 from __future__ import annotations
 
@@ -7,9 +12,8 @@ from typing import Any
 from task_center.ai_gateway import AIGateway, AIResult
 from task_center.context_builder import TRUST_USER_TEXT, ContextSource
 from task_center.errors import NotFoundError
-from task_center.services import periods, reviews, rollup
+from task_center.services import periods, review_chat, reviews, rollup
 from task_center.services.ai_workflows._common import (
-    AI_FIELD_KEYS,
     _ai_draft_payload,
     _draft_fields_from_text,
     _owner_write,
@@ -21,38 +25,16 @@ from task_center.timeutil import now_iso
 def _rule_rollup_fields(
     plan: dict[str, Any], child_reviews: dict[str, dict[str, Any]]
 ) -> dict[str, str]:
-    input_lines: list[str] = []
     output_lines: list[str] = []
-    did_lines: list[str] = []
-    self_lines: list[str] = []
-    next_lines: list[str] = []
     for child in plan["children"]:
         review_id = child.get("review_id")
         review = child_reviews.get(str(review_id)) if review_id else None
-        if review is None or review.get("status") != "confirmed":
+        if review is None or not str(review.get("markdown") or "").strip():
             continue
-        prefix = f"[{child['key']}]"
-        if review.get("input_summary"):
-            input_lines.append(f"{prefix} {review['input_summary']}")
-        if review.get("output_text"):
-            output_lines.append(f"{prefix} {review['output_text']}")
-        if review.get("change_did"):
-            did_lines.append(f"{prefix} {review['change_did']}")
-        if review.get("change_self"):
-            self_lines.append(f"{prefix} {review['change_self']}")
-        if review.get("next_steps"):
-            next_lines.append(f"{prefix} {review['next_steps']}")
+        output_lines.append(f"[{child['key']}]\n{str(review['markdown']).strip()}")
     fields: dict[str, str] = {}
-    if input_lines:
-        fields["input_summary"] = "\n".join(input_lines)
     if output_lines:
-        fields["output_text"] = "\n".join(output_lines)
-    if did_lines:
-        fields["change_did"] = "\n".join(did_lines)
-    if self_lines:
-        fields["change_self"] = "\n".join(self_lines)
-    if next_lines:
-        fields["next_steps"] = "\n".join(next_lines)
+        fields["output_text"] = "\n\n".join(output_lines)
     return fields
 
 
@@ -63,14 +45,13 @@ def _rollup_sources_map(
     for child in plan["children"]:
         rid = child.get("review_id")
         review = child_reviews.get(str(rid)) if rid else None
-        if review is None:
+        if review is None or not str(review.get("markdown") or "").strip():
             continue
         sources[child["key"]] = {
             "period_id": child["period_id"],
+            "summary_id": review["id"],
             "review_id": review["id"],
-            "status": review.get("status"),
             "updated_at": review.get("updated_at"),
-            "confirmed_at": review.get("confirmed_at"),
         }
     return sources
 
@@ -84,37 +65,36 @@ async def generate_rollup_draft(
     owner_id: str | None = None,
     force: bool = False,
 ) -> dict[str, Any]:
-    """Generate an AI (or rule fallback) rollup draft on the parent review."""
+    """Generate an AI (or rule fallback) draft on the parent process."""
     acting, target = await _owner_write(db, actor, owner_id)
     parent_row = await periods.get_period(db, parent_period_id, actor=acting, owner_id=target)
     parent = periods.period_dict(parent_row)
     plan = await rollup.rollup_plan(db, str(parent["id"]), actor=acting, owner_id=target)
-    review = await reviews.get_review_for_period(
+    existing = await reviews.get_review_for_period(
         db, str(parent["id"]), actor=acting, owner_id=target
     )
-    if review is None:
-        review = await reviews.get_or_create_review(
-            db, str(parent["id"]), actor=acting, owner_id=target
-        )
-    if review["status"] == "confirmed" and not force:
+    if existing is not None:
         return {
             "generated": False,
-            "reason": "parent_confirmed",
+            "reason": "summary_exists",
             "status": "unchanged",
-            "stale": True,
+            "stale": plan["stale"],
             "disabled": False,
             "fallback": False,
             "error": "",
-            "review": review,
+            "review": existing,
+            "process": None,
             "plan": plan,
             "coverage": plan["coverage"],
             "gaps": plan["gaps"],
             "incomplete": plan["incomplete"],
-            "ai_draft": (review.get("ai_meta") or {}).get("ai_draft"),
+            "ai_draft": None,
             "ai_generated": None,
         }
     child_review_ids = [
-        str(child["review_id"]) for child in plan["children"] if child.get("review_id")
+        str(child["review_id"])
+        for child in plan["children"]
+        if child.get("review_id") and child.get("has_summary")
     ]
     child_reviews: dict[str, dict[str, Any]] = {}
     for review_id in child_review_ids:
@@ -124,20 +104,17 @@ async def generate_rollup_draft(
             )
         except NotFoundError:
             continue
-    confirmed_children = [
+    saved_children = [
         child
         for child in plan["children"]
         if child.get("review_id") in child_reviews
-        and child_reviews[str(child["review_id"])].get("status") == "confirmed"
+        and str(child_reviews[str(child["review_id"])].get("markdown") or "").strip()
     ]
     children_text_lines: list[str] = []
     sources: list[ContextSource] = []
-    for child in confirmed_children:
+    for child in saved_children:
         child_review = child_reviews[str(child["review_id"])]
-        body_parts = [
-            f"{key}: {child_review.get(key)}" for key in AI_FIELD_KEYS if child_review.get(key)
-        ]
-        body = "\n".join(body_parts) or "(空)"
+        body = str(child_review.get("markdown") or "").strip() or "(空)"
         children_text_lines.append(f"### {child['key']} ({child['review_id']})\n{body}")
         sources.append(
             ContextSource(
@@ -145,14 +122,14 @@ async def generate_rollup_draft(
                 source_type="review",
                 snippet=body[:1500],
                 trust=TRUST_USER_TEXT,
-                title=f"已确认子复盘 {child['key']}",
+                title=f"已保存子总结 {child['key']}",
             )
         )
     coverage = plan["coverage"]
     gaps = plan["gaps"]
     incomplete = plan["incomplete"]
     coverage_lines = [
-        f"覆盖率 {coverage['confirmed']}/{coverage['denominator']} ({coverage['percent']}%)",
+        f"覆盖率 {coverage['summarized']}/{coverage['denominator']} ({coverage['percent']}%)",
         f"应存在 {coverage['existing']} / 预期 {coverage['expected']}",
     ]
     for gap in gaps:
@@ -162,14 +139,14 @@ async def generate_rollup_draft(
     facts: dict[str, Any] = {
         "parent": f"{parent['kind']} {parent['key']}",
         "coverage_percent": coverage["percent"],
-        "confirmed": coverage["confirmed"],
+        "summarized": coverage["summarized"],
         "denominator": coverage["denominator"],
         "gaps": ", ".join(f"{gap['key']}({gap['reason']})" for gap in gaps) or "(none)",
         "incomplete": ", ".join(item["key"] for item in incomplete) or "(none)",
     }
     variables = {
         "parent": f"{parent['kind']} {parent['key']} ({parent['start_date']}~{parent['end_date']})",
-        "children": "\n\n".join(children_text_lines) or "(无已确认子复盘)",
+        "children": "\n\n".join(children_text_lines) or "(无已保存子总结)",
         "coverage": "\n".join(coverage_lines),
     }
     result: AIResult | None = None
@@ -177,11 +154,7 @@ async def generate_rollup_draft(
         result = await gateway.invoke(
             "rollup.draft",
             variables,
-            context={
-                "sources": sources,
-                "facts": facts,
-                "untrusted": [],
-            },
+            context={"sources": sources, "facts": facts, "untrusted": []},
             owner_id=target,
             actor_id=acting.id,
         )
@@ -214,13 +187,13 @@ async def generate_rollup_draft(
             source_ids=list(result.source_ids),
             extra=extra,
         )
-        updated = await reviews.save_ai_draft(
+        updated = await review_chat.save_process_ai_draft(
             db,
-            str(review["id"]),
+            str(parent["id"]),
             draft=draft,
+            meta={"rollup": rollup_meta, "prepared_by": "ai"},
             actor=acting,
             owner_id=target,
-            meta={"rollup": rollup_meta, "prepared_by": "ai"},
         )
         refreshed = await rollup.rollup_plan(db, str(parent["id"]), actor=acting, owner_id=target)
         return {
@@ -231,12 +204,13 @@ async def generate_rollup_draft(
             "disabled": False,
             "fallback": False,
             "error": "",
-            "review": updated,
+            "review": None,
+            "process": updated,
             "plan": refreshed,
             "coverage": coverage,
             "gaps": gaps,
             "incomplete": incomplete,
-            "ai_draft": updated.get("ai_draft"),
+            "ai_draft": updated.get("ai_draft") if updated else None,
             "ai_generated": draft["ai_generated"],
             "source_ids": list(result.source_ids),
         }
@@ -264,13 +238,13 @@ async def generate_rollup_draft(
         "ai_status": status,
         "error": error,
     }
-    updated = await reviews.save_ai_draft(
+    updated = await review_chat.save_process_ai_draft(
         db,
-        str(review["id"]),
+        str(parent["id"]),
         draft=draft,
+        meta={"rollup": rollup_meta, "prepared_by": "rules"},
         actor=acting,
         owner_id=target,
-        meta={"rollup": rollup_meta, "prepared_by": "rules"},
     )
     refreshed = await rollup.rollup_plan(db, str(parent["id"]), actor=acting, owner_id=target)
     return {
@@ -281,12 +255,13 @@ async def generate_rollup_draft(
         "disabled": status == "disabled",
         "fallback": True,
         "error": error,
-        "review": updated,
+        "review": None,
+        "process": updated,
         "plan": refreshed,
         "coverage": coverage,
         "gaps": gaps,
         "incomplete": incomplete,
-        "ai_draft": updated.get("ai_draft"),
+        "ai_draft": updated.get("ai_draft") if updated else None,
         "ai_generated": None,
         "source_ids": source_ids,
     }
