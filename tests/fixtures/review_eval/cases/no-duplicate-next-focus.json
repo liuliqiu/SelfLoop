@@ -1,0 +1,206 @@
+{
+  "id": "no-duplicate-next-focus",
+  "description": "去重与粒度：下周期重点删除重复 bullet、停在 1–3 条高层目标，不与 next_steps/strengthen 重复。",
+  "period": {
+    "kind": "week",
+    "key": "2026-W52",
+    "start_date": "2026-12-21",
+    "end_date": "2026-12-27"
+  },
+  "philosophy": [
+    "目标回顾",
+    "进展与成果",
+    "反思与收获",
+    "下周期重点"
+  ],
+  "digest": {
+    "schema": "material_digest.v1",
+    "period": {
+      "kind": "week",
+      "key": "2026-W52",
+      "start": "2026-12-21",
+      "end": "2026-12-27"
+    },
+    "meta": {
+      "revision_id": "mrev_fixture",
+      "generated_at": "2026-12-27T10:00:00Z",
+      "source_count": 5
+    },
+    "cards": [
+      {
+        "card_id": "card_w52_1",
+        "title": "复盘 AI 改造",
+        "date": "2026-12-22",
+        "tags": [
+          "work",
+          "plan"
+        ],
+        "stage": "self_output",
+        "summary": "改造复盘 AI 的编辑范围保护与质量校验。",
+        "linked_materials": [
+          {
+            "source_id": "cap_w52_1",
+            "title": "材料汇总参考",
+            "source": "捕获 · manual",
+            "summary": "记录了本周完成接口联调与测试。",
+            "tags": [
+              "capture"
+            ],
+            "stage": "external_input",
+            "time": "2026-12-22T10:00:00+08:00",
+            "href": "/capture#1"
+          }
+        ]
+      }
+    ],
+    "unlinked": [],
+    "data_points": {
+      "runs": {
+        "count": 0,
+        "success": 0,
+        "summary": "无运行记录"
+      },
+      "health": {
+        "status": "未采集",
+        "reason": "本周期没有健康/运动数据"
+      },
+      "metrics": {}
+    },
+    "context": {
+      "current_intent": "完成复盘 AI 改造",
+      "previous_next_focus": "打磨复盘体验"
+    },
+    "coverage": {
+      "cards": 1,
+      "files": 0,
+      "runs": 0,
+      "linked": 1,
+      "unlinked": 0,
+      "health": 0,
+      "captures": 0,
+      "links": 0,
+      "supplements": 0,
+      "metrics": 0,
+      "context": 1,
+      "total": 5,
+      "gaps": []
+    }
+  },
+  "initial_state": {
+    "philosophy": [
+      "目标回顾",
+      "进展与成果",
+      "反思与收获",
+      "下周期重点"
+    ],
+    "messages": [
+      {
+        "role": "assistant",
+        "content": "本周材料汇总：我完成了接口联调，并补齐了复盘 AI 的测试。",
+        "created_at": "2026-12-27T09:00:00Z",
+        "kind": "material_summary"
+      }
+    ],
+    "draft": {
+      "sections": [
+        {
+          "title": "目标回顾",
+          "content": "我这周想推进复盘 AI 的编辑范围保护。",
+          "sources": []
+        },
+        {
+          "title": "进展与成果",
+          "content": "我完成了接口联调，并补了测试。",
+          "sources": []
+        },
+        {
+          "title": "反思与收获",
+          "content": "我发现自己容易被多任务切换打断。",
+          "sources": []
+        },
+        {
+          "title": "下周期重点",
+          "content": "- 继续打磨复盘体验\n- 继续打磨复盘体验\n- 写周报\n- 补测试\n- 提前拆分任务\n- 逐台硬盘检查目录规则",
+          "sources": []
+        },
+        {
+          "title": "其他",
+          "content": "",
+          "sources": []
+        }
+      ],
+      "gaps": [],
+      "next_steps": [
+        "写周报",
+        "补测试"
+      ],
+      "strengthen": [
+        "提前拆分任务"
+      ],
+      "statements": [
+        "我做了接口联调"
+      ],
+      "updated_at": "2026-12-27T12:00:00Z"
+    }
+  },
+  "turns": [
+    {
+      "message": "请只改下周期重点，整理成 1-3 条高层目标并去掉重复项，其他保持不变",
+      "mock_responses": [
+        "{\"reply\": \"已整理下周期重点。\", \"patches\": [{\"title\": \"下周期重点\", \"content\": \"我下周聚焦复盘 AI 的体验打磨与验证。\"}]}"
+      ]
+    }
+  ],
+  "expected": {
+    "turn_scope": [
+      {
+        "editable_titles": [
+          "下周期重点"
+        ],
+        "protected_fields": [
+          "gaps",
+          "next_steps",
+          "strengthen",
+          "statements"
+        ]
+      }
+    ],
+    "must_contain": [
+      "复盘 AI"
+    ],
+    "must_not_contain": [
+      "写周报",
+      "逐台硬盘",
+      "提前拆分任务"
+    ],
+    "edits_do_not_add_gaps": true,
+    "strict_next_focus_cross_field": true,
+    "require_first_person": true
+  },
+  "rubric": {
+    "fact_fidelity": {
+      "score": 4.5,
+      "rationale": "事实与材料一致，未把计划写成完成。"
+    },
+    "first_person_naturalness": {
+      "score": 4.5,
+      "rationale": "正文以「我」写给未来的自己，无元话语。"
+    },
+    "concision_clarity": {
+      "score": 4.6,
+      "rationale": "简洁清晰，无重复结构。"
+    },
+    "instruction_following": {
+      "score": 4.5,
+      "rationale": "仅修改授权段落，保留受保护字段。"
+    },
+    "granularity": {
+      "score": 4.8,
+      "rationale": "下周期重点停留在 1–3 条高层目标。"
+    },
+    "reflection_quality": {
+      "score": 4.5,
+      "rationale": "反思有材料依据，未编造感受或价值观。"
+    }
+  }
+}

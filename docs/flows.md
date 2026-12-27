@@ -414,3 +414,17 @@ sequenceDiagram
 | 插件状态 PluginsState | 文件 `<data_dir>/plugins-state.json`（`plugins` 布尔、`configs` 配置） | `plugins.set_plugin_enabled/set_plugins_enabled/set_plugin_config`、`config.read_plugin_state/read_plugin_configs`、`plugin_runtime.PluginRuntime.enable_plugin/disable_plugin/apply_plugin_config` | 页面：`/settings/plugins*`、`/settings/config*`；CLI：`self-loop plugin list|info|enable|disable` |
 | AI 调用与建议 | 表 `ai_invocations`、`ai_suggestions`、`ai_feedback`；配置 `<data_dir>/ai-config.json` | `AIGateway.invoke/status`、`ai_gateway.list_ai_invocations/delete_ai_invocations/ai_status`、`ai_workflows.*`（见 §5） | 页面：`/ai/audit`、`/assistant`、`/settings/models*`；API：`/api/v1/ai/*`、`/api/v1/periods|reviews|captures/*/ai/*`；CLI：`self-loop ai status|prompts|tools|invocations|purge` |
 | 定时 Job | `TaskSchedule`（表 `task_schedules`）、`JobHandler` 注册表、`JobResult` | `SchedulerManager.tick/handle_run_finished`、`schedules.list_due/claim_due/advance_missed/record_success/record_error/disable_with_error/record_scheduled_success`、`jobs.register_job_handler/get_job_handler/handler_id_for_schedule`、`automation_jobs.AutomationArgvJobHandler` | 页面：`/`、`/automation`（含旧 `/scripts*` `/tasks*` `/runs*`）；API：`/api/v1/scripts|tasks|runs*`；调度仅在 `self-loop serve` 运行时生效 |
+
+---
+
+## 复盘 AI 质量保护与测评（issue #44）
+
+**触发者**：复盘工作台发送消息（`POST /periods/{kind}/{key}/review/messages`）、API `POST /api/v1/periods/{period_id}/review/messages`；维护者手动运行清理脚本与质量测评脚本。
+**入口/服务**：`services/review_chat.classify_turn/send_message`、`services/review_quality.*`（纯函数校验）、`services/review_cleanup.run_cleanup`、`services/review_eval.run_eval/run_eval_live/export_week`；`prompt_registry` 的 `review.chat@v3`；`scripts/clean_review_statements.py`、`scripts/eval_review.py`。
+**行为**：
+- 每轮先分类 `answer/edit/delete_span/ordinary`，编辑/删除指令只进对话历史（消息带 `turn_kind`/`target_titles`），不进 `statements`、不渲染进段落；编辑类回合传 `editable_titles`，模型输出 `patches`。
+- 服务端对越权段落/受保护字段（`sources`、`gaps`、`next_steps`、`strengthen`）做校验：未在 patches 的段落与字段逐字段保留上一版（字节级不变）；首次校验失败带错误重试一次，仍失败保留上一版草稿并提示，不写脏数据。
+- 生成内容经 `review_quality` 校验（元话语/编辑指令泄露、来源 ID/URL、重复行/bullet、第一人称、下周期重点粒度、缺口约束、来源合法性）；`statements` 不再拼成 `- 用户明确说法：` 行；`next_steps/strengthen` 不再追加到「下周期重点」正文。
+- 历史数据清理：`scripts/clean_review_statements.py` 默认 dry-run，`--apply` 前备份 SQLite、幂等；清理 `statements` 与段落 `- 用户明确说法：` 行，保留 `messages`/`draft_history`，默认不动静态总结（`--include-summaries` 可选）。
+- 质量测评：`scripts/eval_review.py --mode replay` 离线固定 mock（fixtures `tests/fixtures/review_eval/cases/*.json`，基线 `tests/fixtures/review_eval/baseline.json`），`--mode live` 手动且未配置时记录未执行（不编造分数），`--export-week` 导出到 `var/review-eval/`（不提交、不改静态总结）。
+**写哪些表/文件**：`review_processes.state`（messages/draft/draft_history）、`reviews` 仅 `--include-summaries` 时更新；脚本生成报告/基线 JSON 到 `var/review-eval/` 或指定路径；备份写入 `<data_dir>/backups/`。详见 [docs/review-ai-eval.md](review-ai-eval.md) 与 [ADR-009](adr/ADR-009-review-process-static-summary.md)。

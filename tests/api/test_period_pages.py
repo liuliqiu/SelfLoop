@@ -935,3 +935,87 @@ async def test_review_gap_now_direct_answer_and_local_message_time(
     assert timed_page.status_code == 200
     assert "2026-12-26 00:30:00" in timed_page.text
     assert "2026-12-25 16:30" not in timed_page.text
+
+
+async def test_issue44_scoped_edit_route_preserves_fields_and_reply(
+    client: httpx.AsyncClient, app
+) -> None:
+    """Scope-protected edit through the page route only changes target section."""
+    import json
+
+    from task_center.ai_gateway import AIGateway
+    from task_center.ai_provider import MockProvider
+    from task_center.config import AiConfig
+    from task_center.services import review_process
+
+    state = app.state.tc
+    admin = await access.ensure_default_admin(state.database)
+    today = local_today(state.config)
+    current_week = week_label(week_start(today))
+    await client.post(f"/periods/week/{current_week}/review/start", follow_redirects=False)
+    period = await _period_dict(app, "week", current_week)
+    process = await review_process.get_process_for_period(
+        state.database, period["id"], actor=admin, owner_id=admin.id
+    )
+    assert process is not None
+    draft_state = dict(process["state"])
+    draft_state["gaps_normalized"] = {"version": 2}
+    draft_state["draft"] = {
+        "sections": [
+            {"title": "目标回顾", "content": "我原来的目标。", "sources": []},
+            {"title": "进展与成果", "content": "我完成了接口联调。", "sources": []},
+            {"title": "反思与收获", "content": "我原来的反思。", "sources": []},
+            {"title": "下周期重点", "content": "我原来的下周期重点。", "sources": []},
+            {"title": "其他", "content": "", "sources": []},
+        ],
+        "gaps": [],
+        "next_steps": ["写周报"],
+        "strengthen": ["提前拆分任务"],
+        "statements": ["我做了接口联调"],
+        "updated_at": "2026-12-27T00:00:00Z",
+    }
+    await review_process.save_process_state(
+        state.database, str(process["id"]), draft_state, actor=admin, owner_id=admin.id
+    )
+    provider = MockProvider(
+        [
+            json.dumps(
+                {
+                    "reply": "已只修改目标回顾。",
+                    "patches": [{"title": "目标回顾", "content": "我聚焦范围保护。"}],
+                },
+                ensure_ascii=False,
+            )
+        ]
+    )
+    state.ai_gateway = AIGateway(
+        AiConfig(enabled=True, provider="mock", model="mock-model", budget_usd=10.0),
+        db=state.database,
+        provider_factory=lambda _profile: provider,
+    )
+    posted = await client.post(
+        f"/periods/week/{current_week}/review/messages",
+        data={"message": "只改目标回顾，更简洁自然，其他保持不变"},
+        follow_redirects=False,
+    )
+    assert posted.status_code == 303
+    assert "error=" not in posted.headers["location"]
+    process = await review_process.get_process_for_period(
+        state.database, period["id"], actor=admin, owner_id=admin.id
+    )
+    assert process is not None
+    sections = {item["title"]: item["content"] for item in process["state"]["draft"]["sections"]}
+    assert sections["目标回顾"] == "我聚焦范围保护。"
+    assert sections["进展与成果"] == "我完成了接口联调。"
+    assert sections["反思与收获"] == "我原来的反思。"
+    assert sections["下周期重点"] == "我原来的下周期重点。"
+    assert process["state"]["draft"]["next_steps"] == ["写周报"]
+    assert process["state"]["draft"]["strengthen"] == ["提前拆分任务"]
+    assert process["state"]["draft"]["statements"] == ["我做了接口联调"]
+    user_messages = [m for m in process["state"]["messages"] if m.get("role") == "user"]
+    assert user_messages[-1]["turn_kind"] == "edit"
+    page = await client.get(f"/periods/week/{current_week}")
+    assert "我聚焦范围保护。" in page.text
+    assert "只改目标回顾" in page.text  # edit stays in conversation history
+    draft_blob = json.dumps(process["state"]["draft"], ensure_ascii=False)
+    assert "只改目标回顾" not in draft_blob

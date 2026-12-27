@@ -98,3 +98,12 @@
 - 正式总结页只展示静态总结，不把未确认草稿当正式总结。
 - 打开复盘页 GET 只读，不再自动创建过程或调用 AI；开始复盘需显式动作。
 - 旧的旧版 `/summaries`、`/planner` 路径和旧表 `planner_*` 保持不变，仍可访问。
+
+### 2.8 复盘 AI 编辑范围保护与质量测评（#44）
+
+- **事实/指令分离**：`review_chat.classify_turn(state, message)` 识别 `answer/edit/delete_span/ordinary`，消息带 `turn_kind` 与 `target_titles`；编辑/删除指令只留在对话历史，不进 `statements`、不渲染进段落；未点名段落视为全文可编辑（点名按章节标题匹配）。
+- **patch 模式与服务端保护**：`review.chat@v3` 编辑类回合输出 `patches:[{title, content}]`，服务端传 `editable_titles`；越权标题、未授权 `sources/gaps/next_steps/strengthen` 改动被丢弃并带校验错误重试一次；未出现在 patches 的段落与受保护字段逐字段保留上一版（字节级不变）；首次校验失败重试一次，仍失败保留上一版草稿并提示，不写脏数据；兼容旧完整 `sections` 输出但不静默覆盖受保护字段。
+- **第一人称与质量校验**：正文以「我」写给未来的自己；禁止「你补充的/你给出的/你确认的/用户明确说法/原话」等元话语；材料只是数据。`review_quality.py` 提供生产与测评共用的纯校验函数（元话语/编辑指令泄露、来源 ID/URL 清洗、重复行/bullet、第一人称、下周期重点粒度、缺口约束、来源合法性）。
+- **去自动拼接**：删除 `_normalize_sections` 把 `statements` 拼成 `- 用户明确说法：...` 的逻辑；`statements` 仅结构化保存；`_apply_next_and_strengthen` 不再把 `next_steps+strengthen` 追加到「下周期重点」正文；下周期重点约束为 1–3 条高层目标、不拆执行清单、不重复、与 `strengthen` 去重。
+- **历史清理**：新增 `scripts/clean_review_statements.py`（默认 dry-run，`--apply` 自动备份 SQLite，幂等）清理 `statements` 中编辑指令/元对话与段落 `- 用户明确说法：` 行；保留 `messages` 与 `draft_history`；默认不改静态总结 Markdown（可选 `--include-summaries`）。
+- **离线测评与基线**：新增 `review_eval.py` 与 `scripts/eval_review.py`，`--mode replay`（离线固定 mock，进 pytest/CI）与 `--mode live`（手动，可选 `--judge`/`--max-cost`，未配置记录未执行不编造分数）；`--export-week` 仅导出到 `var/review-eval/`（不提交，不改静态总结）。fixtures 在 `tests/fixtures/review_eval/cases/*.json`，基线在 `tests/fixtures/review_eval/baseline.json`；详见 [docs/review-ai-eval.md](../review-ai-eval.md)。

@@ -121,7 +121,7 @@ async def test_workbench_regenerate_material_summary_page_and_api(
     summary_messages = [m for m in state["messages"] if m.get("kind") == "material_summary"]
     assert len(summary_messages) == 1
     assert summary_messages[0]["generated_by"] == "ai"
-    assert summary_messages[0]["prompt"] == "review.chat@v2"
+    assert summary_messages[0]["prompt"] == "review.chat@v3"
     assert summary_messages[0]["based_on_revision"] == state["material_revision"]
     assert state["material_summary_history"][-1]["generated_by"] == "rule"
     assert any(m.get("content") == "我实际也补了测试" for m in state["messages"])

@@ -32,6 +32,7 @@ from task_center.services import (
     review_gaps,
     review_materials,
     review_process,
+    review_quality,
     reviews,
 )
 from task_center.services.auth import AuthUser
@@ -209,6 +210,19 @@ async def _save_state(
 
 _INTERROGATIVE = ("为什么", "怎么", "如何", "是否", "依据", "证据", "帮我", "请问", "吗")
 
+_EDIT_TURN_RE = re.compile(
+    r"重写|改写|润色|精简|更简洁|更清晰|更自然|更简短|更精炼|"
+    r"用我的视角|以我的视角|我的口吻|只改|只修改|只动|"
+    r"其他(?:地方|段落|内容)?(?:保持)?不变|其余(?:保持)?不变"
+)
+_DELETE_SPAN_RE = re.compile(
+    r"(?:删掉|删除|去掉|移除|删去)\s*[^。\n]{0,24}"
+    r"(?:片段|这段|这句|那行|那段|这块|这段内容|这部分|段落|用户明确说法|块)|"
+    r"(?:把|将)[^。\n]{0,24}(?:删掉|删除|去掉|移除)"
+)
+_ANSWER_MARKERS = ("关于缺口", "回答", "补充", "我实际", "其实", "本周期", "下周")
+_GREETING_ONLY = ("你好", "您好", "谢谢", "好的", "收到", "嗯", "继续", "开始复盘")
+
 
 def _is_statement(text: str) -> bool:
     stripped = text.strip()
@@ -216,7 +230,85 @@ def _is_statement(text: str) -> bool:
         return False
     if stripped.endswith(("?", "？")):
         return False
+    if review_quality.is_edit_or_meta_statement(stripped):
+        return False
     return not any(stripped.startswith(prefix) for prefix in _INTERROGATIVE)
+
+
+def _turn_titles(state: dict[str, Any]) -> list[str]:
+    """Ordered draft section titles available for editing."""
+
+    philosophy = _parse_missing_titles(state)
+    titles = [item["title"] for item in philosophy]
+    draft = _as_draft(state.get("draft")) or {}
+    for section in draft.get("sections") or []:
+        if isinstance(section, dict):
+            title = str(section.get("title") or "").strip()
+            if title and title not in titles:
+                titles.append(title)
+    return titles
+
+
+def _is_answer_turn(draft: dict[str, Any], message: str) -> bool:
+    text = message.strip()
+    if len(text) <= 6 and any(
+        text == greeting or text.startswith(greeting) for greeting in _GREETING_ONLY
+    ):
+        return False
+    if any(marker in text for marker in _ANSWER_MARKERS):
+        return True
+    gaps = [gap for gap in (draft.get("gaps") or []) if isinstance(gap, dict)]
+    for gap in gaps:
+        if str(gap.get("resolution") or ""):
+            continue
+        question = str(gap.get("question") or "")
+        tokens = {
+            token
+            for token in re.findall(r"[\u4e00-\u9fff]{2,}|[A-Za-z0-9]{2,}", question)
+            if token not in ("什么", "哪些", "本周期", "下周期", "需要", "确认")
+        }
+        if any(token in text for token in tokens):
+            return True
+    return bool("我" in text and not text.endswith(("?", "？")))
+
+
+def classify_turn(state: dict[str, Any], message: str) -> dict[str, Any]:
+    """Classify one user turn: ``answer`` / ``edit`` / ``delete_span`` / ``ordinary``.
+
+    Edit/delete instructions are kept in conversation history only; they never
+    enter ``statements`` and are not rendered into draft sections.  The target
+    sections are parsed from section titles named in the message; when no
+    title is named the whole draft is editable.
+    """
+
+    text = str(message or "").strip()
+    titles = _turn_titles(state)
+    draft = _as_draft(state.get("draft")) or {}
+    named = [
+        title
+        for title in titles
+        if title in text
+        and (title != EXTRA_SECTION_TITLE or "其他段" in text or "其他部分" in text)
+    ]
+    kind = "ordinary"
+    delete_targets = "|".join(re.escape(t) for t in titles)
+    delete_named = bool(named) and bool(
+        re.search(r"(?:删掉|删除|去掉|移除|删去)\s*(?:" + delete_targets + r")", text)
+    )
+    if delete_named or _DELETE_SPAN_RE.search(text):
+        kind = "delete_span"
+    elif _EDIT_TURN_RE.search(text):
+        kind = "edit"
+    elif _is_answer_turn(draft, text):
+        kind = "answer"
+    editable = named or titles
+    return {
+        "kind": kind,
+        "target_titles": named,
+        "editable_titles": editable,
+        "titles": titles,
+        "message": text,
+    }
 
 
 _SOURCE_ID_RE = re.compile(
@@ -521,10 +613,13 @@ def _normalize_sections(
     philosophy: list[dict[str, str]],
     previous: dict[str, Any],
     ai_sections: list[dict[str, Any]] | None,
-    *,
-    notes: list[str] | None = None,
 ) -> tuple[list[dict[str, Any]], list[str], list[str]]:
-    """Return (sections, next_steps, strengthen) normalized against philosophy."""
+    """Return (sections, next_steps, strengthen) normalized against philosophy.
+
+    ``statements`` are never concatenated into section prose (issue #44): the
+    old ``- 用户明确说法：`` auto-append logic was removed.  Sections absent from
+    AI output keep their previous content and sources byte-for-byte.
+    """
     prev_by_title = {
         str(section.get("title") or ""): dict(section)
         for section in (previous.get("sections") or [])
@@ -585,29 +680,6 @@ def _normalize_sections(
     ordered.append(
         {"title": EXTRA_SECTION_TITLE, "content": extra_content, "sources": extra_sources}
     )
-    if notes:
-        for note in notes:
-            if not any(note in str(section.get("content") or "") for section in ordered):
-                target = next(
-                    (
-                        s
-                        for s in ordered
-                        if any(
-                            keyword in str(s.get("title") or "")
-                            for keyword in ("反思", "改变", "收获")
-                        )
-                    ),
-                    next(
-                        (s for s in ordered if str(s.get("title") or "") != EXTRA_SECTION_TITLE),
-                        ordered[-1] if ordered else None,
-                    ),
-                )
-                if target is None:
-                    target = {"title": "补充", "content": "", "sources": []}
-                    ordered.append(target)
-                existing = str(target.get("content") or "")
-                line = f"- 用户明确说法：{note}"
-                target["content"] = (existing + "\n" + line).strip() if existing else line
     return ordered, next_steps, strengthen
 
 
@@ -623,29 +695,12 @@ def _apply_next_and_strengthen(
     next_steps: list[str],
     strengthen: list[str],
 ) -> list[dict[str, Any]]:
-    def _replace_bullets(section: dict[str, Any], items: list[str]) -> None:
-        if not items:
-            return
-        existing = str(section.get("content") or "").strip()
-        lines = [line for line in existing.splitlines() if line.strip()]
-        bullets = [f"- {item}" for item in items]
-        kept = [line for line in lines if line not in bullets]
-        merged = "\n".join([*kept, *bullets]).strip()
-        section["content"] = _sanitize_content(merged)
+    """Issue #44: structured next_steps/strengthen stay separate from prose.
 
-    items = [*next_steps, *[item for item in strengthen if item not in next_steps]]
-    if not items:
-        return sections
-    title = _next_focus_title(sections)
-    target = next((s for s in sections if str(s.get("title")) == title), None)
-    if target is None:
-        target = {"title": title, "content": "", "sources": []}
-        extra_index = next(
-            (i for i, s in enumerate(sections) if str(s.get("title")) == EXTRA_SECTION_TITLE),
-            len(sections),
-        )
-        sections.insert(extra_index, target)
-    _replace_bullets(target, items)
+    They are saved on the draft and only used when building next-period
+    candidates on save; they are never appended to the 「下周期重点」 section.
+    """
+
     return sections
 
 
@@ -809,7 +864,9 @@ def _history_text(
         if exclude_material_summary and _is_material_summary_message(message):
             continue
         role = "用户" if message.get("role") == "user" else "AI"
-        lines.append(f"{role}：{str(message.get('content') or '')[:500]}")
+        tag = str(message.get("turn_kind") or "")
+        suffix = f"[{tag}]" if tag else ""
+        lines.append(f"{role}{suffix}：{str(message.get('content') or '')[:500]}")
     return "\n".join(lines) or "(无)"
 
 
@@ -950,9 +1007,6 @@ def _rule_draft(
         sources_by_root["reflection"] = _dedupe(reflection_ids)
     next_steps = list(previous.get("next_steps") or [])
     strengthen = list(previous.get("strengthen") or [])
-    next_lines = [f"- {item}" for item in [*next_steps, *strengthen]]
-    if next_lines:
-        _add("next_focus", [], next_lines)
 
     sections: list[dict[str, Any]] = []
     for item in philosophy:
@@ -1006,7 +1060,245 @@ def _parse_ai_payload(result: AIResult) -> dict[str, Any] | None:
 
 
 # ---------------------------------------------------------------------------
-# Conversation
+# Scope protection / quality validation helpers (issue #44)
+
+
+def _sanitize_section_content(text: str) -> str:
+    """Sanitize AI section content: remove source IDs and URLs."""
+
+    cleaned = _strip_urls(_sanitize_content(str(text or "").strip()))
+    return re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+
+
+def _edit_messages_from_history(
+    state: dict[str, Any], current_message: str, turn: dict[str, Any]
+) -> list[str]:
+    messages: list[str] = []
+    for item in state.get("messages") or []:
+        if not isinstance(item, dict) or item.get("role") != "user":
+            continue
+        content = str(item.get("content") or "").strip()
+        if not content:
+            continue
+        marker = str(item.get("turn_kind") or "")
+        if marker in ("edit", "delete_span") or review_quality.detect_edit_instruction_leaks(
+            content, ()
+        ):
+            messages.append(content)
+    if turn.get("kind") in ("edit", "delete_span") or (
+        review_quality.is_edit_or_meta_statement(current_message)
+    ):
+        messages.append(str(current_message or "").strip())
+    return [item for item in dict.fromkeys(messages) if item]
+
+
+def _previous_sources_for(previous: dict[str, Any], title: str) -> list[str]:
+    for section in previous.get("sections") or []:
+        if isinstance(section, dict) and str(section.get("title") or "") == title:
+            return [str(item) for item in (section.get("sources") or []) if str(item)]
+    return []
+
+
+def _payload_patch_entries(payload: dict[str, Any]) -> list[dict[str, Any]]:
+    """Collect patch candidates from ``patches`` and legacy ``sections``."""
+
+    entries: list[dict[str, Any]] = []
+    raw_patches = payload.get("patches")
+    if isinstance(raw_patches, list):
+        for item in raw_patches:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "").strip()
+            if not title:
+                continue
+            entries.append(
+                {
+                    "title": title,
+                    "content": item.get("content"),
+                    "sources": item.get("sources") if "sources" in item else None,
+                    "from": "patch",
+                }
+            )
+    raw_sections = payload.get("sections")
+    if isinstance(raw_sections, list):
+        for item in raw_sections:
+            if not isinstance(item, dict):
+                continue
+            title = str(item.get("title") or "").strip()
+            if not title:
+                continue
+            entries.append(
+                {
+                    "title": title,
+                    "content": item.get("content"),
+                    "sources": item.get("sources"),
+                    "from": "section",
+                }
+            )
+    return entries
+
+
+def _validate_ai_payload(
+    payload: dict[str, Any],
+    *,
+    previous: dict[str, Any],
+    philosophy: list[dict[str, str]],
+    editable_titles: list[str],
+    edit_like: bool,
+    edit_messages: list[str],
+    explicit_sources: bool,
+    first_turn: bool,
+) -> list[str]:
+    """Validate AI payload before applying it to the working draft."""
+
+    errors: list[str] = []
+    entries = _payload_patch_entries(payload)
+    allowed_edit = set(editable_titles)
+    known_titles = set(editable_titles)
+    for item in philosophy:
+        known_titles.add(item["title"])
+    for section in previous.get("sections") or []:
+        if isinstance(section, dict) and section.get("title"):
+            known_titles.add(str(section["title"]))
+    known_titles.add(EXTRA_SECTION_TITLE)
+    for entry in entries:
+        title = str(entry["title"])
+        if edit_like and title not in allowed_edit:
+            errors.append(f"越权修改段落：「{title}」不在 editable_titles 中")
+            continue
+        if not edit_like and title not in known_titles and first_turn and not philosophy:
+            errors.append(f"未知段落标题：「{title}」")
+        content = _sanitize_section_content(str(entry.get("content") or ""))
+        for issue in review_quality.check_text_quality(content, edit_messages=edit_messages):
+            detail = f"（{issue.detail}）" if issue.detail else ""
+            errors.append(f"段落「{title}」：{issue.message}{detail}")
+        if entry.get("sources") is not None:
+            source_problems = review_quality.validate_sources(entry.get("sources"))
+            errors.extend(f"段落「{title}」：{problem}" for problem in source_problems)
+            if edit_like and not explicit_sources:
+                prev_sources = _previous_sources_for(previous, title)
+                new_sources = [
+                    str(item).strip() for item in (entry.get("sources") or []) if str(item).strip()
+                ]
+                if new_sources != prev_sources:
+                    errors.append(f"编辑回合未授权修改 sources：「{title}」")
+    if edit_like and not explicit_sources:
+        if isinstance(payload.get("gaps"), list) and payload.get("gaps"):
+            errors.append("编辑回合未授权修改 gaps")
+        if isinstance(payload.get("next_steps"), list) and payload.get("next_steps"):
+            errors.append("编辑回合未授权修改 next_steps")
+        if isinstance(payload.get("strengthen"), list) and payload.get("strengthen"):
+            errors.append("编辑回合未授权修改 strengthen")
+    reply = str(payload.get("reply") or "")
+    if not first_turn:
+        for leak in review_quality.detect_source_leaks(reply):
+            errors.append(f"reply 出现来源 ID/URL：{leak}")
+        for phrase in review_quality.detect_meta_phrases(reply):
+            errors.append(f"reply 出现元话语：{phrase}")
+    return errors
+
+
+def _merge_sections(
+    philosophy: list[dict[str, str]],
+    previous: dict[str, Any],
+    entries: list[dict[str, Any]],
+    *,
+    allow_sources: bool,
+    edit_like: bool,
+    editable_titles: list[str],
+) -> list[dict[str, Any]]:
+    """Merge authorized patches into previous sections.
+
+    Sections not present in ``entries`` keep previous ``content``/``sources``
+    byte-for-byte.  Ordering follows philosophy, then previous custom titles,
+    with the reserved 「其他」 section last.
+    """
+    prev_sections = [
+        copy.deepcopy(section)
+        for section in (previous.get("sections") or [])
+        if isinstance(section, dict) and section.get("title")
+    ]
+    prev_by_title = {str(section["title"]): section for section in prev_sections}
+    allowed = set(editable_titles)
+    patch_by_title: dict[str, dict[str, Any]] = {}
+    for entry in entries:
+        title = str(entry.get("title") or "").strip()
+        if not title:
+            continue
+        if edit_like and title not in allowed:
+            continue
+        patch_by_title[title] = entry
+    titles: list[str] = [item["title"] for item in philosophy]
+    for section in prev_sections:
+        title = str(section["title"])
+        if title != EXTRA_SECTION_TITLE and title not in titles:
+            titles.append(title)
+    for title in patch_by_title:
+        if title != EXTRA_SECTION_TITLE and title not in titles and not edit_like:
+            titles.append(title)
+    ordered: list[dict[str, Any]] = []
+    for title in titles:
+        if title in patch_by_title:
+            entry = patch_by_title[title]
+            base = copy.deepcopy(prev_by_title.get(title) or {})
+            content = _sanitize_section_content(str(entry.get("content") or ""))
+            if allow_sources and entry.get("sources") is not None:
+                sources = [
+                    str(item).strip() for item in (entry.get("sources") or []) if str(item).strip()
+                ]
+            else:
+                sources = [str(item) for item in (base.get("sources") or []) if str(item)]
+            ordered.append({"title": title, "content": content, "sources": sources})
+        elif title in prev_by_title:
+            ordered.append(prev_by_title[title])
+        else:
+            ordered.append({"title": title, "content": "", "sources": []})
+    # Custom titles that AI patches on non-edit turns (not in philosophy/previous).
+    for title, entry in patch_by_title.items():
+        if title in titles or title == EXTRA_SECTION_TITLE:
+            continue
+        ordered.append(
+            {
+                "title": title,
+                "content": _sanitize_section_content(str(entry.get("content") or "")),
+                "sources": [
+                    str(item).strip() for item in (entry.get("sources") or []) if str(item).strip()
+                ]
+                if allow_sources
+                else [],
+            }
+        )
+    extra_prev = copy.deepcopy(prev_by_title.get(EXTRA_SECTION_TITLE) or {})
+    if EXTRA_SECTION_TITLE in patch_by_title:
+        entry = patch_by_title[EXTRA_SECTION_TITLE]
+        ordered.append(
+            {
+                "title": EXTRA_SECTION_TITLE,
+                "content": _sanitize_section_content(str(entry.get("content") or "")),
+                "sources": (
+                    [
+                        str(item).strip()
+                        for item in (entry.get("sources") or [])
+                        if str(item).strip()
+                    ]
+                    if allow_sources and entry.get("sources") is not None
+                    else [str(item) for item in (extra_prev.get("sources") or []) if str(item)]
+                ),
+            }
+        )
+    elif extra_prev:
+        ordered.append(extra_prev)
+    else:
+        ordered.append({"title": EXTRA_SECTION_TITLE, "content": "", "sources": []})
+    return ordered
+
+
+def _preserved_draft(
+    previous: dict[str, Any],
+) -> dict[str, Any]:
+    """Byte-for-byte copy of the previous draft for fallback/no-op turns."""
+
+    return copy.deepcopy(previous)
 
 
 async def _invoke_review_ai(
@@ -1028,6 +1320,35 @@ async def _invoke_review_ai(
     except Exception as exc:  # pragma: no cover - gateway should not raise
         return None, str(exc)
     return result, ""
+
+
+def _explicit_sources_requested(message: str) -> bool:
+    text = str(message or "")
+    if any(word in text for word in ("来源", "依据", "引用", "sources")):
+        return True
+    if review_quality.SOURCE_ID_RE.search(text):
+        return True
+    return bool(review_quality.URL_RE.search(text))
+
+
+def _retry_variables(
+    variables: dict[str, Any],
+    errors: list[str],
+    *,
+    turn: dict[str, Any],
+) -> dict[str, Any]:
+    retry = dict(variables)
+    retry["validation_errors"] = "\n".join(f"- {error}" for error in errors)
+    retry["turn_kind"] = turn.get("kind") or "ordinary"
+    return retry
+
+
+def _fallback_reply_for_preserve(reason: str) -> str:
+    if "校验" in reason or "非法" in reason:
+        return "AI 输出未通过校验，已保留上一版草稿；请调整表述后重试。"
+    if "不可用" in reason or "预算" in reason or "限流" in reason:
+        return "AI 暂不可用，已保留上一版草稿；你可以继续补充事实或材料。"
+    return "AI 本次未返回可用结果，已保留上一版草稿；你可以继续补充事实或材料。"
 
 
 async def _invoke_update(
@@ -1065,93 +1386,220 @@ async def _invoke_update(
         f"{period.get('kind')} {period.get('key')} "
         f"({period.get('start_date')}~{period.get('end_date')})"
     )
+    titles = _turn_titles(state)
+    if first_turn:
+        turn: dict[str, Any] = {
+            "kind": "ordinary",
+            "target_titles": [],
+            "editable_titles": titles,
+            "titles": titles,
+            "message": "",
+        }
+    else:
+        turn = classify_turn(state, message)
+    turn_kind = str(turn["kind"])
+    edit_like = turn_kind in ("edit", "delete_span")
+    editable_titles = list(turn["editable_titles"]) or titles
+    explicit_sources = _explicit_sources_requested(message)
     variables = {
         "period": period_label,
         "philosophy": _philosophy_text(philosophy),
         "materials": json.dumps(digest, ensure_ascii=False, indent=2),
         "draft": _draft_text(state),
+        "editable_titles": "、".join(editable_titles) or "(全部段落)",
+        "turn_kind": turn_kind,
         "history": _history_text(list(state.get("messages") or [])),
+        "validation_errors": "(无)",
         "message": message or "(开始复盘)",
     }
     result, ai_error = await _invoke_review_ai(
         gateway, variables, owner_id=owner_id, actor_id=actor.id
     )
     payload: dict[str, Any] | None = None
+    validation_errors: list[str] = []
     if result is not None and result.ok:
         payload = _parse_ai_payload(result)
-        if payload is None and result.text.strip():
-            payload = {
-                "reply": result.text.strip(),
-                "sections": [],
-                "gaps": None,
-                "next_steps": None,
-                "strengthen": None,
-            }
+        if payload is None:
+            validation_errors = ["AI 输出不是合法 JSON 对象"]
         if (
             payload is not None
             and first_turn
             and not _sanitize_material_summary(str(payload.get("reply") or ""))
         ):
+            validation_errors = ["AI 未返回有效材料汇总"]
             payload = None
-            ai_error = "AI 未返回有效材料汇总"
+    elif payload is None:
+        ai_error = ai_error or (
+            str(result.error or result.status) if result is not None else "AI 不可用"
+        )
+    edit_messages = _edit_messages_from_history(state, message, turn)
+
+    def _validate_once(candidate: dict[str, Any]) -> list[str]:
+        return _validate_ai_payload(
+            candidate,
+            previous=draft_previous,
+            philosophy=philosophy,
+            editable_titles=editable_titles,
+            edit_like=edit_like,
+            edit_messages=edit_messages,
+            explicit_sources=explicit_sources,
+            first_turn=first_turn,
+        )
+
+    if payload is not None:
+        validation_errors = _validate_once(payload)
+    if validation_errors and gateway is not None:
+        # One retry with the validation errors fed back into the prompt.
+        retry = _retry_variables(variables, validation_errors, turn=turn)
+        result2, retry_error = await _invoke_review_ai(
+            gateway, retry, owner_id=owner_id, actor_id=actor.id
+        )
+        second_payload: dict[str, Any] | None = None
+        if result2 is not None and result2.ok:
+            second_payload = _parse_ai_payload(result2)
+            if (
+                second_payload is not None
+                and first_turn
+                and not _sanitize_material_summary(str(second_payload.get("reply") or ""))
+            ):
+                second_payload = None
+        if second_payload is not None:
+            second_errors = _validate_once(second_payload)
+            if not second_errors:
+                result = result2
+                payload = second_payload
+                validation_errors = []
+            else:
+                validation_errors = second_errors
+                payload = None
+        else:
+            payload = None
+            validation_errors = validation_errors or ["AI 重试未返回有效输出"]
+            ai_error = retry_error or (
+                str(result2.error or result2.status) if result2 is not None else ai_error
+            )
+    elif validation_errors:
+        payload = None
+    if validation_errors:
+        ai_error = "AI 输出校验失败：" + "；".join(validation_errors)
     now = now_iso()
     messages = [dict(item) for item in (state.get("messages") or []) if isinstance(item, dict)]
-    statements = [
+    raw_statements = [
         str(item) for item in (draft_previous.get("statements") or []) if str(item).strip()
     ]
-    if message and not first_turn:
-        messages.append(
+    statements, removed_statements = review_quality.clean_statement_list(raw_statements)
+    if removed_statements:
+        cleanup_log = [
+            dict(item) for item in (state.get("statement_cleanup") or []) if isinstance(item, dict)
+        ]
+        cleanup_log.append(
             {
-                "role": "user",
-                "content": message,
-                "created_at": now,
-                "ai_generated": False,
+                "at": now,
+                "reason": "edit_or_meta_statement_removed",
+                "removed": list(removed_statements),
             }
         )
-        if _is_statement(message):
+        state["statement_cleanup"] = cleanup_log[-20:]
+    if message and not first_turn:
+        user_entry: dict[str, Any] = {
+            "role": "user",
+            "content": message,
+            "created_at": now,
+            "ai_generated": False,
+            "turn_kind": turn_kind,
+        }
+        if turn["target_titles"]:
+            user_entry["target_titles"] = list(turn["target_titles"])
+        messages.append(user_entry)
+        # Only factual answers/ordinary statements enter the fact list;
+        # edit/delete instructions are never recorded as facts.
+        if turn_kind in ("answer", "ordinary") and _is_statement(message):
             statements = _dedupe([*statements, message])
+    first_turn_fallback = False
     if payload is None:
         reason = ai_error or (
             str(result.error or result.status) if result is not None else "AI 不可用"
         )
-        rule = _rule_draft(
-            philosophy,
-            materials,
-            draft_previous,
-            fallback_reason=reason,
-            first_turn=first_turn,
-        )
-        # Preserve explicit user statements on top of the rule draft.
-        ai_sections = rule["sections"]
-        next_steps = rule.get("next_steps") or []
-        strengthen = rule.get("strengthen") or []
-        gaps_payload = rule.get("gaps") or []
-        reply = str(rule.get("reply") or "")
-        if first_turn:
-            reply = _sanitize_material_summary(reply) or ("本周材料汇总：当前周期还没有可用材料。")
+        preserving = not first_turn
+        if preserving:
+            reply = _fallback_reply_for_preserve(reason)
+            preserved = _preserved_draft(draft_previous)
+            sections = preserved.get("sections") or []
+            next_steps = list(preserved.get("next_steps") or [])
+            strengthen = list(preserved.get("strengthen") or [])
+            gaps_payload = None
+            gaps = copy.deepcopy(preserved.get("gaps") or [])
+            generated_by = "rule"
+            ai_meta = {
+                "fallback": True,
+                "ai_status": result.status if result is not None else "disabled",
+                "preserved_previous": True,
+            }
+            if validation_errors:
+                ai_meta["validation_errors"] = list(validation_errors)
+            source_ids: list[str] = []
         else:
-            reply = _sanitize_reply(reply) or "AI 暂不可用，已按当前材料更新规则草稿。"
-        generated_by = "rule"
-        ai_meta = {
-            "fallback": True,
-            "ai_status": result.status if result is not None else "disabled",
-        }
-        source_ids: list[str] = []
+            first_turn_fallback = True
+            rule = _rule_draft(
+                philosophy,
+                materials,
+                draft_previous,
+                fallback_reason=reason,
+                first_turn=True,
+            )
+            sections = [
+                dict(item) for item in (rule.get("sections") or []) if isinstance(item, dict)
+            ]
+            next_steps = list(rule.get("next_steps") or [])
+            strengthen = list(rule.get("strengthen") or [])
+            gaps_payload = rule.get("gaps") or []
+            gaps = _normalize_gaps(
+                draft_previous, gaps_payload if isinstance(gaps_payload, list) else []
+            )
+            reply = _sanitize_reply(str(rule.get("reply") or "")) or (
+                "本周材料汇总：当前周期还没有可用材料。"
+            )
+            generated_by = "rule"
+            ai_meta = {
+                "fallback": True,
+                "ai_status": result.status if result is not None else "disabled",
+            }
+            source_ids = []
     else:
-        ai_sections = [
-            dict(item) for item in (payload.get("sections") or []) if isinstance(item, dict)
-        ]
-        next_steps = (
-            _dedupe([str(item) for item in (payload.get("next_steps") or []) if str(item).strip()])
-            if isinstance(payload.get("next_steps"), list)
-            else list(draft_previous.get("next_steps") or [])
+        entries = _payload_patch_entries(payload)
+        allow_sources = (not edit_like) or explicit_sources
+        sections = _merge_sections(
+            philosophy,
+            draft_previous,
+            entries,
+            allow_sources=allow_sources,
+            edit_like=edit_like,
+            editable_titles=editable_titles,
         )
-        strengthen = (
-            _dedupe([str(item) for item in (payload.get("strengthen") or []) if str(item).strip()])
-            if isinstance(payload.get("strengthen"), list)
-            else list(draft_previous.get("strengthen") or [])
-        )
-        gaps_payload = payload.get("gaps") if isinstance(payload.get("gaps"), list) else []
+        if edit_like:
+            next_steps = list(draft_previous.get("next_steps") or [])
+            strengthen = list(draft_previous.get("strengthen") or [])
+            gaps = copy.deepcopy(draft_previous.get("gaps") or [])
+        else:
+            next_steps = (
+                _dedupe(
+                    [str(item) for item in (payload.get("next_steps") or []) if str(item).strip()]
+                )
+                if isinstance(payload.get("next_steps"), list)
+                else list(draft_previous.get("next_steps") or [])
+            )
+            strengthen = (
+                _dedupe(
+                    [str(item) for item in (payload.get("strengthen") or []) if str(item).strip()]
+                )
+                if isinstance(payload.get("strengthen"), list)
+                else list(draft_previous.get("strengthen") or [])
+            )
+            gaps = (
+                _normalize_gaps(draft_previous, payload.get("gaps"))
+                if isinstance(payload.get("gaps"), list)
+                else copy.deepcopy(draft_previous.get("gaps") or [])
+            )
         reply = str(payload.get("reply") or "").strip()
         if first_turn:
             reply = _sanitize_material_summary(reply) or (
@@ -1165,6 +1613,9 @@ async def _invoke_update(
             ai_meta["invocation_id"] = result.audit_id
         source_ids = list(result.source_ids) if result is not None else []
         ai_meta["source_ids"] = source_ids
+        ai_meta["turn_kind"] = turn_kind
+        if edit_like:
+            ai_meta["editable_titles"] = list(editable_titles)
     model, prompt = _generation_fields(result if generated_by == "ai" else None, generated_by)
     kind = "material_summary" if first_turn else "draft_update"
     output_meta = _output_meta(
@@ -1192,19 +1643,15 @@ async def _invoke_update(
         based_on_revision=revision_id,
     )
     _archive_draft(state, draft_previous, now, reason="update")
-    notes = [statement for statement in statements if _is_statement(statement)]
-    sections, _prev_next, _prev_strengthen = _normalize_sections(
-        philosophy, draft_previous, ai_sections, notes=notes
-    )
     normalized_next = _dedupe([*next_steps])
     normalized_strengthen = _dedupe([*strengthen])
     sections = _apply_next_and_strengthen(sections, normalized_next, normalized_strengthen)
-    _ensure_supplements_in_sections(
-        sections,
-        [item for item in (state.get("supplements") or []) if isinstance(item, dict)],
-        philosophy,
-    )
-    gaps = _normalize_gaps(draft_previous, gaps_payload if isinstance(gaps_payload, list) else [])
+    if not edit_like:
+        _ensure_supplements_in_sections(
+            sections,
+            [item for item in (state.get("supplements") or []) if isinstance(item, dict)],
+            philosophy,
+        )
     draft = {
         "sections": sections,
         "gaps": gaps,
@@ -1215,16 +1662,19 @@ async def _invoke_update(
         **draft_meta,
         "gaps_meta": gaps_meta,
     }
-    messages.append(
-        {
-            "role": "assistant",
-            "content": reply,
-            "created_at": now,
-            "ai_generated": ai_meta,
-            "source_ids": source_ids,
-            **output_meta,
-        }
-    )
+    assistant_message: dict[str, Any] = {
+        "role": "assistant",
+        "content": reply,
+        "created_at": now,
+        "ai_generated": ai_meta,
+        "source_ids": source_ids,
+        **output_meta,
+    }
+    if not first_turn:
+        assistant_message["turn_kind"] = turn_kind
+    if validation_errors:
+        assistant_message["validation_errors"] = list(validation_errors)
+    messages.append(assistant_message)
     state["philosophy"] = philosophy
     state["messages"] = messages[-60:]
     state["draft"] = draft
@@ -1242,6 +1692,10 @@ async def _invoke_update(
         "error": "" if payload is not None else ai_error,
         "reply": reply,
         "generated_by": generated_by,
+        "turn_kind": turn_kind,
+        "editable_titles": list(editable_titles),
+        "validation_errors": list(validation_errors),
+        "first_turn_fallback": first_turn_fallback,
         "process": updated,
         "state": updated["state"],
         "working_markdown": render_draft_markdown(draft),

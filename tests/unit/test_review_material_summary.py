@@ -190,7 +190,7 @@ async def test_ai_first_material_summary_is_ai_only_sanitized_and_uses_digest(da
     assert message["kind"] == "material_summary"
     assert message["generated_by"] == "ai"
     assert message["model"] == "mock-model"
-    assert message["prompt"] == "review.chat@v2"
+    assert message["prompt"] == "review.chat@v3"
     assert message["based_on_revision"] == started["state"]["material_revision"]
     assert message["is_stale"] is False
     # The AI prompt receives the structured digest instead of flat raw material text.
@@ -606,7 +606,7 @@ async def test_regenerate_only_replaces_material_summary_and_keeps_history(datab
     assert new_message["kind"] == "material_summary"
     assert new_message["generated_by"] == "ai"
     assert new_message["model"] == "mock-model"
-    assert new_message["prompt"] == "review.chat@v2"
+    assert new_message["prompt"] == "review.chat@v3"
     assert new_message["based_on_revision"] == result["material_revision"]["id"]
     assert new_message["is_stale"] is False
     assert "card_abc" not in new_message["content"]

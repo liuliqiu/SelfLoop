@@ -420,7 +420,7 @@
           {% for item in philosophy %}<option value="{{ item.title }}">{{ item.title }}</option>{% endfor %}
           <option value="其他">其他</option>
         </select>
-        <textarea name="content" rows="2" placeholder="要写入草稿的内容（用户明确说法会保留）"></textarea>
+        <textarea name="content" rows="2" placeholder="要写入草稿的内容（按第一人称写入正文）"></textarea>
         <div class="row"><button class="btn small" type="submit">写入未确认草稿</button></div>
       </form>
     </details>
