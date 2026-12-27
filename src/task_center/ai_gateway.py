@@ -473,9 +473,10 @@ class AIGateway:
         # 2) Resolve prompt.
         try:
             prompt: PromptTemplate | None = self.prompts.get(prompt_id, prompt_version)
-            if prompt_id == "assistant.chat" and prompt is not None and prompt.version < 2:
+            if prompt_id == "assistant.chat" and prompt is not None and prompt.version < 3:
                 # Issue #26: assistant.chat v2 adds date context + relative time rules.
-                prompt = self.prompts.get(prompt_id, 2) or prompt
+                # Issue #40: v3 adds GitHub read-only tools guidance.
+                prompt = self.prompts.get(prompt_id, 3) or prompt
         except Exception as exc:  # defensive: registry should not raise here
             prompt = None
             result.error = f"prompt 查找失败: {exc}"

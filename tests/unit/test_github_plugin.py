@@ -678,8 +678,14 @@ def test_github_plugin_manifest_default_disabled_and_configured() -> None:
     assert record.manifest is not None
     assert record.manifest.enabled is False
     assert record.status == "disabled"
-    assert record.manifest.provides == ("material_source:github",)
+    assert record.manifest.provides == (
+        "material_source:github",
+        "ai_tool:github_activity",
+        "ai_tool:github_get_item",
+    )
     assert record.manifest.contributions["material_sources"] == ["github"]
+    assert record.manifest.contributions["ai_tools"] == ["github_activity", "github_get_item"]
+    assert record.manifest.capabilities.get("ai") is True
     schema = record.manifest.config_schema
     assert "projects" in schema and "token_env" in schema
     assert schema["token_env"]["default"] == "TASK_CENTER_GITHUB_TOKEN"

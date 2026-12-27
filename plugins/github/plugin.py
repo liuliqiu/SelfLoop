@@ -39,6 +39,7 @@ from datetime import UTC, datetime, time, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from task_center.errors import ValidationError
 from task_center.material_sources import (
     STAGE_COLLAB_OUTPUT,
     STAGE_SELF_OUTPUT,
@@ -46,7 +47,8 @@ from task_center.material_sources import (
     MaterialQuery,
     MaterialSpec,
 )
-from task_center.services import auth
+from task_center.services import access, auth
+from task_center.services.date_range import build_date_context, parse_date_arg
 
 LOGGER = logging.getLogger(__name__)
 
@@ -184,6 +186,34 @@ def _period_window(start: Any, end: Any, tz: ZoneInfo) -> tuple[datetime, dateti
     begin = datetime.combine(start, time.min, tzinfo=tz).astimezone(UTC)
     finish = datetime.combine(end + timedelta(days=1), time.min, tzinfo=tz).astimezone(UTC)
     return begin, finish
+
+
+def _token_env(config: Mapping[str, Any] | None) -> str:
+    raw = (config or {}).get("token_env") or DEFAULT_TOKEN_ENV
+    return str(raw).strip() or DEFAULT_TOKEN_ENV
+
+
+def _read_token(config: Mapping[str, Any] | None) -> tuple[str, str]:
+    """Return ``(token, env_name)`` from the environment (never persisted)."""
+
+    env_name = _token_env(config)
+    return os.environ.get(env_name, "").strip(), env_name
+
+
+def _timezone_name(config: Any) -> str:
+    raw = getattr(config, "timezone", None) or "Asia/Shanghai"
+    return str(raw).strip() or "Asia/Shanghai"
+
+
+async def _load_identity(db: Any, owner_id: str) -> tuple[str, list[str]]:
+    profile = await auth.get_user_profile(db, owner_id)
+    github_username = str((profile or {}).get("github_username") or "").strip()
+    git_emails = [
+        str(email).strip().lower()
+        for email in ((profile or {}).get("git_emails") or [])
+        if str(email or "").strip()
+    ]
+    return github_username, git_emails
 
 
 def _in_window(value: datetime | None, begin: datetime, finish: datetime) -> bool:
@@ -617,8 +647,10 @@ async def _collect_project(
     finish: datetime,
     github_username: str,
     git_emails: list[str],
+    kinds: set[str] | None = None,
 ) -> ProjectCollection:
     repo = project.repo
+    selected = set(kinds) if kinds is not None else {"commit", "issue", "pr"}
     notes: list[str] = []
     commits: list[MaterialItem] = []
     issues: list[MatchedIssue] = []
@@ -627,114 +659,117 @@ async def _collect_project(
     email_set = {email.lower() for email in git_emails if email}
     username_lower = github_username.lower()
 
-    try:
-        raw_commits = await _paginate_async(
-            client,
-            f"/repos/{repo}/commits",
-            {
-                "since": _iso(begin),
-                "until": _iso(finish),
-                "per_page": PER_PAGE,
-            },
-        )
-        fetched_any = True
-    except GitHubApiError as exc:
-        raw_commits = []
-        notes.append(f"GitHub 仓库 {repo} commits 读取失败：{exc}")
-    for index, raw in enumerate(raw_commits):
-        if not isinstance(raw, dict):
-            continue
-        commit = raw.get("commit") if isinstance(raw.get("commit"), dict) else {}
-        author = commit.get("author") if isinstance(commit.get("author"), dict) else {}
-        committer = commit.get("committer") if isinstance(commit.get("committer"), dict) else {}
-        email = str(author.get("email") or "").strip().lower()
-        date = _parse_dt(author.get("date") or committer.get("date"))
-        if not _in_window(date, begin, finish):
-            continue
-        api_author = raw.get("author") if isinstance(raw.get("author"), dict) else {}
-        login = _login(api_author)
-        matched_email = bool(email and email in email_set)
-        matched_login = bool(login and username_lower and login.lower() == username_lower)
-        if not (matched_email or matched_login):
-            continue
-        sha = str(raw.get("sha") or f"unknown{index}")
-        message = str(commit.get("message") or "").strip()
-        subject = message.splitlines()[0] if message else "(no commit message)"
-        url = str(raw.get("html_url") or f"https://github.com/{repo}/commit/{sha}")
-        author_name = str(author.get("name") or "").strip()
-        match_basis = [
-            basis for basis, ok in (("email", matched_email), ("login", matched_login)) if ok
-        ]
-        commits.append(
-            MaterialItem(
-                source_id=f"github_commit_{_slug(repo)}_{sha[:12]}",
-                time=_iso(date),
-                source="GitHub",
-                title=_excerpt(subject, 120),
-                summary=f"commit {sha[:7]} · {login or author_name or email} · {_iso(date)}",
-                href=url,
-                object_id=sha,
-                tags=TAGS,
-                stage=STAGE_SELF_OUTPUT,
-                detail=(
-                    f"{repo}@{sha[:7]} · commit · {_iso(date)}\n"
-                    f"作者: {author_name or login or email} <{email}>\n"
-                    f"{subject}\n"
-                    f"{url}"
-                ).strip(),
-                metadata={
-                    "kind": "commit",
-                    "repo": repo,
-                    "alias": project.alias,
-                    "sha": sha,
-                    "url": url,
-                    "time": _iso(date),
-                    "author_name": author_name,
-                    "author_email": email,
-                    "author_login": login,
-                    "matched_by": match_basis,
-                },
-            )
-        )
-
-    if github_username:
+    if "commit" in selected:
         try:
-            raw_issues = await _paginate_async(
+            raw_commits = await _paginate_async(
                 client,
-                f"/repos/{repo}/issues",
+                f"/repos/{repo}/commits",
                 {
-                    "state": "all",
                     "since": _iso(begin),
-                    "sort": "updated",
-                    "direction": "desc",
+                    "until": _iso(finish),
                     "per_page": PER_PAGE,
                 },
             )
             fetched_any = True
         except GitHubApiError as exc:
-            raw_issues = []
-            notes.append(f"GitHub 仓库 {repo} issues 读取失败：{exc}")
-        issues = await _match_issues(
-            client, project, raw_issues, begin=begin, finish=finish, me=github_username
-        )
-        try:
-            raw_pulls = await _paginate_async(
-                client,
-                f"/repos/{repo}/pulls",
-                {
-                    "state": "all",
-                    "sort": "updated",
-                    "direction": "desc",
-                    "per_page": PER_PAGE,
-                },
+            raw_commits = []
+            notes.append(f"GitHub 仓库 {repo} commits 读取失败：{exc}")
+        for index, raw in enumerate(raw_commits):
+            if not isinstance(raw, dict):
+                continue
+            commit = raw.get("commit") if isinstance(raw.get("commit"), dict) else {}
+            author = commit.get("author") if isinstance(commit.get("author"), dict) else {}
+            committer = commit.get("committer") if isinstance(commit.get("committer"), dict) else {}
+            email = str(author.get("email") or "").strip().lower()
+            date = _parse_dt(author.get("date") or committer.get("date"))
+            if not _in_window(date, begin, finish):
+                continue
+            api_author = raw.get("author") if isinstance(raw.get("author"), dict) else {}
+            login = _login(api_author)
+            matched_email = bool(email and email in email_set)
+            matched_login = bool(login and username_lower and login.lower() == username_lower)
+            if not (matched_email or matched_login):
+                continue
+            sha = str(raw.get("sha") or f"unknown{index}")
+            message = str(commit.get("message") or "").strip()
+            subject = message.splitlines()[0] if message else "(no commit message)"
+            url = str(raw.get("html_url") or f"https://github.com/{repo}/commit/{sha}")
+            author_name = str(author.get("name") or "").strip()
+            match_basis = [
+                basis for basis, ok in (("email", matched_email), ("login", matched_login)) if ok
+            ]
+            commits.append(
+                MaterialItem(
+                    source_id=f"github_commit_{_slug(repo)}_{sha[:12]}",
+                    time=_iso(date),
+                    source="GitHub",
+                    title=_excerpt(subject, 120),
+                    summary=f"commit {sha[:7]} · {login or author_name or email} · {_iso(date)}",
+                    href=url,
+                    object_id=sha,
+                    tags=TAGS,
+                    stage=STAGE_SELF_OUTPUT,
+                    detail=(
+                        f"{repo}@{sha[:7]} · commit · {_iso(date)}\n"
+                        f"作者: {author_name or login or email} <{email}>\n"
+                        f"{subject}\n"
+                        f"{url}"
+                    ).strip(),
+                    metadata={
+                        "kind": "commit",
+                        "repo": repo,
+                        "alias": project.alias,
+                        "sha": sha,
+                        "url": url,
+                        "time": _iso(date),
+                        "author_name": author_name,
+                        "author_email": email,
+                        "author_login": login,
+                        "matched_by": match_basis,
+                    },
+                )
             )
-            fetched_any = True
-        except GitHubApiError as exc:
-            raw_pulls = []
-            notes.append(f"GitHub 仓库 {repo} pulls 读取失败：{exc}")
-        prs = await _match_prs(
-            client, project, raw_pulls, begin=begin, finish=finish, me=github_username
-        )
+
+    if github_username and ({"issue", "pr"} & selected):
+        if "issue" in selected:
+            try:
+                raw_issues = await _paginate_async(
+                    client,
+                    f"/repos/{repo}/issues",
+                    {
+                        "state": "all",
+                        "since": _iso(begin),
+                        "sort": "updated",
+                        "direction": "desc",
+                        "per_page": PER_PAGE,
+                    },
+                )
+                fetched_any = True
+            except GitHubApiError as exc:
+                raw_issues = []
+                notes.append(f"GitHub 仓库 {repo} issues 读取失败：{exc}")
+            issues = await _match_issues(
+                client, project, raw_issues, begin=begin, finish=finish, me=github_username
+            )
+        if "pr" in selected:
+            try:
+                raw_pulls = await _paginate_async(
+                    client,
+                    f"/repos/{repo}/pulls",
+                    {
+                        "state": "all",
+                        "sort": "updated",
+                        "direction": "desc",
+                        "per_page": PER_PAGE,
+                    },
+                )
+                fetched_any = True
+            except GitHubApiError as exc:
+                raw_pulls = []
+                notes.append(f"GitHub 仓库 {repo} pulls 读取失败：{exc}")
+            prs = await _match_prs(
+                client, project, raw_pulls, begin=begin, finish=finish, me=github_username
+            )
 
     summary: dict[str, Any] = {
         "project": repo,
@@ -1011,20 +1046,12 @@ class GitHubMaterialProvider:
             if not errors:
                 notes.append("GitHub 插件未配置关注仓库（projects）；已跳过 GitHub 材料")
             return [], notes
-        token_env = str(self._config.get("token_env") or DEFAULT_TOKEN_ENV).strip()
-        if not token_env:
-            token_env = DEFAULT_TOKEN_ENV
+        token_env = _token_env(self._config)
         token = os.environ.get(token_env, "").strip()
         if not token:
             notes.append(f"GitHub token 未配置：请设置环境变量 {token_env}；已跳过 GitHub 材料")
             return [], notes
-        profile = await auth.get_user_profile(query.database, query.owner_id)
-        github_username = str((profile or {}).get("github_username") or "").strip()
-        git_emails = [
-            str(email).strip().lower()
-            for email in ((profile or {}).get("git_emails") or [])
-            if str(email or "").strip()
-        ]
+        github_username, git_emails = await _load_identity(query.database, query.owner_id)
         if not github_username and not git_emails:
             notes.append(
                 "GitHub 身份未配置：请在 设置→账号→基本信息 填写 GitHub 用户名或 Git 提交邮箱；"
@@ -1068,8 +1095,419 @@ class GitHubMaterialProvider:
         return items, _dedupe(notes)
 
 
+MAX_ACTIVITY_LIMIT = 50
+DEFAULT_ACTIVITY_LIMIT = 20
+MAX_BODY_EXCERPT = 1000
+ACTIVITY_KINDS = ("commit", "issue", "pr")
+
+
+def _resolve_project(projects: list[GitHubProject], repo: str | None) -> GitHubProject | None:
+    if not repo:
+        return None
+    query = str(repo).strip().lower()
+    if not query:
+        return None
+    for project in projects:
+        if project.repo.lower() == query or project.alias.lower() == query:
+            return project
+    short = query.split("/", 1)[1] if "/" in query else query
+    for project in projects:
+        if project.repo.split("/", 1)[1].lower() == short and "/" not in query:
+            return project
+    return None
+
+
+def _parse_activity_window(
+    start_date: Any,
+    end_date: Any,
+    *,
+    date_context: Mapping[str, Any] | None,
+    tz_name: str,
+) -> tuple[Any, Any]:
+    start = parse_date_arg(start_date, "start_date")
+    end = parse_date_arg(end_date, "end_date")
+    if start is None and end is None:
+        context = (
+            dict(date_context)
+            if isinstance(date_context, Mapping) and date_context
+            else build_date_context(tz_name)
+        )
+        start = parse_date_arg(context.get("recent7_start"), "start_date")
+        end = parse_date_arg(context.get("recent7_end"), "end_date")
+    elif start is None and end is not None:
+        start = end - timedelta(days=6)
+    elif end is None and start is not None:
+        local = datetime.now(UTC)
+        context = dict(date_context) if isinstance(date_context, Mapping) else {}
+        if context.get("local_date"):
+            end = parse_date_arg(context.get("local_date"), "end_date")
+        else:
+            end = local.astimezone(_timezone_name_to_zone(tz_name)).date()
+    if start is not None and end is not None and start > end:
+        raise ValidationError(
+            f"无效日期范围: start_date={start.isoformat()} 晚于 end_date={end.isoformat()}"
+            "（invalid_date_range）",
+            code="invalid_date_range",
+        )
+    return start, end
+
+
+def _timezone_name_to_zone(tz_name: str) -> ZoneInfo:
+    try:
+        return ZoneInfo(tz_name)
+    except Exception:  # pragma: no cover - defensive
+        return ZoneInfo("UTC")
+
+
+def _parse_kinds(raw: Any) -> list[str]:
+    if raw is None:
+        return list(ACTIVITY_KINDS)
+    values = raw if isinstance(raw, list) else [raw]
+    selected: list[str] = []
+    for item in values:
+        clean = str(item or "").strip().lower()
+        if not clean:
+            continue
+        if clean not in ACTIVITY_KINDS:
+            raise ValidationError(
+                f"无效参数 kinds: {item!r}，应为 commit/issue/pr 子集（invalid_kinds）",
+                code="invalid_kinds",
+            )
+        if clean not in selected:
+            selected.append(clean)
+    return selected or list(ACTIVITY_KINDS)
+
+
+def _issue_activity_item(issue: MatchedIssue) -> dict[str, Any]:
+    action_times = [
+        str(action["at"])
+        for action in issue.actions
+        if isinstance(action, dict) and action.get("at")
+    ]
+    time_value = max(action_times) if action_times else (issue.updated_at or issue.created_at)
+    return {
+        "kind": "issue",
+        "repo": issue.project.repo,
+        "alias": issue.project.alias,
+        "number": issue.number,
+        "title": issue.title,
+        "status": issue.state,
+        "action": issue.matched_by[0] if issue.matched_by else "",
+        "matched_by": list(issue.matched_by),
+        "time": time_value,
+        "url": issue.url,
+    }
+
+
+def _pr_activity_item(pr: MatchedPR) -> dict[str, Any]:
+    action_times = [
+        str(action["at"]) for action in pr.actions if isinstance(action, dict) and action.get("at")
+    ]
+    time_value = max(action_times) if action_times else (pr.updated_at or pr.created_at)
+    return {
+        "kind": "pr",
+        "repo": pr.project.repo,
+        "alias": pr.project.alias,
+        "number": pr.number,
+        "title": pr.title,
+        "status": pr.status,
+        "action": pr.matched_by[0] if pr.matched_by else "",
+        "matched_by": list(pr.matched_by),
+        "time": time_value,
+        "url": pr.url,
+    }
+
+
+async def github_activity_tool(
+    *,
+    config: Mapping[str, Any],
+    context: dict[str, Any] | None,
+    start_date: Any = None,
+    end_date: Any = None,
+    repo: str | None = None,
+    kinds: Any = None,
+    limit: int = DEFAULT_ACTIVITY_LIMIT,
+    offset: int = 0,
+    transport: Transport | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+    api_base_url: str = DEFAULT_API_BASE,
+) -> dict[str, Any]:
+    """Read-only assistant tool: GitHub commits/issues/PRs for the current owner."""
+
+    ctx = context or {}
+    config_obj = ctx.get("config")
+    tz_name = _timezone_name(config_obj)
+    date_context = ctx.get("date_context") if isinstance(ctx.get("date_context"), Mapping) else None
+    start, end = _parse_activity_window(
+        start_date, end_date, date_context=date_context, tz_name=tz_name
+    )
+    range_meta = {
+        "start_date": start.isoformat() if start else None,
+        "end_date": end.isoformat() if end else None,
+    }
+    selected_kinds = _parse_kinds(kinds)
+    clean_limit = max(1, min(int(limit or DEFAULT_ACTIVITY_LIMIT), MAX_ACTIVITY_LIMIT))
+    clean_offset = max(0, int(offset or 0))
+    notes: list[str] = []
+    result_base: dict[str, Any] = {
+        "range": range_meta,
+        "timezone": tz_name,
+        "repos": [],
+        "summary": {},
+        "items": [],
+        "total": 0,
+        "returned": 0,
+        "has_more": False,
+        "next_offset": None,
+        "notes": notes,
+    }
+
+    db = ctx.get("db")
+    if db is None:
+        notes.append("GitHub 数据源缺少数据库上下文，无法读取账号身份")
+        result_base["available"] = False
+        return result_base
+    acting = await access.resolve_actor(db, ctx.get("actor"))
+    target = str(ctx.get("owner_id") or acting.id)
+    await access.assert_can_view(db, acting, target)
+
+    projects, errors = parse_projects_config(str(config.get("projects") or ""))
+    notes.extend(errors)
+    if not projects:
+        if not errors:
+            notes.append("GitHub 插件未配置关注仓库（projects）")
+        result_base["available"] = False
+        return result_base
+    token_env = _token_env(config)
+    token = os.environ.get(token_env, "").strip()
+    if not token:
+        notes.append(f"GitHub token 未配置：请设置环境变量 {token_env}")
+        result_base["available"] = False
+        return result_base
+    github_username, git_emails = await _load_identity(db, target)
+    if not github_username and not git_emails:
+        notes.append("GitHub 身份未配置：请在 设置→账号→基本信息 填写 GitHub 用户名或 Git 提交邮箱")
+        result_base["available"] = False
+        return result_base
+    if not github_username:
+        notes.append("未配置 GitHub 用户名：issues/PRs 无法归属，仅按 Git 提交邮箱收集 commits")
+    if not git_emails:
+        notes.append("未配置 Git 提交邮箱：commits 仅按 GitHub 用户名归属")
+
+    selected_projects = projects
+    if repo:
+        matched = _resolve_project(projects, repo)
+        if matched is None:
+            notes.append(f"仓库不在配置中: {repo}")
+            result_base["available"] = True
+            return result_base
+        selected_projects = [matched]
+
+    tz = _timezone_name_to_zone(tz_name)
+    begin, finish = _period_window(start, end, tz)
+    client = GitHubClient(
+        token,
+        transport=transport,
+        timeout=timeout,
+        api_base_url=api_base_url,
+    )
+
+    all_items: list[dict[str, Any]] = []
+    summary: dict[str, Any] = {}
+    hit_repos: list[dict[str, Any]] = []
+    for project in selected_projects:
+        try:
+            collection = await _collect_project(
+                client,
+                project,
+                begin=begin,
+                finish=finish,
+                github_username=github_username,
+                git_emails=git_emails,
+                kinds=set(selected_kinds),
+            )
+        except GitHubApiError as exc:
+            notes.append(f"GitHub 仓库 {project.repo} 读取失败：{exc}")
+            continue
+        except Exception:
+            LOGGER.warning("GitHub project %s failed; skipping", project.repo, exc_info=True)
+            notes.append(f"GitHub 仓库 {project.repo} 读取失败，已跳过")
+            continue
+        notes.extend(collection.notes)
+        repo_items: list[dict[str, Any]] = []
+        if "commit" in selected_kinds:
+            # Collection commits are MaterialItems; keep only commit metadata.
+            for item in collection.commits:
+                repo_items.append(
+                    {
+                        "kind": "commit",
+                        "repo": item.metadata.get("repo") or project.repo,
+                        "alias": item.metadata.get("alias") or project.alias,
+                        "sha": item.metadata.get("sha"),
+                        "title": item.title,
+                        "status": "committed",
+                        "matched_by": list(item.metadata.get("matched_by") or []),
+                        "time": item.metadata.get("time") or item.time,
+                        "url": item.metadata.get("url") or item.href,
+                    }
+                )
+        if "issue" in selected_kinds:
+            repo_items.extend(_issue_activity_item(issue) for issue in collection.issues)
+        if "pr" in selected_kinds:
+            repo_items.extend(_pr_activity_item(pr) for pr in collection.prs)
+        if collection.summary or repo_items:
+            hit_repos.append({"repo": project.repo, "alias": project.alias})
+            summary[project.repo] = {
+                "alias": project.alias,
+                "counts": {
+                    "commit": sum(1 for item in repo_items if item["kind"] == "commit"),
+                    "issue": sum(1 for item in repo_items if item["kind"] == "issue"),
+                    "pr": sum(1 for item in repo_items if item["kind"] == "pr"),
+                },
+                "total": len(repo_items),
+            }
+            all_items.extend(repo_items)
+
+    all_items.sort(key=lambda item: str(item.get("time") or ""), reverse=True)
+    total = len(all_items)
+    page = all_items[clean_offset : clean_offset + clean_limit]
+    returned = len(page)
+    has_more = clean_offset + returned < total
+    result_base.update(
+        {
+            "available": True,
+            "repos": hit_repos,
+            "summary": summary,
+            "items": page,
+            "total": total,
+            "returned": returned,
+            "has_more": has_more,
+            "next_offset": clean_offset + returned if has_more else None,
+        }
+    )
+    return result_base
+
+
+async def github_get_item_tool(
+    *,
+    config: Mapping[str, Any],
+    context: dict[str, Any] | None,
+    repo: str,
+    number: int,
+    transport: Transport | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+    api_base_url: str = DEFAULT_API_BASE,
+) -> dict[str, Any]:
+    """Read-only assistant tool: one GitHub issue/PR detail (no token/headers)."""
+
+    ctx = context or {}
+    db = ctx.get("db")
+    if db is None:
+        return {"ok": False, "error": "GitHub 数据源缺少数据库上下文，无法读取账号身份"}
+    acting = await access.resolve_actor(db, ctx.get("actor"))
+    target = str(ctx.get("owner_id") or acting.id)
+    await access.assert_can_view(db, acting, target)
+
+    projects, errors = parse_projects_config(str(config.get("projects") or ""))
+    if not projects:
+        reason = errors[0] if errors else "GitHub 插件未配置关注仓库（projects）"
+        return {"ok": False, "error": reason}
+    matched = _resolve_project(projects, repo)
+    if matched is None:
+        return {"ok": False, "error": f"仓库不在配置中: {repo}"}
+    token_env = _token_env(config)
+    token = os.environ.get(token_env, "").strip()
+    if not token:
+        return {
+            "ok": False,
+            "error": f"GitHub token 未配置：请设置环境变量 {token_env}",
+        }
+    try:
+        number_value = int(number)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": f"无效的 issue/PR 编号: {number!r}"}
+    if number_value <= 0:
+        return {"ok": False, "error": "issue/PR 编号必须为正整数"}
+    client = GitHubClient(
+        token,
+        transport=transport,
+        timeout=timeout,
+        api_base_url=api_base_url,
+    )
+    raw: Any
+    try:
+        raw = await asyncio.to_thread(
+            client.get_json, f"/repos/{matched.repo}/issues/{number_value}"
+        )
+    except GitHubApiError as exc:
+        if exc.status == 404:
+            return {
+                "ok": False,
+                "error": f"GitHub issue/PR 不存在或无权访问: {matched.repo}#{number_value}",
+            }
+        return {"ok": False, "error": f"GitHub 读取失败：{exc}"}
+    if not isinstance(raw, dict):
+        return {"ok": False, "error": "GitHub API 返回结构异常"}
+    is_pr = bool(raw.get("pull_request"))
+    kind = "pr" if is_pr else "issue"
+    state = str(raw.get("state") or "open").lower()
+    status = state
+    merged_at = _iso(_parse_dt(raw.get("merged_at")))
+    if is_pr and (raw.get("merged") or raw.get("merged_at")):
+        status = "merged"
+    body = str(raw.get("body") or "")
+    cleaned_body = " ".join(body.split())
+    excerpt = (
+        cleaned_body
+        if len(cleaned_body) <= MAX_BODY_EXCERPT
+        else cleaned_body[: MAX_BODY_EXCERPT - 1] + "…"
+    )
+    labels: list[str] = []
+    for label in raw.get("labels") or []:
+        if isinstance(label, dict):
+            name = str(label.get("name") or "").strip()
+        else:
+            name = str(label or "").strip()
+        if name:
+            labels.append(name)
+    assignees = _dedupe(
+        [
+            _login(raw.get("assignee")),
+            *[_login(item) for item in (raw.get("assignees") or []) if isinstance(item, dict)],
+        ]
+    )
+    url = str(
+        raw.get("html_url")
+        or (
+            f"https://github.com/{matched.repo}/pull/{number_value}"
+            if is_pr
+            else f"https://github.com/{matched.repo}/issues/{number_value}"
+        )
+    )
+    result: dict[str, Any] = {
+        "ok": True,
+        "kind": kind,
+        "repo": matched.repo,
+        "alias": matched.alias,
+        "number": number_value,
+        "title": str(raw.get("title") or f"#{number_value}").strip(),
+        "status": status,
+        "state": state,
+        "author": _login(raw.get("user")),
+        "assignees": assignees,
+        "labels": labels,
+        "created_at": _iso(_parse_dt(raw.get("created_at"))),
+        "updated_at": _iso(_parse_dt(raw.get("updated_at"))),
+        "closed_at": _iso(_parse_dt(raw.get("closed_at"))),
+        "merged_at": merged_at,
+        "body_excerpt": excerpt,
+        "url": url,
+    }
+    return result
+
+
 class Plugin:
-    """Plugin lifecycle object registering the GitHub material source."""
+    """Plugin lifecycle object registering the GitHub material source + AI tools."""
 
     def __init__(self) -> None:
         self.provider: GitHubMaterialProvider | None = None
@@ -1079,6 +1517,112 @@ class Plugin:
         self.config = dict(ctx.config)
         self.provider = GitHubMaterialProvider(config=self.config)
         ctx.register_material_source(self.provider)
+        config = dict(self.config)
+
+        async def github_activity(
+            start_date: str | None = None,
+            end_date: str | None = None,
+            repo: str | None = None,
+            kinds: list[str] | None = None,
+            limit: int = DEFAULT_ACTIVITY_LIMIT,
+            offset: int = 0,
+            _context: dict[str, Any] | None = None,
+        ) -> dict[str, Any]:
+            return await github_activity_tool(
+                config=config,
+                context=_context,
+                start_date=start_date,
+                end_date=end_date,
+                repo=repo,
+                kinds=kinds,
+                limit=limit,
+                offset=offset,
+            )
+
+        async def github_get_item(
+            repo: str,
+            number: int,
+            _context: dict[str, Any] | None = None,
+        ) -> dict[str, Any]:
+            return await github_get_item_tool(
+                config=config,
+                context=_context,
+                repo=repo,
+                number=number,
+            )
+
+        ctx.register_ai_tool(
+            {
+                "name": "github_activity",
+                "description": (
+                    "查询当前账号在日期范围内配置 GitHub 仓库的 commits/issues/PRs 活动"
+                    "（只读；按别名/仓库或 kinds 过滤；分页 limit/offset；不返回正文）。"
+                    "默认日期范围使用本回合日期上下文（最近 7 个自然日）；"
+                    "看单条详情用 github_get_item。"
+                ),
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "start_date": {
+                            "type": "string",
+                            "minLength": 10,
+                            "maxLength": 10,
+                            "description": "起始本地日期 YYYY-MM-DD（含）",
+                        },
+                        "end_date": {
+                            "type": "string",
+                            "minLength": 10,
+                            "maxLength": 10,
+                            "description": "结束本地日期 YYYY-MM-DD（含）",
+                        },
+                        "repo": {
+                            "type": "string",
+                            "maxLength": 200,
+                            "description": "配置中的 owner/repo 或别名（可选，默认全部仓库）",
+                        },
+                        "kinds": {
+                            "type": "array",
+                            "items": {"type": "string", "enum": ["commit", "issue", "pr"]},
+                            "description": "活动类型子集，默认全部",
+                        },
+                        "limit": {"type": "integer", "minimum": 1, "maximum": 50},
+                        "offset": {"type": "integer", "minimum": 0},
+                    },
+                    "additionalProperties": False,
+                },
+                "handler": github_activity,
+                "permission": "read",
+            }
+        )
+        ctx.register_ai_tool(
+            {
+                "name": "github_get_item",
+                "description": (
+                    "按仓库（owner/repo 或别名）与编号读取单个 GitHub issue/PR 的状态、"
+                    "标题、作者、指派、时间、标签、URL 与正文摘录（最多 1000 字符）；只读"
+                ),
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        "repo": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 200,
+                            "description": "配置中的 owner/repo 或仓库别名",
+                        },
+                        "number": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "issue/PR 编号（正整数）",
+                        },
+                    },
+                    "required": ["repo", "number"],
+                    "additionalProperties": False,
+                },
+                "handler": github_get_item,
+                "permission": "read",
+            }
+        )
         ctx.register_migration("0.1.0", "github material source")
 
     def unload(self) -> None:

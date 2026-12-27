@@ -111,6 +111,7 @@ class Plugin:
                     message,
                     conversation_id,
                     gateway=_gateway(state),
+                    plugin_runtime=getattr(request.app.state, "plugin_runtime", None),
                 )
             except AppError as exc:
                 if isinstance(exc, NotFoundError):

@@ -27,11 +27,11 @@
 
 默认禁用清单 `plugins/github/plugin.toml`：
 
-- `id = "github"`，`provides = ["material_source:github"]`，`contributions.material_sources = ["github"]`。
+- `id = "github"`，`provides = ["material_source:github", "ai_tool:github_activity", "ai_tool:github_get_item"]`，`contributions.material_sources = ["github"]`、`contributions.ai_tools = ["github_activity", "github_get_item"]`，`capabilities.ai = true`。
 - 配置 schema：
   - `projects`（`text`，默认空）：关注的仓库列表，每行一个 `owner/repo`，可选别名映射 `别名 = owner/repo`（例如 `LikeWater = liuliqiu/LikeWater`）；忽略空行与 `#` 注释；无别名时默认使用仓库短名。非法行作为覆盖缺口 note 跳过，不阻塞其他仓库。
   - `token_env`（`string`，默认 `TASK_CENTER_GITHUB_TOKEN`）：保存 GitHub token 的环境变量名；只读取环境变量，不落盘、不渲染明文、不写入错误/材料详情。
-- 插件通过 `ctx.register_material_source(GitHubMaterialProvider(...))` 注册材料源（同时 `ctx.register_migration("0.1.0", ...)` 登记版本）；禁用/卸载由插件运行时自动撤销贡献点。
+- 插件通过 `ctx.register_material_source(GitHubMaterialProvider(...))` 注册材料源（同时 `ctx.register_migration("0.1.0", ...)` 登记版本），并注册两个只读 AI 助手工具 `github_activity` / `github_get_item`（issue #40，见 §7）；禁用/卸载由插件运行时自动撤销贡献点（含 `ToolRegistry` 工具与助手只读白名单）。
 
 ## 4. 材料数据源 `github`
 
@@ -70,6 +70,17 @@
 ## 6. 测试
 
 - `tests/unit/test_github_plugin.py`：项目/别名解析、token/身份/仓库配置/API 错误降级 notes、commit 邮箱/登录匹配与周期过滤、issue 创建/指派/关闭（含 events）、PR 创建/指派/review/合并、卡片 `#编号`/别名引用关联与真实状态、歧义编号引用、插件 manifest 默认禁用与注册/禁用注销。
+- `tests/unit/test_github_assistant_tools.py`（issue #40）：GitHub 只读助手工具（mock transport，见 §7）与助手工具循环。
 - `tests/api/test_settings_profile.py`：基本信息渲染/保存/校验/多用户隔离/CSRF/admin 权限/未知账号 404。
 - `tests/unit/test_db.py`：schema v15 → v16 迁移新增 profile 列且保留旧用户。
 - 所有 GitHub HTTP 测试均使用 fake transport/mock 响应，不访问真实网络。
+
+## 7. 只读 AI 助手工具（issue #40）
+
+启用 `github` 插件后，插件通过 `ctx.register_ai_tool` 注册两个 `permission=read` 工具（不注册写工具；`source=plugin:github`，进入 `/assistant` 只读白名单；禁用/卸载自动撤销）：
+
+- **`github_activity`**：参数 `start_date?` / `end_date?`（闭区间本地自然日 `YYYY-MM-DD`）、`repo?`（配置的 `owner/repo` 或别名）、`kinds?`（`commit|issue|pr` 子集，默认全部）、`limit?`（默认 20，最大 50）、`offset?`。未给日期时使用工具 context 的 `date_context.recent7_start/recent7_end`（助手回合固定日期上下文）；无 `date_context` 时按 `config.timezone` 取本地今天往前 7 天。按 `owner_id`（仅来自工具 context）读取账号 GitHub 用户名 / Git 提交邮箱归属；复用材料源相同的 `GitHubClient`、`parse_projects_config`、issue/PR 匹配与 commits 归属逻辑（`_collect_project` 共享，`kinds` 可选）。
+  - 返回：`available`、`range`、`timezone`、`repos`（命中仓库与别名）、`summary`（按仓库 counts）、`items`（最多 `limit`；字段 `kind`、`repo`、`alias`、`number`/`sha`、`title`、`status`、`action`/`matched_by`、`time`、`url`；不返回完整正文）、`total`、`returned`、`has_more`、`next_offset`、`notes`。
+  - 降级：未配置 `projects` / 缺 token 环境变量 / 未填 GitHub 身份返回结构化 `available=false` 与明确原因 `notes`（不抛异常、不泄露 token）；单个仓库 API 错误只进 `notes` 并继续其他仓库；网络调用经 `asyncio.to_thread`，沿用现有超时与分页上限。
+- **`github_get_item`**：参数 `repo`（`owner/repo` 或别名）、`number`（正整数）；返回单个 issue/PR 的 `kind`、`status`/`state`、标题、作者、指派、创建/更新/关闭/合并时间、`body_excerpt`（≤1000 字符，清理空白）、标签、URL；不存在/无权限返回可理解 `error`；不返回 token 或请求头。
+- 助手提示词 `assistant.chat@v3`（默认）引导涉及 GitHub commits/issues/PRs 时调用这两个工具并与 `get_activity_overview` 组合回答，工具不可用/未配置时如实说明缺口不编造；详见 [assistant.md](assistant.md)。

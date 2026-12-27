@@ -817,7 +817,14 @@ def _register_builtin_tools(registry: ToolRegistry) -> None:
 
     async def _list_plugins(_context: dict[str, Any] | None = None) -> Any:
         context = _context or {}
-        registry_obj = context.get("plugin_registry") or context.get("plugins")
+        registry_obj: Any = None
+        runtime_obj = context.get("plugin_runtime")
+        if runtime_obj is not None:
+            registry_obj = getattr(runtime_obj, "registry", None)
+            if registry_obj is None and hasattr(runtime_obj, "list"):
+                registry_obj = runtime_obj
+        if registry_obj is None:
+            registry_obj = context.get("plugin_registry") or context.get("plugins")
         if isinstance(registry_obj, dict) and callable(registry_obj.get("list")):
             registry_obj = type("_Plugins", (), {"list": staticmethod(registry_obj["list"])})()
         if registry_obj is None:
@@ -844,6 +851,9 @@ def _register_builtin_tools(registry: ToolRegistry) -> None:
                         "loaded": getattr(record, "loaded", False),
                         "provides": getattr(record, "provides", []),
                         "consumes": getattr(record, "consumes", []),
+                        "requires": getattr(record, "requires", []),
+                        "conflicts_with": getattr(record, "conflicts_with", []),
+                        "conflict_reason": getattr(record, "conflict_reason", None),
                         "description": getattr(record, "description", ""),
                         "error": getattr(record, "error", None),
                     }
@@ -857,6 +867,9 @@ def _register_builtin_tools(registry: ToolRegistry) -> None:
                         "loaded": data.get("loaded"),
                         "provides": list(data.get("provides") or []),
                         "consumes": list(data.get("consumes") or []),
+                        "requires": list(data.get("requires") or []),
+                        "conflicts_with": list(data.get("conflicts_with") or []),
+                        "conflict_reason": data.get("conflict_reason"),
                         "description": data.get("description") or "",
                         "error": data.get("error"),
                     }

@@ -512,6 +512,7 @@ async def run_turn(
     timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     profile: str | None = None,
     now: Any = None,
+    plugin_runtime: Any | None = None,
 ) -> dict[str, Any]:
     """Run one assistant turn with a bounded, read-only tool loop."""
     # Absolute turn deadline (monotonic clock), fixed when the turn starts:
@@ -601,6 +602,13 @@ async def run_turn(
         "ai_config": config.ai,
         "date_context": date_context,
     }
+    if plugin_runtime is not None:
+        # Prefer the live runtime registry (records carry real ``loaded``
+        # state after ``mark_loaded``) instead of a fresh discovery pass.
+        runtime_registry = getattr(plugin_runtime, "registry", None)
+        if runtime_registry is not None:
+            context["plugin_registry"] = runtime_registry
+        context["plugin_runtime"] = plugin_runtime
     tools_used: list[dict[str, Any]] = []
     pending_actions: list[dict[str, Any]] = []
     tool_results: list[dict[str, Any]] = []

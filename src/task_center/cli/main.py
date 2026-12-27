@@ -617,11 +617,29 @@ def ai_prompts_cmd(
 def ai_tools_cmd(
     json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
 ) -> None:
-    """List tools in the ToolRegistry with permissions."""
+    """List tools in the ToolRegistry (kernel + enabled plugin read tools)."""
 
     from task_center.tool_registry import get_tool_registry
 
-    tools = [tool.to_schema_dict() for tool in get_tool_registry().list()]
+    runtime: PluginRuntime | None = None
+    try:
+        config = load_config()
+    except ConfigError:
+        config = None
+    if config is not None:
+        try:
+            runtime = PluginRuntime(config, register_globals=True)
+            runtime.load_all()
+        except Exception:  # plugin failures must never break the CLI
+            logger.warning("加载插件 AI 工具失败（已隔离）", exc_info=True)
+            if runtime is not None:
+                runtime.unload_all()
+            runtime = None
+    try:
+        tools = [tool.to_schema_dict() for tool in get_tool_registry().list()]
+    finally:
+        if runtime is not None:
+            runtime.unload_all()
     if json_output:
         typer.echo(json.dumps(tools, ensure_ascii=False, indent=2))
         return

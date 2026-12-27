@@ -2,6 +2,8 @@
 # 贡献 material source `github`：按复盘周期查询配置仓库的 commits / issues / PRs，
 # 按当前复盘空间 owner 的 GitHub 用户名 / Git 提交邮箱归属“我的开发”，
 # 并为周计划卡片中的 #编号 / 仓库别名引用提供真实状态材料。
+# 同时注册只读 AI 助手工具 `github_activity` / `github_get_item`（permission=read，
+# 不注册写工具），禁用/卸载时自动从助手只读白名单撤销。
 # 仅支持 GitHub 仓库（owner/repo），不支持 Projects 看板；token 只从环境变量读取，
 # 不保存/显示 token 明文。禁用/卸载后 material source 自动注销，核心与其他数据源仍正常。
 # 进程内插件是受信任代码；capabilities 仅用于展示/审计，不是沙箱。
@@ -10,21 +12,22 @@ id = "github"
 name = "GitHub 数据源"
 version = "0.1.0"
 api_version = "1"
-description = "周期内 GitHub 仓库 commits/issues/PRs 材料与卡片 #编号 自动关联（个人集成插件，默认禁用）"
+description = "周期内 GitHub 仓库 commits/issues/PRs 材料、卡片 #编号 自动关联与只读 GitHub 助手工具（个人集成插件，默认禁用）"
 entrypoint = "plugin.py:Plugin"
 enabled = false
 requires = []
-provides = ["material_source:github"]
+provides = ["material_source:github", "ai_tool:github_activity", "ai_tool:github_get_item"]
 consumes = []
 conflicts_with = []
 
 [plugin.capabilities]
 storage = false
 ui = false
-ai = false
+ai = true
 
 [plugin.contributions]
 material_sources = ["github"]
+ai_tools = ["github_activity", "github_get_item"]
 
 [plugin.config_schema.projects]
 label = "关注仓库"
