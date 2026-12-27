@@ -3,7 +3,7 @@
 SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、自托管的「周期复盘 + 自动化执行 + AI 原生工作流」中心。把通用的「周期 → 意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」内核与个人/集成功能（Garmin 健康/跑步、技术雷达、可视化出图等）通过插件 SPI 与贡献点解耦；AI 作为默认引擎接入闭环，但未配置或关闭时不外发、不阻塞人工流程。
 
 - **当前版本**：`v0.5.0`（包发行名 `self-loop`、Python 模块 `task_center`、CLI `self-loop`、URL 路径与配置键保持兼容，**不重命名**）。
-- **测试**：当前 **1188 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
+- **测试**：当前 **1205 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
 - **许可证**：MIT（见 [LICENSE](LICENSE) 与 [docs/open-source-scope.md](docs/open-source-scope.md)）。
 - **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-008`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)，插件所有权/冲突让位见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)），插件见 [docs/plugins.md](docs/plugins.md)，流程见 [docs/flows.md](docs/flows.md)，开发者路径见 [docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
 - **旧名兼容**：旧 Task Center 的包名/CLI `self-loop`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
@@ -311,7 +311,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 
 ```bash
 uv sync --all-groups
-uv run pytest -q                 # 当前 1188 tests（含架构守卫与仓库卫生测试）
+uv run pytest -q                 # 当前 1205 tests（含架构守卫与仓库卫生测试）
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src scripts
@@ -338,6 +338,8 @@ CI（`.github/workflows/ci.yml`）在 Python 3.11 与 3.13 上执行相同命令
 ## 技术雷达（可选辅助工具）
 
 `scripts/` 下有独立于服务运行时的抓取/周报工具（抓取 GitHub Trending、AI Index、掘金、Hacker News、Product Hunt、知乎、华尔街见闻、财联社、凤凰网、中指云房价、易车等），按分类生成周报与过程文档；由 `radar` 插件读取结果（`/results`），链接代理 `/links`、`/l/{id}`、`/api/v1/links` 由 `link-proxy` 插件提供（周报生成仍调用内核 `services.links`，未启用 `link-proxy` 时保留原始 URL）。用法见 [scripts/README.md](scripts/README.md)、[tech-radar.toml](tech-radar.toml) 与 [docs/13-tech-radar.md](docs/13-tech-radar.md)。
+
+同一目录下的 `scripts/daily_cards.py` 从本地 git 提交与 `docs/selfdev/YYYY-MM-DD.md` 开发日志生成每日周计划卡片草稿（Markdown + JSON，只读、纯标准库、不联网），用法见 [docs/24-daily-card-drafts.md](docs/24-daily-card-drafts.md)。
 
 ```bash
 uv run python scripts/fetch/fetch_daily.py           # 每日抓取

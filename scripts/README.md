@@ -51,6 +51,11 @@ uv run python scripts/report_weekly.py --week last
 
 # 查看状态
 uv run python -m scripts.tech_radar status
+
+# 从本地 git 与 docs/selfdev 日志生成每日周计划卡片草稿（只读、纯标准库）
+uv run python scripts/daily_cards.py --week 2026-W52 \
+  --repo SelfLoop=. --repo LikeWater=../LikeWater \
+  --out-dir var/daily-cards/2026-W52
 ```
 
 默认数据目录：`var/radar/`（已被 `.gitignore` 的 `var/` 忽略）。
@@ -458,6 +463,30 @@ uv run python scripts/sync_radar.py --include output --include markdown
 - `TECH_RADAR_SYNC_TIMEOUT`：每个目录的 rsync 超时秒数，默认 300。
 - `TECH_RADAR_ZHIHU_COOKIE`：可选，仅用于知乎请求，不落盘。
 - `TECH_RADAR_PRODUCT_HUNT_FEED`：可选，覆盖 Product Hunt Atom feed URL。
+
+## 每日周计划卡片草稿（daily_cards.py）
+
+`scripts/daily_cards.py` 独立于服务运行时：纯标准库、只读、不联网、不读 `.env`/密钥、不写数据库，不修改 git 仓库，仅把草稿写到 `--out-dir`（默认 `var/daily-cards/<week>/`）。详细字段与规则见 [docs/24-daily-card-drafts.md](../docs/24-daily-card-drafts.md)。
+
+```bash
+# 预览当前周（不写文件）
+uv run python scripts/daily_cards.py --no-write
+
+# 生成 2026-W52 草稿（cards.md + cards.json）
+uv run python scripts/daily_cards.py --week 2026-W52 \
+  --repo SelfLoop=. --repo LikeWater=../LikeWater \
+  --out-dir var/daily-cards/2026-W52
+
+# 上一周 JSON 到 stdout；按日期区间/作者过滤；追加短 SHA 引用
+uv run python scripts/daily_cards.py --week last --json
+uv run python scripts/daily_cards.py --from 2026-12-21 --to 2026-12-27 \
+  --author-email me@example.com --with-refs --max-bullets 4 --max-chars 900
+```
+
+- 默认自动发现当前仓库 + 同级 `../LikeWater`；`--repo NAME=PATH` 可重复指定。
+- 提交按 `--timezone`（默认 `Asia/Shanghai`）换算本地日期；开发日志 `docs/selfdev/YYYY-MM-DD.md` 表格中的短 SHA 归属到日志日期并优先于提交时间，已引用提交不重复输出。
+- 每天一张卡：`date/weekday/title/tag/content/sources/warnings`；空日为 `- 无提交记录`；缺失仓库/日志/提交与跨零点归属写入 `warnings`。
+- `--max-chars` 超限时裁剪并附 `（详见开发日志/git）`，不会整块丢弃项目；`--out-dir` 拒绝 `..` 路径穿越与符号链接目标。
 
 ## 限制
 
