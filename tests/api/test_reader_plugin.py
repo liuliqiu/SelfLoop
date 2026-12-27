@@ -17,7 +17,7 @@ from plugin_helpers import copy_bundled_plugin
 from task_center.ai_gateway import AIGateway
 from task_center.api.app import create_app
 from task_center.config import AiConfig, init_project, load_config
-from task_center.services import auth
+from task_center.services import artifacts, auth
 
 REPO_PLUGINS_DIR = Path(__file__).resolve().parents[2] / "plugins"
 
@@ -103,18 +103,20 @@ async def test_reader_enabled_shows_opener_only_for_supported_files_and_no_nav(
         html = listing.text
         assert 'data-artifact-opener="reader"' in html
         assert "阅读" in html
+        upload_root = artifacts.root_id_for(uploads)
         for name in ("doc.md", "page.html", "report.pdf"):
             row = html.split(name, 1)[1].split("</tr>", 1)[0]
             assert 'data-artifact-opener="reader"' in row, name
-            assert f"/reader?path={quote(str(uploads / name), safe='')}" in row, name
+            assert f"/reader?root={upload_root}&amp;path={quote(name, safe='')}" in row, name
         json_row = html.split("data.json", 1)[1].split("</tr>", 1)[0]
         assert "data-artifact-opener" not in json_row
         dir_row = html.split("folder/", 1)[1].split("</tr>", 1)[0]
         assert "data-artifact-opener" not in dir_row
 
-        detail = await client.get("/artifacts/view", params={"path": str(uploads / "doc.md")})
+        detail = await client.get("/artifacts/view", params={"root": upload_root, "path": "doc.md"})
         assert detail.status_code == 200
         assert 'data-artifact-opener="reader"' in detail.text
+        assert str(tmp_path) not in detail.text
 
         # No 「阅读」 main nav entry anywhere in the sidebar before/after.
         sidebar = detail.text.split('id="app-sidebar"')[1].split("</aside>")[0]
@@ -122,13 +124,16 @@ async def test_reader_enabled_shows_opener_only_for_supported_files_and_no_nav(
         assert "阅读" not in sidebar
 
         # Reader page renders with document area + notes panel and back link to dir.
-        page = await client.get("/reader", params={"path": str(uploads / "doc.md")})
+        page = await client.get("/reader", params={"root": upload_root, "path": "doc.md"})
         assert page.status_code == 200
         assert "data-reader-page" in page.text
         assert "data-reader-panel" in page.text
-        back = await client.get("/reader", params={"path": str(uploads / "folder" / "inner.md")})
+        assert f'data-reader-root="{upload_root}"' in page.text
+        assert 'data-reader-path="doc.md"' in page.text
+        assert str(tmp_path) not in page.text
+        back = await client.get("/reader", params={"root": upload_root, "path": "folder/inner.md"})
         assert back.status_code == 200
-        assert f"/artifacts?path={quote(str(uploads / 'folder'), safe='')}" in back.text
+        assert f"/artifacts?root={upload_root}&amp;path=folder" in back.text
 
 
 async def test_reader_access_isolation_matches_file_center(tmp_path: Path) -> None:

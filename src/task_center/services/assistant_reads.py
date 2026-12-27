@@ -12,7 +12,6 @@ import os
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
 from sqlalchemy import func, select
 
@@ -769,11 +768,9 @@ def _iso_local_date(value: Any, tz_name: str) -> str | None:
     return local_date.isoformat() if local_date else None
 
 
-def _file_route(path: str, suffix: str) -> str:
-    encoded = quote(path, safe="")
-    if suffix in artifacts.PREVIEW_SUFFIXES:
-        return f"/artifacts/view?path={encoded}"
-    return f"/artifacts/download?path={encoded}"
+def _file_route(config: Config, path: str, suffix: str) -> str:
+    action = "view" if suffix in artifacts.PREVIEW_SUFFIXES else "download"
+    return artifacts.artifact_url_for_path(config, path, action=action)
 
 
 async def _file_access_scope(
@@ -835,11 +832,13 @@ async def list_files_read(
     items: list[dict[str, Any]] = []
     for item in page:
         suffix_value = str(item["suffix"])
+        ref = artifacts.reference_for_path(config, str(item["path"]))
         items.append(
             {
                 "name": item["name"],
                 "path": item["path"],
                 "relative": item["relative"],
+                "root_id": (ref or {}).get("root_id", ""),
                 "suffix": suffix_value,
                 "type": item["type"],
                 "size": item["size"],
@@ -847,7 +846,7 @@ async def list_files_read(
                 "date": _iso_local_date(item["mtime"], tz_name),
                 "source": item["source"],
                 "previewable": item["previewable"],
-                "route": _file_route(str(item["path"]), suffix_value),
+                "route": _file_route(config, str(item["path"]), suffix_value),
             }
         )
     return _envelope(
@@ -909,13 +908,15 @@ async def read_file_read(
         )
     return {
         "path": artifact["path"],
+        "relative": artifact.get("relative") or "",
+        "root_id": artifact.get("root_id") or "",
         "name": artifact["name"],
         "suffix": artifact["suffix"],
         "size": artifact["size"],
         "mtime": artifact["mtime"],
         "source": artifact["source"],
         "is_upload": artifact["is_upload"],
-        "route": _file_route(str(artifact["path"]), str(artifact["suffix"])),
+        "route": _file_route(config, str(artifact["path"]), str(artifact["suffix"])),
         **sliced,
     }
 

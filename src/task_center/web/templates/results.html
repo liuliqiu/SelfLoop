@@ -20,14 +20,14 @@
     <div class="alert">该周没有分类分册，展示周报总览。</div>
     {% endif %}
     <p class="muted small">
-      {% if result.folder %}
-      <a class="btn small ghost" href="/artifacts?path={{ result.folder|urlencode }}">查看文件夹</a>
+      {% if result.folder_url %}
+      <a class="btn small ghost" href="{{ result.folder_url }}">查看文件夹</a>
       {% endif %}
     </p>
     <div class="result-grid">
       {% for item in result.files %}
       <article class="result-card">
-        <h3><a href="/artifacts/view?path={{ item.path|urlencode }}">{{ item.title }}</a></h3>
+        <h3><a href="{{ item.view_url }}">{{ item.title }}</a></h3>
         <div class="muted small">{{ item.name }} · {{ item.size|bytes }} · {{ item.mtime|local }}</div>
         {% if item.meta %}<pre class="result-meta">{{ item.meta }}</pre>{% endif %}
       </article>

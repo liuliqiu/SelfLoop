@@ -130,7 +130,9 @@ def _ai_unavailable_message(ai_state: str) -> str:
     return "AI 尚未配置模型，暂时无法回答问题。请管理员在 设置 → 模型 中配置。"
 
 
-async def _authorize(request: Request, raw_path: str | None) -> tuple[Any, Any, dict[str, Any]]:
+async def _authorize(
+    request: Request, raw_path: str | None, *, root_id: str | None = None
+) -> tuple[Any, Any, dict[str, Any]]:
     state = _state(request)
     actor = get_current_user(request)
     if not raw_path or not str(raw_path).strip():
@@ -142,10 +144,20 @@ async def _authorize(request: Request, raw_path: str | None) -> tuple[Any, Any, 
         artifacts.read_artifact_bytes,
         state.config,
         raw_path,
+        root_id=root_id,
         upload_roots=upload_roots,
         suffixes=set(READER_SUFFIXES),
     )
     return state, actor, info
+
+
+def _public_record(record: dict[str, Any], relative: str) -> dict[str, Any]:
+    """Hide the absolute filesystem path from reader API/JS payloads."""
+
+    cleaned = dict(record)
+    if "path" in cleaned:
+        cleaned["path"] = relative
+    return cleaned
 
 
 def _document_kind(suffix: str) -> str:
@@ -240,14 +252,23 @@ def create_router(app_config: Any) -> APIRouter:
     router = APIRouter()
 
     @router.get("/reader")
-    async def reader_page(request: Request, path: str | None = None) -> Response:
-        state, actor, info = await _authorize(request, path)
+    async def reader_page(
+        request: Request,
+        root: str | None = None,
+        path: str | None = None,
+    ) -> Response:
+        state, actor, info = await _authorize(request, path, root_id=root)
         document = await _build_document(state, actor, info)
         doc_path = str(info["path"])
+        relative = str(info.get("relative") or "")
+        root_id = str(info.get("root_id") or "")
         version_hash = document["version_hash"]
-        notes = await STORE.list_notes(
-            state.database, owner_id=actor.id, path=doc_path, version_hash=version_hash
-        )
+        notes = [
+            _public_record(note, relative)
+            for note in await STORE.list_notes(
+                state.database, owner_id=actor.id, path=doc_path, version_hash=version_hash
+            )
+        ]
         version_rows = await STORE.version_summary(state.database, owner_id=actor.id, path=doc_path)
         old_versions: list[dict[str, Any]] = []
         for row in version_rows:
@@ -264,27 +285,32 @@ def create_router(app_config: Any) -> APIRouter:
                     "version_hash": row["version_hash"],
                     "short_hash": row["version_hash"][:12],
                     "note_count": row["note_count"],
-                    "notes": old_notes,
+                    "notes": [_public_record(note, relative) for note in old_notes],
                 }
             )
-        messages = await STORE.list_messages(
-            state.database, owner_id=actor.id, path=doc_path, version_hash=version_hash
-        )
+        messages = [
+            _public_record(message, relative)
+            for message in await STORE.list_messages(
+                state.database, owner_id=actor.id, path=doc_path, version_hash=version_hash
+            )
+        ]
         status = _ai_status(_gateway(state))
         ai_state_value = str(status.get("state") or "unconfigured")
+        parent_relative = info.get("parent")
         back_href = (
-            f"/artifacts?path={quote(str(info.get('parent') or ''), safe='')}"
-            if info.get("parent")
+            artifacts.artifact_url("browse", root_id, str(parent_relative or ""))
+            if parent_relative is not None
             else "/artifacts"
         )
         page_state = {
-            "path": doc_path,
+            "root": root_id,
+            "path": relative,
             "name": info.get("name") or "",
             "extension": str(info.get("suffix") or "").lstrip("."),
             "kind": document["kind"],
             "version_hash": version_hash,
             "size": info.get("size"),
-            "parent": info.get("parent") or "",
+            "parent": parent_relative or "",
             "blocks": document["meta_blocks"],
             "ai_state": ai_state_value,
             "max_question_chars": MAX_QUESTION_CHARS,
@@ -308,8 +334,12 @@ def create_router(app_config: Any) -> APIRouter:
         return templates.TemplateResponse(request, "reader.html", context)
 
     @router.get("/reader/file")
-    async def reader_file(request: Request, path: str | None = None) -> Response:
-        _state_obj, _actor, info = await _authorize(request, path)
+    async def reader_file(
+        request: Request,
+        root: str | None = None,
+        path: str | None = None,
+    ) -> Response:
+        _state_obj, _actor, info = await _authorize(request, path, root_id=root)
         headers = {
             "Content-Disposition": f"inline; filename*=UTF-8''{quote(str(info['name']))}",
             "Cache-Control": "no-store",
@@ -343,11 +373,16 @@ def create_router(app_config: Any) -> APIRouter:
         return FileResponse(candidate, media_type=media_type)
 
     @router.get("/reader/api/document")
-    async def reader_document_api(request: Request, path: str | None = None) -> Response:
+    async def reader_document_api(
+        request: Request,
+        root: str | None = None,
+        path: str | None = None,
+    ) -> Response:
         try:
-            state, actor, info = await _authorize(request, path)
+            state, actor, info = await _authorize(request, path, root_id=root)
             document = await _build_document(state, actor, info)
             doc_path = str(info["path"])
+            relative = str(info.get("relative") or "")
             version_hash = document["version_hash"]
             notes = await STORE.list_notes(
                 state.database, owner_id=actor.id, path=doc_path, version_hash=version_hash
@@ -365,18 +400,21 @@ def create_router(app_config: Any) -> APIRouter:
             return JSONResponse(
                 {
                     "ok": True,
-                    "path": doc_path,
+                    "root": info.get("root_id") or "",
+                    "path": relative,
                     "name": info.get("name") or "",
                     "kind": document["kind"],
                     "version_hash": version_hash,
                     "parent": info.get("parent") or "",
                     "blocks": document["meta_blocks"],
-                    "notes": notes,
+                    "notes": [_public_record(note, relative) for note in notes],
                     "old_notes": [
-                        note for note in old_notes if note["version_hash"] != version_hash
+                        _public_record(note, relative)
+                        for note in old_notes
+                        if note["version_hash"] != version_hash
                     ],
                     "versions": version_rows,
-                    "messages": messages,
+                    "messages": [_public_record(message, relative) for message in messages],
                     "ai_state": status.get("state", "unconfigured"),
                 }
             )
@@ -387,8 +425,13 @@ def create_router(app_config: Any) -> APIRouter:
     async def reader_create_note(request: Request) -> Response:
         try:
             payload = await _payload(request)
-            state, actor, info = await _authorize(request, str(payload.get("path") or ""))
+            state, actor, info = await _authorize(
+                request,
+                str(payload.get("path") or ""),
+                root_id=str(payload.get("root") or "") or None,
+            )
             doc_path = str(info["path"])
+            relative = str(info.get("relative") or "")
             document = await _build_document(state, actor, info)
             version_hash = document["version_hash"]
             supplied_hash = str(payload.get("version_hash") or "").strip()
@@ -439,7 +482,13 @@ def create_router(app_config: Any) -> APIRouter:
                 quote=quote_text,
                 note=note_text,
             )
-            return JSONResponse({"ok": True, "note": note, "version_hash": version_hash})
+            return JSONResponse(
+                {
+                    "ok": True,
+                    "note": _public_record(note, relative),
+                    "version_hash": version_hash,
+                }
+            )
         except AppError as exc:
             return _json_error(exc)
 
@@ -458,7 +507,11 @@ def create_router(app_config: Any) -> APIRouter:
     async def reader_qa(request: Request) -> Response:
         try:
             payload = await _payload(request)
-            state, actor, info = await _authorize(request, str(payload.get("path") or ""))
+            state, actor, info = await _authorize(
+                request,
+                str(payload.get("path") or ""),
+                root_id=str(payload.get("root") or "") or None,
+            )
             document = await _build_document(state, actor, info)
             version_hash = document["version_hash"]
             supplied_hash = str(payload.get("version_hash") or "").strip()

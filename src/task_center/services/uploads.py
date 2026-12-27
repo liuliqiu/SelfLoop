@@ -153,12 +153,21 @@ def _file_dict(path: Path, root: Path, owner_id: str | None = None) -> dict[str,
         stat = path.stat()
     except OSError as exc:
         raise ForbiddenError(f"无法读取上传文件: {exc}", code="upload_not_allowed") from exc
+    from task_center.services import artifacts
+
+    relative = str(path.relative_to(root))
+    root_id = artifacts.root_id_for(root)
+    view_href = artifacts.artifact_url("view", root_id, relative)
+    download_href = artifacts.artifact_url("download", root_id, relative)
     return {
         "owner_id": owner_id,
         "name": path.name,
         "title": path.stem,
         "path": str(path),
-        "relative": str(path.relative_to(root)),
+        "relative": relative,
+        "root_id": root_id,
+        "view_href": view_href,
+        "download_href": download_href,
         "size": stat.st_size,
         "mtime": iso(datetime.fromtimestamp(stat.st_mtime, UTC)) or "",
         "suffix": path.suffix.lower(),

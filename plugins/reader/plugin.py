@@ -63,6 +63,10 @@ def _load_sibling(module_file: str, name: str) -> Any:
 
 
 def _url_builder(artifact: dict[str, Any]) -> str:
+    root_id = str(artifact.get("root_id") or "")
+    relative = str(artifact.get("relative") or "")
+    if root_id and relative:
+        return f"/reader?root={quote(root_id, safe='')}&path={quote(relative, safe='/')}"
     path = str(artifact.get("path") or "")
     return f"/reader?path={quote(path, safe='')}"
 

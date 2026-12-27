@@ -145,7 +145,7 @@ AI 工具（`register_ai_tool`）与助手（issue #26）：
 - **通用 `artifact_opener` SPI（文件中心单文件操作，issue #25）**：`ctx.register_artifact_opener(opener)` 为文件中心列表与详情页贡献「按文件后缀显示的操作入口」（如 `reader` 插件的「阅读」）。`opener` 可为映射或带同名属性的对象，字段：
   - `suffixes`：非空后缀列表（大小写不敏感、自动补前导 `.` 并去重，如 `[".pdf", ".md"]` 或 `["PDF"]`）；
   - `title`：按钮文字（非空，如「阅读」）；
-  - `url_builder`：可调用对象，接收当前 artifact 映射（含 `path`/`name`/`suffix`/`relative` 等）并返回**站内绝对路径** URL（必须以 `/` 开头、不能是 `//` 开头、不能含 `\` 或控制字符；否则记录日志并跳过该入口）。
+  - `url_builder`：可调用对象，接收当前 artifact 映射（含 `root_id`/`relative`/`path`/`name`/`suffix` 等；文件中心 URL 统一使用 `root_id` + 相对路径，不应对浏览器输出 `path` 绝对路径）并返回**站内绝对路径** URL（必须以 `/` 开头、不能是 `//` 开头、不能含 `\` 或控制字符；否则记录日志并跳过该入口）。
   - `plugin_id` 由运行时注入并记录所有权，插件不能伪造；`unload`/禁用/卸载时随其它贡献点自动撤销（`runtime.artifact_openers()` / `artifact_opener_entries(artifact, kind=...)` 只返回已加载插件的 opener；`contributions()["artifact_openers"]` 显示 `plugin_id:title`）。
   - 文件中心渲染规则：`/artifacts` 仅对普通文件（`kind == "file"`）且后缀匹配时渲染 opener 按钮（`data-artifact-opener="<plugin_id>"`）；目录与非匹配后缀不显示；`/artifacts/view` 详情页渲染匹配 opener。内核模板只遍历通用 opener 列表，不写死 `reader`/`/reader`；原有上传、列表、预览、下载入口不变。
   - 访问范围复用：opener 只生成入口 URL，插件路由必须复用内核 `services.artifacts.readable_roots(database, config, actor)` 与 `read_artifact_bytes(config, raw_path, upload_roots=...)` 做与 `/artifacts` 相同的 owner/realpath/后缀/大小检查，不得直接信任查询参数中的任意文件系统路径。

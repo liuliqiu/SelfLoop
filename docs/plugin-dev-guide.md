@@ -236,7 +236,7 @@ from urllib.parse import quote
 class Plugin:
     def register(self, ctx):
         def _url_builder(artifact: dict) -> str:
-            # artifact 含 path/name/suffix/relative 等；必须返回站内绝对路径
+            # artifact 含 root_id/relative/name/suffix 等；URL 用相对引用，必须返回站内绝对路径
             return "/my-open?path=" + quote(str(artifact.get("path") or ""), safe="")
 
         ctx.register_artifact_opener(

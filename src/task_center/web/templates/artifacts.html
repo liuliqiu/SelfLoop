@@ -12,14 +12,14 @@
     <h2>{{ data.root_name }}</h2>
     <span class="muted small">
       {% for root in data.roots %}
-        <a href="/artifacts?path={{ root.path|urlencode }}">{{ root.name }}</a>{% if not loop.last %} · {% endif %}
+        <a href="/artifacts?root={{ root.id|urlencode }}">{{ root.name }}</a>{% if not loop.last %} · {% endif %}
       {% endfor %}
     </span>
   </div>
   <p class="muted small">
     <a href="/artifacts">根目录</a>
     {% if data.relative %} / {{ data.relative }}{% endif %}
-    {% if data.parent %}<a class="btn small ghost" href="/artifacts?path={{ data.parent|urlencode }}">上一级</a>{% endif %}
+    {% if data.parent is not none %}<a class="btn small ghost" href="/artifacts?root={{ data.root_id|urlencode }}{% if data.parent %}&amp;path={{ data.parent|urlencode }}{% endif %}">上一级</a>{% endif %}
   </p>
   {% for warning in data.warnings %}<div class="alert warn">{{ warning }}</div>{% endfor %}
   {% if data.entries %}
@@ -30,9 +30,9 @@
       <tr>
         <td>
           {% if entry.kind == 'directory' %}
-            <a class="strong" href="/artifacts?path={{ entry.path|urlencode }}">{{ entry.name }}/</a>
+            <a class="strong" href="/artifacts?root={{ data.root_id|urlencode }}&amp;path={{ entry.relative|urlencode }}">{{ entry.name }}/</a>
           {% else %}
-            <a class="strong" href="/artifacts/view?path={{ entry.path|urlencode }}">{{ entry.name }}</a>
+            <a class="strong" href="/artifacts/view?root={{ data.root_id|urlencode }}&amp;path={{ entry.relative|urlencode }}">{{ entry.name }}</a>
             {% if entry.openers %}
             <span class="row-actions" data-artifact-openers>
             {% for opener in entry.openers %}

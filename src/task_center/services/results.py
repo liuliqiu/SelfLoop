@@ -92,7 +92,14 @@ def _read_head(path: Path) -> list[str]:
     return lines[:10]
 
 
-def _file_card(path: Path) -> dict[str, Any]:
+def _file_card(path: Path, config: Config | None = None) -> dict[str, Any]:
+    def _url(action: str) -> str:
+        if config is not None:
+            from task_center.services import artifacts
+
+            return artifacts.artifact_url_for_path(config, path, action=action)
+        return f"/artifacts/{action}?path={path}"
+
     lines = _read_head(path)
     title = ""
     if lines and lines[0].startswith("# "):
@@ -117,6 +124,7 @@ def _file_card(path: Path) -> dict[str, Any]:
         "name": path.name,
         "title": title,
         "path": str(path),
+        "view_url": _url("view"),
         "meta": "\n".join(meta_lines),
         "size": size,
         "mtime": mtime,
@@ -135,14 +143,19 @@ def latest_result(config: Config, now: datetime | None = None) -> dict[str, Any]
             if folder.is_dir():
                 files = _markdown_files(folder, output_root)
                 if files:
+                    from task_center.services import artifacts
+
                     candidates.append(
                         {
                             "week": label,
                             "is_current": label == current,
                             "kind": "folder",
                             "folder": str(folder),
+                            "folder_url": artifacts.artifact_url_for_path(
+                                config, folder, action="browse"
+                            ),
                             "output_root": str(output_root),
-                            "files": [_file_card(path) for path in files],
+                            "files": [_file_card(path, config) for path in files],
                             "_key": key,
                         }
                     )
@@ -160,8 +173,9 @@ def latest_result(config: Config, now: datetime | None = None) -> dict[str, Any]
                             "is_current": label == current,
                             "kind": "summary",
                             "folder": None,
+                            "folder_url": None,
                             "output_root": str(output_root),
-                            "files": [_file_card(summary)],
+                            "files": [_file_card(summary, config)],
                             "_key": key,
                         }
                     )

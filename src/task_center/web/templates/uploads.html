@@ -26,7 +26,7 @@
     <tbody>
     {% for item in items %}
       <tr>
-        <td>{% if item.is_markdown %}<a class="strong" href="/artifacts/view?path={{ item.path|urlencode }}">{{ item.title }}</a>{% else %}<a class="strong" href="/artifacts/download?path={{ item.path|urlencode }}">{{ item.title }}</a>{% endif %}
+        <td>{% if item.is_markdown %}<a class="strong" href="{{ item.view_href }}">{{ item.title }}</a>{% else %}<a class="strong" href="{{ item.download_href }}">{{ item.title }}</a>{% endif %}
           <div class="muted small mono">{{ item.name }}</div>
         </td>
         <td>{{ item.name.rsplit('.', 1)[-1]|lower if '.' in item.name else '文件' }}</td>

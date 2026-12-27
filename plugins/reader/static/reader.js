@@ -35,6 +35,7 @@ function readState() {
 if (root) {
   const state = readState();
   const kind = root.getAttribute("data-reader-kind") || "text";
+  const docRoot = root.getAttribute("data-reader-root") || "";
   const docPath = root.getAttribute("data-reader-path") || "";
   const versionHash = root.getAttribute("data-reader-version") || "";
   const maxQuestion = Number(root.getAttribute("data-reader-max-question") || 2000);
@@ -144,6 +145,7 @@ if (root) {
       event.preventDefault();
       const noteText = (noteForm.querySelector("[data-reader-note-text]") || {}).value || "";
       const payload = {
+        root: docRoot,
         path: docPath,
         version_hash: versionHash,
         block_id: noteBlockInput ? noteBlockInput.value : "",
@@ -330,6 +332,7 @@ if (root) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          root: docRoot,
           path: docPath,
           version_hash: versionHash,
           question: question,
@@ -397,6 +400,7 @@ if (root) {
     const citeBlock = firstCite.getAttribute ? firstCite.getAttribute("data-cite-block") || "" : "";
     const citePage = firstCite.getAttribute ? firstCite.getAttribute("data-cite-page") || "" : "";
     const payload = {
+      root: docRoot,
       path: docPath,
       version_hash: versionHash,
       block_id: citeBlock,

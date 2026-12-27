@@ -25,7 +25,7 @@ from task_center.material_sources import (
     MaterialQuery,
     MaterialSpec,
 )
-from task_center.services import access, captures, health, links, planner, runs, uploads
+from task_center.services import access, artifacts, captures, health, links, planner, runs, uploads
 from task_center.services.review_philosophy import EXTRA_SECTION_TITLE
 from task_center.storage.models import Period, Review, ReviewProcess
 from task_center.weekutil import parse_date, week_label
@@ -247,13 +247,16 @@ class FilesMaterialProvider:
             day = _local_date(str(item.get("mtime") or ""), tz)
             if day is None or not (query.start_date <= day <= query.end_date):
                 continue
-            path = str(item.get("path") or "")
             relative = str(item.get("relative") or item.get("name") or "")
-            href = (
-                f"/artifacts/view?path={quote(path)}"
-                if item.get("is_markdown")
-                else f"/artifacts/download?path={quote(path)}"
+            href = str(
+                item.get("view_href") if item.get("is_markdown") else item.get("download_href")
             )
+            if not href or href == "None":
+                href = artifacts.artifact_url_for_path(
+                    query.config,
+                    str(item.get("path") or ""),
+                    action="view" if item.get("is_markdown") else "download",
+                )
             items.append(
                 MaterialItem(
                     source_id=f"file_{item.get('name')}",
@@ -265,7 +268,7 @@ class FilesMaterialProvider:
                     object_id=relative,
                     tags=("file",),
                     stage=STAGE_EXTERNAL_INPUT,
-                    detail=f"{relative}\n{path}\n大小: {item.get('size')} bytes",
+                    detail=f"{relative}\n大小: {item.get('size')} bytes",
                 )
             )
         return items

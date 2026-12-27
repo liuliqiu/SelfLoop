@@ -6,11 +6,12 @@
 {% endblock %}
 {% block actions %}
   <a class="btn ghost" href="{{ back_href }}">返回文件中心</a>
-  <a class="btn ghost" href="/artifacts/view?path={{ artifact.path|urlencode }}">文件预览</a>
-  <a class="btn ghost" href="/artifacts/download?path={{ artifact.path|urlencode }}">下载</a>
+  <a class="btn ghost" href="/artifacts/view?root={{ artifact.root_id|urlencode }}&amp;path={{ artifact.relative|urlencode }}">文件预览</a>
+  <a class="btn ghost" href="/artifacts/download?root={{ artifact.root_id|urlencode }}&amp;path={{ artifact.relative|urlencode }}">下载</a>
 {% endblock %}
 {% block content %}
 <div class="reader-page" data-reader-page
+     data-reader-root="{{ page_state.root }}"
      data-reader-path="{{ page_state.path }}"
      data-reader-kind="{{ page_state.kind }}"
      data-reader-version="{{ page_state.version_hash }}"
@@ -54,7 +55,7 @@
     {% endif %}
 
     {% if page_state.kind == 'pdf' %}
-    <div class="reader-pdf-stage" data-reader-pdf data-reader-pdf-url="/reader/file?path={{ artifact.path|urlencode }}" data-reader-pdf-worker="/reader/static/pdfjs/pdf.worker.min.mjs">
+    <div class="reader-pdf-stage" data-reader-pdf data-reader-pdf-url="/reader/file?root={{ artifact.root_id|urlencode }}&amp;path={{ artifact.relative|urlencode }}" data-reader-pdf-worker="/reader/static/pdfjs/pdf.worker.min.mjs">
       <div class="reader-pdf-canvas-wrap" data-reader-pdf-mount>
         <p class="muted small">正在加载 PDF.js…</p>
       </div>

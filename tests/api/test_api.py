@@ -1115,7 +1115,8 @@ async def test_results_page_shows_latest_week_files(client: httpx.AsyncClient, c
     assert page.status_code == 200
     assert "AI 算法" in page.text
     assert "周报周期" in page.text
-    assert "/artifacts/view?path=" in page.text
+    assert "/artifacts/view?root=" in page.text
+    assert str(config.project_root) not in page.text
 
 
 async def test_upload_markdown_page_and_artifact_root(client: httpx.AsyncClient, config) -> None:

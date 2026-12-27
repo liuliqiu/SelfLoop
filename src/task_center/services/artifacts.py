@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from task_center.config import Config
 from task_center.errors import ForbiddenError, NotFoundError, ValidationError
@@ -71,11 +72,76 @@ def _roots(
     return tuple(roots)
 
 
+def root_id_for(root: Path) -> str:
+    """Opaque stable identifier for one allowed file-center root.
+
+    URLs only carry this id plus a root-relative path, so absolute server
+    filesystem paths never appear in browser links.
+    """
+
+    resolved = root.expanduser().resolve()
+    digest = hashlib.sha256(str(resolved).encode("utf-8")).hexdigest()[:12]
+    return f"r_{digest}"
+
+
 def roots(config: Config, *, upload_roots: tuple[Path, ...] | None = None) -> list[dict[str, str]]:
     return [
-        {"name": root.name or str(root), "path": str(root)}
+        {
+            "id": root_id_for(root),
+            "name": root.name or str(root),
+            "path": str(root),
+        }
         for root in _roots(config, upload_roots=upload_roots)
     ]
+
+
+def artifact_url(action: str, root_id: str, relative: str = "") -> str:
+    """Build an in-app file-center URL from a root id + root-relative path."""
+
+    base = "/artifacts" if action == "browse" else f"/artifacts/{action}"
+    query = f"root={quote(root_id, safe='')}"
+    if relative:
+        query += f"&path={quote(relative, safe='/')}"
+    return f"{base}?{query}"
+
+
+def reference_for_path(
+    config: Config,
+    raw_path: str | Path,
+    *,
+    upload_roots: tuple[Path, ...] | None = None,
+) -> dict[str, str] | None:
+    """Resolve an absolute filesystem path to ``{root_id, relative, name}``."""
+
+    try:
+        resolved = Path(raw_path).expanduser().resolve(strict=False)
+    except OSError:
+        return None
+    candidates = _roots(config, upload_roots=upload_roots)
+    matches = [root for root in candidates if _within(resolved, root)]
+    if not matches:
+        return None
+    root = max(matches, key=lambda item: len(item.parts))
+    return {
+        "root_id": root_id_for(root),
+        "relative": _relative(root, resolved),
+        "name": root.name or str(root),
+    }
+
+
+def artifact_url_for_path(
+    config: Config,
+    raw_path: str | Path,
+    *,
+    action: str = "view",
+    upload_roots: tuple[Path, ...] | None = None,
+) -> str:
+    """Build a file-center URL for an absolute path, preferring relative refs."""
+
+    ref = reference_for_path(config, raw_path, upload_roots=upload_roots)
+    if ref is not None:
+        return artifact_url(action, ref["root_id"], ref["relative"])
+    return f"/artifacts/{action}?path={quote(str(raw_path))}"
 
 
 async def readable_roots(
@@ -97,21 +163,27 @@ async def readable_roots(
 
 
 def resolve_path(
-    config: Config, raw_path: str | None, *, upload_roots: tuple[Path, ...] | None = None
+    config: Config,
+    raw_path: str | None,
+    *,
+    root_id: str | None = None,
+    upload_roots: tuple[Path, ...] | None = None,
 ) -> tuple[Path, Path]:
-    """Resolve ``raw_path`` inside the allowed artifact/upload roots.
+    """Resolve a root-relative reference inside the allowed roots.
 
-    Public wrapper around the same containment check used by ``/artifacts``
-    (absolute path required, realpath must be inside an allowed root).
+    New callers pass ``root_id`` plus a relative ``raw_path``.  Legacy absolute
+    paths are still validated against the same realpath containment for old
+    links/report artifacts.
     """
 
-    return _select_root(config, raw_path, upload_roots=upload_roots)
+    return _select_root(config, raw_path, root_id=root_id, upload_roots=upload_roots)
 
 
 def read_artifact_bytes(
     config: Config,
     raw_path: str,
     *,
+    root_id: str | None = None,
     upload_roots: tuple[Path, ...] | None = None,
     suffixes: set[str] | frozenset[str] | tuple[str, ...] | None = None,
     max_bytes: int | None = None,
@@ -124,7 +196,7 @@ def read_artifact_bytes(
     over the configured size cap.  The original file is never modified.
     """
 
-    root, path = _select_root(config, raw_path, upload_roots=upload_roots)
+    root, path = _select_root(config, raw_path, root_id=root_id, upload_roots=upload_roots)
     if not path.exists():
         raise NotFoundError(f"文件不存在: {path}")
     if not path.is_file():
@@ -154,17 +226,20 @@ def read_artifact_bytes(
     if len(data) > limit:
         raise ValidationError(f"文件超过大小上限（{limit} 字节）", code="upload_too_large")
     parent = path.parent
-    parent_path = (
-        str(parent) if path != root and _within(parent.resolve(strict=False), root) else str(root)
+    parent_relative = (
+        _relative(root, parent.resolve(strict=False))
+        if path != root and _within(parent.resolve(strict=False), root)
+        else ""
     )
     upload_dirs = _resolved_upload_roots(config, upload_roots)
     is_upload = _is_upload_path(path, upload_dirs)
     return {
         "roots": roots(config, upload_roots=upload_roots),
+        "root_id": root_id_for(root),
         "root": str(root),
         "root_name": root.name or str(root),
         "path": str(path),
-        "parent": parent_path,
+        "parent": parent_relative,
         "relative": _relative(root, path),
         "name": path.name,
         "kind": "file",
@@ -198,18 +273,59 @@ def _is_upload_path(path: Path, upload_roots: tuple[Path, ...]) -> bool:
     return any(_within(path, root) for root in upload_roots)
 
 
+def _relative_ref(raw_path: str | None) -> str:
+    """Validate a root-relative file-center reference."""
+
+    text = str(raw_path or "")
+    if any(ord(char) < 32 for char in text) or "\x00" in text:
+        raise ValidationError("文件路径包含控制字符", code="invalid_artifact_path")
+    if "\\" in text:
+        raise ValidationError("文件路径不能包含反斜杠", code="invalid_artifact_path")
+    if text.startswith("/"):
+        raise ValidationError("文件中心路径必须是相对路径", code="invalid_artifact_path")
+    parts: list[str] = []
+    for part in text.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            raise ValidationError("文件路径不能包含上级目录", code="invalid_artifact_path")
+        if part.startswith("."):
+            raise ValidationError("不允许访问隐藏文件", code="invalid_artifact_path")
+        parts.append(part)
+    return "/".join(parts)
+
+
 def _select_root(
-    config: Config, raw_path: str | None, *, upload_roots: tuple[Path, ...] | None = None
+    config: Config,
+    raw_path: str | None,
+    *,
+    root_id: str | None = None,
+    upload_roots: tuple[Path, ...] | None = None,
 ) -> tuple[Path, Path]:
     candidates = _roots(config, upload_roots=upload_roots)
     if not candidates:
         raise ValidationError("未配置可用的文件目录", code="artifact_root_missing")
+    if root_id:
+        matches = [root for root in candidates if root_id_for(root) == root_id]
+        if not matches:
+            raise ForbiddenError("文件根目录不在允许的目录内", code="artifact_not_allowed")
+        root = matches[0]
+        relative = _relative_ref(raw_path)
+        try:
+            resolved = (root / relative).resolve(strict=False) if relative else root
+        except OSError as exc:
+            raise ForbiddenError(f"无法解析文件路径: {exc}", code="artifact_not_allowed") from exc
+        if not _within(resolved, root):
+            raise ForbiddenError("文件路径不在允许的目录内", code="artifact_not_allowed")
+        return root, resolved
     if not raw_path:
         root = candidates[0]
         return root, root
     path = Path(raw_path).expanduser()
     if not path.is_absolute():
-        raise ValidationError("文件中心路径必须是绝对路径", code="invalid_artifact_path")
+        raise ValidationError(
+            "文件中心路径必须使用 root 参数加相对路径", code="invalid_artifact_path"
+        )
     try:
         resolved = path.resolve(strict=False)
     except OSError as exc:
@@ -225,14 +341,16 @@ def list_directory(
     config: Config,
     raw_path: str | None = None,
     *,
+    root_id: str | None = None,
     upload_roots: tuple[Path, ...] | None = None,
 ) -> dict[str, Any]:
-    root, path = _select_root(config, raw_path, upload_roots=upload_roots)
+    root, path = _select_root(config, raw_path, root_id=root_id, upload_roots=upload_roots)
     if not path.exists():
         if raw_path:
             raise NotFoundError(f"目录不存在: {path}")
         return {
             "roots": roots(config, upload_roots=upload_roots),
+            "root_id": root_id_for(root),
             "root": str(root),
             "root_name": root.name or str(root),
             "path": str(path),
@@ -279,7 +397,9 @@ def list_directory(
             {
                 "name": item.name,
                 "path": str(item),
-                "parent": str(path),
+                "relative": _relative(root, resolved),
+                "root_id": root_id_for(root),
+                "parent": _relative(root, path),
                 "kind": kind,
                 "suffix": suffix,
                 "size": stat.st_size,
@@ -290,26 +410,31 @@ def list_directory(
         )
     entries.sort(key=lambda entry: (entry["kind"] != "directory", str(entry["name"]).casefold()))
     parent = path.parent
-    parent_path = (
-        str(parent) if path != root and _within(parent.resolve(strict=False), root) else None
-    )
+    parent_relative: str | None = None
+    if path != root and _within(parent.resolve(strict=False), root):
+        parent_relative = _relative(root, parent)
     return {
         "roots": roots(config, upload_roots=upload_roots),
+        "root_id": root_id_for(root),
         "root": str(root),
         "root_name": root.name or str(root),
         "path": str(path),
         "relative": _relative(root, path),
-        "parent": parent_path,
+        "parent": parent_relative,
         "entries": entries,
         "warnings": warnings,
     }
 
 
 def download_artifact(
-    config: Config, raw_path: str, *, upload_roots: tuple[Path, ...] | None = None
+    config: Config,
+    raw_path: str,
+    *,
+    root_id: str | None = None,
+    upload_roots: tuple[Path, ...] | None = None,
 ) -> dict[str, Any]:
     """Resolve a safe downloadable file (realpath-checked, size-capped)."""
-    _root, path = _select_root(config, raw_path, upload_roots=upload_roots)
+    _root, path = _select_root(config, raw_path, root_id=root_id, upload_roots=upload_roots)
     if not path.is_file():
         raise NotFoundError(f"文件不存在: {path}")
     suffix = path.suffix.lower()
@@ -342,18 +467,26 @@ def download_artifact(
 
 
 def content_hash(
-    config: Config, raw_path: str, *, upload_roots: tuple[Path, ...] | None = None
+    config: Config,
+    raw_path: str,
+    *,
+    root_id: str | None = None,
+    upload_roots: tuple[Path, ...] | None = None,
 ) -> str:
     """Return the sha256 content hash (document version) for an allowed file."""
 
-    info = read_artifact_bytes(config, raw_path, upload_roots=upload_roots)
+    info = read_artifact_bytes(config, raw_path, root_id=root_id, upload_roots=upload_roots)
     return str(info["version_hash"])
 
 
 def read_artifact(
-    config: Config, raw_path: str, *, upload_roots: tuple[Path, ...] | None = None
+    config: Config,
+    raw_path: str,
+    *,
+    root_id: str | None = None,
+    upload_roots: tuple[Path, ...] | None = None,
 ) -> dict[str, Any]:
-    root, path = _select_root(config, raw_path, upload_roots=upload_roots)
+    root, path = _select_root(config, raw_path, root_id=root_id, upload_roots=upload_roots)
     if not path.is_file():
         raise NotFoundError(f"文件不存在: {path}")
     suffix = path.suffix.lower()
@@ -381,17 +514,20 @@ def read_artifact(
         elif suffix == ".json" and not truncated:
             display_text = _pretty_json(text)
     parent = path.parent
-    parent_path = (
-        str(parent) if path != root and _within(parent.resolve(strict=False), root) else str(root)
+    parent_relative = (
+        _relative(root, parent.resolve(strict=False))
+        if path != root and _within(parent.resolve(strict=False), root)
+        else ""
     )
     upload_dirs = _resolved_upload_roots(config, upload_roots)
     is_upload = _is_upload_path(path, upload_dirs)
     return {
         "roots": roots(config, upload_roots=upload_roots),
+        "root_id": root_id_for(root),
         "root": str(root),
         "root_name": root.name or str(root),
         "path": str(path),
-        "parent": parent_path,
+        "parent": parent_relative,
         "relative": _relative(root, path),
         "name": path.name,
         "kind": "file",

@@ -830,12 +830,20 @@ def create_app(config: Config) -> FastAPI:
         return RedirectResponse(f"/uploads?uploaded={quote(str(item['name']))}", status_code=303)
 
     @app.get("/artifacts")
-    async def artifacts_page(request: Request, path: str | None = None) -> Response:
+    async def artifacts_page(
+        request: Request,
+        root: str | None = None,
+        path: str | None = None,
+    ) -> Response:
         state: AppState = request.app.state.tc
         actor = get_current_user(request)
         _owners, _legacy, upload_roots = await _upload_scope(state, actor)
         data = await asyncio.to_thread(
-            artifacts.list_directory, state.config, path, upload_roots=upload_roots
+            artifacts.list_directory,
+            state.config,
+            path,
+            root_id=root,
+            upload_roots=upload_roots,
         )
         for entry in data.get("entries") or []:
             entry["openers"] = _attach_openers(request, entry, kind=str(entry.get("kind") or ""))
@@ -844,12 +852,20 @@ def create_app(config: Config) -> FastAPI:
         )
 
     @app.get("/artifacts/view")
-    async def artifact_view_page(request: Request, path: str) -> Response:
+    async def artifact_view_page(
+        request: Request,
+        path: str,
+        root: str | None = None,
+    ) -> Response:
         state: AppState = request.app.state.tc
         actor = get_current_user(request)
         _owners, _legacy, upload_roots = await _upload_scope(state, actor)
         artifact = await asyncio.to_thread(
-            artifacts.read_artifact, state.config, path, upload_roots=upload_roots
+            artifacts.read_artifact,
+            state.config,
+            path,
+            root_id=root,
+            upload_roots=upload_roots,
         )
         openers = _attach_openers(request, artifact, kind="file")
         return templates.TemplateResponse(
@@ -859,12 +875,20 @@ def create_app(config: Config) -> FastAPI:
         )
 
     @app.get("/artifacts/download")
-    async def artifact_download_page(request: Request, path: str) -> Response:
+    async def artifact_download_page(
+        request: Request,
+        path: str,
+        root: str | None = None,
+    ) -> Response:
         state: AppState = request.app.state.tc
         actor = get_current_user(request)
         _owners, _legacy, upload_roots = await _upload_scope(state, actor)
         info = await asyncio.to_thread(
-            artifacts.download_artifact, state.config, path, upload_roots=upload_roots
+            artifacts.download_artifact,
+            state.config,
+            path,
+            root_id=root,
+            upload_roots=upload_roots,
         )
         return FileResponse(
             info["path"],
