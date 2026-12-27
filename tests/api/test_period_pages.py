@@ -614,8 +614,17 @@ async def test_summaries_period_dropdown_groups_statuses_and_switch(client, app)
     other = await client.get(f"/periods/summaries?owner_id={agent_id}")
     assert other.status_code == 200
     assert "2026-W51" not in other.text
-    assert "2026-W53" not in other.text
+    # The current ISO week is synthesized as a default "missing" option for every
+    # space (and its week number changes over time), so never assert the admin's
+    # arbitrary saved/skipped weeks by hardcoding the current week label. Assert
+    # on the full label including status instead, which cannot match the
+    # synthesized "尚未保存总结" current-week option.
+    assert "2026-W51 · 2026-12-14 ~ 2026-12-20 · 已有总结" not in other.text
+    assert "2026-W52 · 2026-12-21 ~ 2026-12-27 · 未确认草稿" not in other.text
+    assert "2026-W53 · 2026-12-28 ~ 2027-01-03 · 已跳过" not in other.text
+    assert "month|2026-12" not in other.text
     assert "已有总结" not in other.text
+    assert "已跳过" not in other.text
     other_crumbs = re.findall(
         r'<a class="crumb[^"]*"[^>]*data-summary-period-link[^>]*>', other.text
     )

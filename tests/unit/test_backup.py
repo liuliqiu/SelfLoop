@@ -26,7 +26,7 @@ from task_center.services import backup
 from task_center.services import schedules as schedules_service
 from task_center.services import scripts as scripts_service
 from task_center.services import tasks as tasks_service
-from task_center.storage.db import Database
+from task_center.storage.db import SCHEMA_VERSION, Database
 
 
 def _project(tmp_path: Path) -> tuple[Path, object]:
@@ -161,7 +161,7 @@ async def test_create_generates_verifiable_snapshot(project) -> None:
     assert result["size_bytes"] > 0
     assert result["duration_ms"] >= 0
     assert result["manifest"]["db_integrity"] == "ok"
-    assert result["schema_version"] == "12"
+    assert result["schema_version"] == SCHEMA_VERSION
     assert result["app_version"]
     assert result["removed"] == []
 
@@ -169,7 +169,7 @@ async def test_create_generates_verifiable_snapshot(project) -> None:
     assert manifest["format_version"] == 1
     assert manifest["created_at"].endswith("Z")
     assert manifest["app_version"]
-    assert manifest["schema_version"] == "12"
+    assert manifest["schema_version"] == SCHEMA_VERSION
     assert manifest["db_integrity"] == "ok"
     assert isinstance(manifest["warnings"], list) and manifest["warnings"]
     paths = {entry["path"]: entry for entry in manifest["files"]}
@@ -208,7 +208,7 @@ async def test_create_generates_verifiable_snapshot(project) -> None:
     listed = await backup.list_snapshots(config)
     assert [item["id"] for item in listed] == [result["snapshot_id"]]
     assert listed[0]["app_version"] == result["app_version"]
-    assert listed[0]["schema_version"] == "12"
+    assert listed[0]["schema_version"] == SCHEMA_VERSION
     assert listed[0]["size_bytes"] == result["size_bytes"]
     assert listed[0]["created_at"] == result["created_at"]
 
@@ -850,7 +850,7 @@ async def test_cli_backup_create_list_verify_restore_json(
     payload = json.loads(created.stdout)
     assert payload["ok"] is True
     snapshot_id = payload["snapshot_id"]
-    assert payload["schema_version"] == "12"
+    assert payload["schema_version"] == SCHEMA_VERSION
     assert payload["path"] == str(config.backup_dir / snapshot_id)
 
     listed = await asyncio.to_thread(runner.invoke, cli.app, ["backup", "list", "--json"])
