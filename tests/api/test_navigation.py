@@ -50,7 +50,7 @@ async def test_agent_pages_have_tabs_and_sidebar_active(client: httpx.AsyncClien
 
 
 async def test_file_center_pages_have_tabs_and_sidebar_active(client: httpx.AsyncClient) -> None:
-    checks = {"/artifacts": "files", "/uploads": "uploads"}
+    checks = {"/artifacts": "recent", "/uploads": "docs", "/artifacts?tab=browse": "browse"}
     for path, active in checks.items():
         page = await client.get(path)
         assert page.status_code == 200, path

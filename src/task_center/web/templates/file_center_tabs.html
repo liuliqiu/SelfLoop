@@ -1,7 +1,9 @@
-{% set file_center_active_tab = file_center_active_tab if file_center_active_tab is defined else ('uploads' if page == 'uploads' else 'files') %}
+{% set file_center_active_tab = file_center_active_tab if file_center_active_tab is defined else 'recent' %}
 <nav class="tabs file-center-tabs" aria-label="文件中心">
-  <a class="tab {{ 'active' if file_center_active_tab == 'files' else '' }}" data-file-tab="files"
-     href="/artifacts">文件</a>
-  <a class="tab {{ 'active' if file_center_active_tab == 'uploads' else '' }}" data-file-tab="uploads"
-     href="/uploads">上传</a>
+  <a class="tab {{ 'active' if file_center_active_tab == 'recent' else '' }}" data-file-tab="recent"
+     href="/artifacts">最近</a>
+  <a class="tab {{ 'active' if file_center_active_tab == 'docs' else '' }}" data-file-tab="docs"
+     href="/uploads">我的文档</a>
+  <a class="tab {{ 'active' if file_center_active_tab == 'browse' else '' }}" data-file-tab="browse"
+     href="/artifacts?tab=browse">文件浏览</a>
 </nav>

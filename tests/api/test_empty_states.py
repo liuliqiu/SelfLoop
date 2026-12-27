@@ -77,8 +77,8 @@ async def test_empty_states_have_title_message_and_actions_with_all_plugins(
                 "empty-state",
                 'href="/requests"',
             ),
-            "/uploads": ("还没有上传的文件", "empty-state", 'href="#upload-form"'),
-            "/artifacts": ("这个目录还没有可查看的文件", "empty-state", 'href="/uploads"'),
+            "/uploads": ("这个文件夹还是空的", "empty-state", 'href="#upload-dropzone"'),
+            "/artifacts": ("还没有最近文件", "empty-state", 'href="/uploads"'),
             "/visuals": ("还没有缓存的渲染文件", "empty-state", 'href="/visuals?sample=1"'),
             "/capture": ("收件箱为空", "empty-state", 'href="#cap-title"'),
             "/visuals/weekly": ("还没有可用的周数据", "empty-state"),
@@ -176,8 +176,8 @@ async def test_empty_states_without_plugins_still_usable(tmp_path: Path) -> None
             ("/agents", "还没有智能体"),
             ("/requests", "还没有发出请求"),
             ("/deliveries", "还没有收到副本"),
-            ("/uploads", "还没有上传的文件"),
-            ("/artifacts", "这个目录还没有可查看的文件"),
+            ("/uploads", "这个文件夹还是空的"),
+            ("/artifacts", "还没有最近文件"),
         ):
             page = await client.get(path)
             assert page.status_code == 200, path

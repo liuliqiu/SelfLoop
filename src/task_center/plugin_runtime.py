@@ -43,6 +43,13 @@ from typing import Any
 
 from task_center import jobs, material_sources, review_sections
 from task_center.config import Config, read_plugin_configs, read_plugin_state
+from task_center.file_sources import (
+    FileCenterContributionError,
+    FileCenterSection,
+    RegisteredFileSource,
+    normalize_file_center_section,
+    normalize_file_source,
+)
 from task_center.plugins import (
     ENTRY_POINT_GROUP,
     STATUS_DISABLED,
@@ -214,6 +221,16 @@ class PluginContext:
 
         self._runtime.register_artifact_opener(self.plugin_id, opener)
 
+    def register_file_source(self, source: Mapping[str, Any] | Any) -> None:
+        """Contribute a purpose-grouped file source to the file center (issue #39)."""
+
+        self._runtime.register_file_source(self.plugin_id, source)
+
+    def register_file_center_section(self, section: Mapping[str, Any] | Any) -> None:
+        """Contribute a structured section for a file-center surface (issue #39)."""
+
+        self._runtime.register_file_center_section(self.plugin_id, section)
+
     def subscribe_event(self, event: str, callback: Callable[[dict[str, Any]], Any]) -> Any:
         return self._runtime.subscribe_event(self.plugin_id, event, callback)
 
@@ -280,6 +297,8 @@ class PluginRuntime:
         self._api_routes: dict[str, list[Any]] = {}
         self._ui_slots: dict[str, list[dict[str, Any]]] = {}
         self._artifact_openers: list[ArtifactOpener] = []
+        self._file_sources: list[RegisteredFileSource] = []
+        self._file_center_sections: list[FileCenterSection] = []
         self._migrations: dict[str, list[MigrationDeclaration]] = {}
         self._tasks: set[asyncio.Task[Any]] = set()
 
@@ -1054,6 +1073,61 @@ class PluginRuntime:
             # rollback safety net by plugin id.
             self._artifact_openers.append(entry)
 
+    def register_file_source(self, plugin_id: str, source: Mapping[str, Any] | Any) -> None:
+        """Register one file source owned by ``plugin_id``."""
+
+        try:
+            normalized = normalize_file_source(source)
+        except FileCenterContributionError as exc:
+            raise PluginRegistrationError(str(exc)) from exc
+        if any(
+            item.plugin_id == plugin_id and item.source.id == normalized.id
+            for item in self._file_sources
+        ):
+            raise PluginRegistrationError(f"FileSource 重复注册: {normalized.id}")
+        entry = RegisteredFileSource(plugin_id=plugin_id, source=normalized)
+        self._file_sources.append(entry)
+
+        def _cleanup() -> None:
+            self._file_sources = [item for item in self._file_sources if item is not entry]
+
+        if plugin_id in self._loaded:
+            self._track_cleanup(plugin_id, _cleanup)
+
+    def register_file_center_section(
+        self, plugin_id: str, section: Mapping[str, Any] | Any
+    ) -> None:
+        """Register one structured file-center section owned by ``plugin_id``."""
+
+        try:
+            data = normalize_file_center_section(section)
+        except FileCenterContributionError as exc:
+            raise PluginRegistrationError(str(exc)) from exc
+        slot = str(data["slot"])
+        section_id = str(data["id"])
+        if any(
+            item.plugin_id == plugin_id and item.slot == slot and item.id == section_id
+            for item in self._file_center_sections
+        ):
+            raise PluginRegistrationError(f"FileCenterSection 重复注册: {slot}:{section_id}")
+        entry = FileCenterSection(
+            plugin_id=plugin_id,
+            slot=slot,
+            id=section_id,
+            title=str(data["title"]),
+            order=int(data["order"]),
+            provider=data["provider"],
+        )
+        self._file_center_sections.append(entry)
+
+        def _cleanup() -> None:
+            self._file_center_sections = [
+                item for item in self._file_center_sections if item is not entry
+            ]
+
+        if plugin_id in self._loaded:
+            self._track_cleanup(plugin_id, _cleanup)
+
     def subscribe_event(
         self, plugin_id: str, event: str, callback: Callable[[dict[str, Any]], Any]
     ) -> Any:
@@ -1162,6 +1236,10 @@ class PluginRuntime:
         self._artifact_openers = [
             item for item in self._artifact_openers if item.plugin_id != plugin_id
         ]
+        self._file_sources = [item for item in self._file_sources if item.plugin_id != plugin_id]
+        self._file_center_sections = [
+            item for item in self._file_center_sections if item.plugin_id != plugin_id
+        ]
         # Remove CLI commands owned by this plugin.
         for name in [
             name
@@ -1237,6 +1315,26 @@ class PluginRuntime:
 
         return [item for item in self._artifact_openers if item.plugin_id in self._loaded]
 
+    def file_sources(self) -> builtins.list[RegisteredFileSource]:
+        """File sources contributed by currently loaded plugins."""
+
+        return [
+            RegisteredFileSource(plugin_id=item.plugin_id, source=item.source)
+            for item in self._file_sources
+            if item.plugin_id in self._loaded
+        ]
+
+    def file_center_sections(self, slot: str = "recent") -> builtins.list[FileCenterSection]:
+        """Structured file-center sections for one slot (loaded plugins only)."""
+
+        entries = [
+            item
+            for item in self._file_center_sections
+            if item.plugin_id in self._loaded and item.slot == slot
+        ]
+        entries.sort(key=lambda item: (item.order, item.plugin_id, item.id))
+        return entries
+
     def artifact_opener_entries(
         self, artifact: Mapping[str, Any], *, kind: str = "file"
     ) -> builtins.list[dict[str, str]]:
@@ -1276,6 +1374,15 @@ class PluginRuntime:
             "ui_slots": {k: len(v) for k, v in self._ui_slots.items()},
             "artifact_openers": sorted(
                 f"{item.plugin_id}:{item.title}" for item in self.artifact_openers()
+            ),
+            "file_sources": sorted(
+                f"{item.plugin_id}:{item.source.id}" for item in self.file_sources()
+            ),
+            "file_center_sections": sorted(
+                f"{item.plugin_id}:{item.slot}:{item.id}"
+                for item in [
+                    *self.file_center_sections("recent"),
+                ]
             ),
         }
 

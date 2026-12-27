@@ -117,7 +117,35 @@ def register(self, ctx):
         {
             "title": "示例打开",
             "suffixes": [".md", ".txt"],
-            "url_builder": lambda artifact: f"/example-open?path={artifact['path']}",
+            "url_builder": lambda artifact: (
+                f"/example-open?root={artifact['root_id']}&path={artifact['relative']}"
+            ),
+        }
+    )
+    # 文件源与最近区块（issue #39）：插件把生成结果挂入文件中心，不改内核模板
+    ctx.register_file_source(
+        {
+            "id": "example",
+            "root": "var/example",  # 必须在 artifacts.roots 允许根内
+            "views": [
+                {
+                    "id": "output",
+                    "title": "示例结果",
+                    "group": "result",
+                    "base_path": "output",
+                    "include_in_recent": True,
+                    "show_in_quick": True,
+                }
+            ],
+        }
+    )
+    ctx.register_file_center_section(
+        {
+            "slot": "recent",
+            "id": "example.latest",
+            "title": "最新示例",
+            "order": 50,
+            "provider": lambda context: {"title": "最新示例", "entries": []},
         }
     )
     ctx.subscribe_event("request.created", callback)  # 卸载自动取消订阅
@@ -149,7 +177,9 @@ AI 工具（`register_ai_tool`）与助手（issue #26）：
   - `plugin_id` 由运行时注入并记录所有权，插件不能伪造；`unload`/禁用/卸载时随其它贡献点自动撤销（`runtime.artifact_openers()` / `artifact_opener_entries(artifact, kind=...)` 只返回已加载插件的 opener；`contributions()["artifact_openers"]` 显示 `plugin_id:title`）。
   - 文件中心渲染规则：`/artifacts` 仅对普通文件（`kind == "file"`）且后缀匹配时渲染 opener 按钮（`data-artifact-opener="<plugin_id>"`）；目录与非匹配后缀不显示；`/artifacts/view` 详情页渲染匹配 opener。内核模板只遍历通用 opener 列表，不写死 `reader`/`/reader`；原有上传、列表、预览、下载入口不变。
   - 访问范围复用：opener 只生成入口 URL，插件路由必须复用内核 `services.artifacts.readable_roots(database, config, actor)` 与 `read_artifact_bytes(config, raw_path, upload_roots=...)` 做与 `/artifacts` 相同的 owner/realpath/后缀/大小检查，不得直接信任查询参数中的任意文件系统路径。
-- 卸载/禁用：调用 `unload()`/`shutdown()`，撤销 job handler、review provider、CLI 命令、API 路由、UI slot、artifact opener、事件订阅，并更新运行态记录。
+- **通用文件源 `file_source` SPI（文件中心，issue #39）**：`ctx.register_file_source({"id", "root", "views"})` 为文件中心贡献按用途分组的文件源（物理文件源；`root` 必须在 `artifacts.roots` 允许根内）。`views` 每项含 `id`/`title`/`description`/`group`（`result|document|custom|raw`）/`base_path`（根内相对子目录）/`include_in_recent`/`show_in_quick`/`order`。内核据此生成「文件浏览」左侧导航、最近页快捷入口与最近文件聚合；URL 仍使用 `root_id + relative`。同一物理 root 被插件视图覆盖时隐藏通用平铺入口；禁用/卸载撤销贡献，磁盘文件保留；跨插件重复或非法声明抛 `PluginRegistrationError` 并隔离。`runtime.file_sources()` 只返回已加载插件贡献，`contributions()["file_sources"]` 输出摘要。
+- **通用文件中心区块 `file_center_section` SPI（issue #39）**：`ctx.register_file_center_section({"slot": "recent", "id", "title", "order", "provider"})` 为「最近」页贡献结构化区块。provider 可同步/异步，接收含 `config`/`database`/`actor`/`owner_ids`/`upload_roots` 的上下文，返回 `title`/`subtitle`/`badges`/`warning`/`entries`/`actions`；条目/动作使用 `artifact_path` 由内核转为相对链接（越界忽略并记录 warning），或站内 `href`；不返回原始 HTML。provider 失败只跳过该区块；`runtime.file_center_sections(slot)` 仅返回已加载插件贡献，`contributions()["file_center_sections"]` 输出摘要。内核模板不含 `radar` 等具体插件判断（radar 插件已迁移为文件源 + 最近区块）。
+- 卸载/禁用：调用 `unload()`/`shutdown()`，撤销 job handler、review provider、CLI 命令、API 路由、UI slot、artifact opener、文件源、最近区块、事件订阅，并更新运行态记录。
 
 ## 5. 事件总线
 
@@ -369,6 +399,6 @@ class Plugin:
 
 - 当前三方分类：内核（SPI/运行时/调度/DB/AI Gateway/审计等）；core 仓库随附的一方通用插件（`automation` / `review` / `capture` / `assistant`，默认禁用、由管理员显式启用；`assistant` 的只读工具循环会消费插件贡献的 `permission=read` AI 工具）；个人/集成插件（`garmin` / `health-review` / `visuals` / `weekly-visuals` / `radar` / `link-proxy` / `reader`，可启用/禁用/卸载，不影响核心启动）。不存在尚未迁出的个人运行时模块（`scripts/` 下的外部抓取工具仍可独立运行，不由服务核心导入）；
 - 不提供 Web 插件安装/上传，不宣称沙箱或权限隔离；插件间协作通过清单 `provides`/`consumes`/`conflicts_with` 声明、事件与公开服务（`consumes` 仅展示/诊断，缺失不阻止加载；硬依赖用 `requires`；owner 表与让位规则见 [ADR-008](adr/ADR-008-plugin-ownership-and-dependencies.md)）；
-- 文件中心（内核，非插件）：侧边栏单一「文件中心」入口（`/artifacts` 文件 Tab + `/uploads` 上传 Tab），上传支持文档格式 `.md/.markdown/.txt/.docx/.xlsx/.pptx/.pdf/.csv/.json/.html/.htm/.xml`（Markdown 渲染，其他文本只读预览，二进制仅保存/下载）；内核只提供通用 `artifact_opener` SPI，PDF/Markdown/HTML 的「阅读」入口由可选的 `reader` 插件贡献（默认禁用，启用后文件中心列表/详情对 `.pdf/.md/.markdown/.html/.htm` 显示「阅读」，禁用/卸载即消失，内核模板不含 `reader` 专用判断）；
+- 文件中心（内核，非插件）：侧边栏单一「文件中心」入口，内部为「最近」（`/artifacts`）/「我的文档」（`/uploads`，支持文件夹、上传、重命名、移动、删除）/「文件浏览」（`/artifacts?tab=browse` 或 `root`+`path`）三个 Tab；上传支持文档格式 `.md/.markdown/.txt/.docx/.xlsx/.pptx/.pdf/.csv/.json/.html/.htm/.xml`（Markdown 渲染，其他文本只读预览，二进制仅保存/下载）。内核贡献通用 `artifact_opener`、`file_source`、`file_center_section` SPI：PDF/Markdown/HTML 的「阅读」入口由可选的 `reader` 插件通过 opener 贡献；雷达插件的「报告结果/抓取正文/报告输入/原始数据」与「最新结果」区块通过文件源/最近区块贡献（默认禁用，禁用/卸载即消失，文件保留；内核模板不含 `reader`/`radar` 专用判断）；
 - `async register` 仅 best-effort 调度，推荐同步注册；复杂初始化应在首次使用或事件回调中完成；
 - 发现/加载失败只禁用并记录，在 `doctor` 提示。

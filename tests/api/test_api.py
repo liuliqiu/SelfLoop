@@ -1162,12 +1162,14 @@ async def test_file_center_tabs_and_document_uploads(client: httpx.AsyncClient, 
     artifacts_page = await client.get("/artifacts")
     assert artifacts_page.status_code == 200
     assert "文件中心" in artifacts_page.text
-    assert 'class="tab active" data-file-tab="files"' in artifacts_page.text
-    assert 'data-file-tab="uploads"' in artifacts_page.text
+    assert 'class="tab active" data-file-tab="recent"' in artifacts_page.text
+    assert 'data-file-tab="docs"' in artifacts_page.text
+    assert 'data-file-tab="browse"' in artifacts_page.text
     uploads_page = await client.get("/uploads")
     assert uploads_page.status_code == 200
-    assert 'class="tab active" data-file-tab="uploads"' in uploads_page.text
-    assert 'data-file-tab="files"' in uploads_page.text
+    assert 'class="tab active" data-file-tab="docs"' in uploads_page.text
+    assert 'data-file-tab="recent"' in uploads_page.text
+    assert 'data-file-tab="browse"' in uploads_page.text
     # Sidebar only has one 文件中心 entry; no separate 上传 Markdown or 结果文件.
     for html in (artifacts_page.text, uploads_page.text):
         sidebar = html.split('id="app-sidebar"')[1].split("</aside>")[0]

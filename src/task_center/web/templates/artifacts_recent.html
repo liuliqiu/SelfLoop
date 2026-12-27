@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+{% block title %}文件中心 · SelfLoop{% endblock %}
+{% block heading %}文件中心{% endblock %}
+{% block actions %}
+  <a class="btn ghost" href="/artifacts?tab=browse">文件浏览</a>
+  <a class="btn primary" href="/uploads">上传文档</a>
+{% endblock %}
+{% block content %}
+{% include "file_center_tabs.html" %}
+{% for warning in overview.warnings %}
+<div class="alert warn">{{ warning }}</div>
+{% endfor %}
+
+{% for section in overview.sections %}
+<section class="panel fc-section" data-file-center-section="{{ section.id }}">
+  <div class="panel-head">
+    <div>
+      <h2>{{ section.title }}</h2>
+      {% if section.subtitle %}<p class="panel-sub">{{ section.subtitle }}</p>{% endif %}
+      {% if section.badges %}
+      <div class="fc-badges">
+        {% for badge in section.badges %}<span class="badge status-running">{{ badge }}</span>{% endfor %}
+      </div>
+      {% endif %}
+    </div>
+    {% if section.actions %}
+    <div class="top-actions">
+      {% for action in section.actions %}
+      <a class="btn small ghost" href="{{ action.href }}">{{ action.title }}</a>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+  {% if section.warning %}
+  <div class="alert warn">{{ section.warning }}</div>
+  {% endif %}
+  {% if section.entries %}
+  <div class="fc-card-grid">
+    {% for entry in section.entries %}
+    <article class="fc-card">
+      <h3>
+        {% if entry.href %}<a href="{{ entry.href }}">{{ entry.title }}</a>{% else %}{{ entry.title }}{% endif %}
+      </h3>
+      {% if entry.summary %}<p class="muted small">{{ entry.summary }}</p>{% endif %}
+      {% if entry.meta %}<p class="muted small">{{ entry.meta }}</p>{% endif %}
+      <div class="fc-card-foot">
+        {% if entry.size_text %}<span>{{ entry.size_text }}</span>
+        {% elif entry.size is not none %}<span>{{ entry.size|bytes }}</span>{% endif %}
+        {% if entry.mtime %}<span>{{ entry.mtime|local }}</span>{% endif %}
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+{% endfor %}
+
+<div class="fc-recent-layout">
+  <section class="panel">
+    <div class="panel-head">
+      <h2>最近更新</h2>
+      <a class="small" href="/artifacts?tab=browse">浏览全部文件</a>
+    </div>
+    <p class="panel-sub">聚合当前空间上传的文档和标记为最近的文件源，原始采集数据不计入这里。</p>
+    {% if overview.recent_files %}
+    <div class="fc-file-rows">
+      {% for item in overview.recent_files %}
+      <div class="fc-file-row">
+        <span class="fc-file-icon {{ 'md' if item.is_markdown else 'doc' }}">{{ item.suffix or 'FILE' }}</span>
+        <div class="fc-file-main">
+          <div class="fc-file-title">
+            {% if item.href %}<a href="{{ item.href }}">{{ item.title }}</a>{% else %}{{ item.title }}{% endif %}
+          </div>
+          <div class="fc-file-path muted small">{{ item.source_label }}{% if item.display_path %} · {{ item.display_path }}{% endif %}</div>
+        </div>
+        <div class="fc-file-time muted small">{{ item.mtime|local }}</div>
+        {% if item.openers %}
+        <div class="fc-file-openers">
+          {% for opener in item.openers %}
+          <a class="btn small ghost" href="{{ opener.href }}" data-artifact-opener="{{ opener.plugin_id }}">{{ opener.title }}</a>
+          {% endfor %}
+        </div>
+        {% endif %}
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    {% from "empty_state.html" import empty_state %}
+    {{ empty_state('还没有最近文件', '可以在「我的文档」上传文档，或启用提供文件源的插件。', '/uploads', '上传文档', '/artifacts?tab=browse', '文件浏览') }}
+    {% endif %}
+  </section>
+
+  <aside class="panel">
+    <div class="panel-head"><h2>快捷入口</h2></div>
+    <div class="fc-quick-list">
+      <a class="fc-quick-card" href="/uploads">
+        <span class="fc-quick-icon">DOC</span>
+        <span class="fc-quick-main">
+          <span class="fc-quick-title">我的文档 <span class="badge status-muted">{{ overview.docs_count }}</span></span>
+          <span class="fc-quick-desc">个人上传与空间材料</span>
+        </span>
+        <span class="muted">›</span>
+      </a>
+      {% for card in overview.quick_cards %}
+      <a class="fc-quick-card" href="{{ card.href }}">
+        <span class="fc-quick-icon {{ card.group }}">{{ card.group[:4] }}</span>
+        <span class="fc-quick-main">
+          <span class="fc-quick-title">{{ card.title }} <span class="badge status-muted">{{ card.count }}</span></span>
+          <span class="fc-quick-desc">{{ card.description }}</span>
+        </span>
+        <span class="muted">›</span>
+      </a>
+      {% endfor %}
+    </div>
+    <div class="alert">
+      所有链接使用不透明 root id + 相对路径，不暴露服务器绝对路径。
+    </div>
+  </aside>
+</div>
+{% endblock %}

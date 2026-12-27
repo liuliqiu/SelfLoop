@@ -254,6 +254,51 @@ class Plugin:
 - 文件中心 `/artifacts` 只对普通文件（目录不显示）且后缀匹配时渲染按钮；`/artifacts/view` 详情页同样渲染；原有上传/列表/预览/下载不变。
 - opener 只负责生成入口 URL；插件路由必须复用内核文件中心访问范围（`task_center.services.artifacts.readable_roots` + `read_artifact_bytes`，与 `/artifacts` 相同的 owner/realpath/后缀/大小检查），不能直接接受任意文件系统路径。
 - 参考实现：`plugins/reader/plugin.py`（`/reader?path=...`，无 `nav` slot）与测试 `tests/unit/test_artifact_openers.py`、`tests/api/test_reader_plugin.py`。
+- issue #39 扩展：文件中心最近/文档/浏览/预览均渲染 opener 按钮；artifact 映射包含 `root_id`/`relative`/`name`/`suffix`/`source_id`/`group` 等字段（不要输出绝对 `path`）。
+
+### 2.7.1 文件源（`file_source`）与最近区块（`file_center_section`）
+
+如果插件生成了一类结果文件，想自动出现在文件中心（而不是改内核模板），注册一个物理文件源；需要最近页卡片时再注册结构化区块：
+
+```python
+class Plugin:
+    def register(self, ctx):
+        ctx.register_file_source(
+            {
+                "id": "my-plugin",
+                "root": "var/my-plugin",  # 必须在 artifacts.roots 中配置
+                "views": [
+                    {
+                        "id": "output",
+                        "title": "我的结果",
+                        "description": "生成的报告与导出",
+                        "group": "result",  # result | document | custom | raw
+                        "base_path": "output",  # root 内的相对子目录
+                        "include_in_recent": True,
+                        "show_in_quick": True,
+                        "order": 40,
+                    }
+                ],
+            }
+        )
+        ctx.register_file_center_section(
+            {
+                "slot": "recent",
+                "id": "my-plugin.latest",
+                "title": "最新结果",
+                "order": 40,
+                "provider": latest_section_provider,  # (context) -> dict | awaitable
+            }
+        )
+```
+
+契约与边界：
+
+- `root` 只允许引用 `artifacts.roots` 允许根，不能借文件源越出安全边界；内核统一生成 `root_id + relative` URL，浏览器不出现绝对路径。
+- `views` 按 `group` 分组渲染：`result` 结果、`document` 文档、`custom` 其他、`raw` 高级（默认不进入最近更新）；`show_in_quick` 决定快捷入口，`include_in_recent` 决定最近文件聚合。同一 root 被插件视图覆盖时隐藏通用平铺入口。
+- `file_center_section` provider 返回结构化数据（`title`/`subtitle`/`badges`/`warning`/`entries`/`actions`），条目的 `artifact_path` 由内核转相对链接，越界引用被忽略并记录 warning；provider 可同步或异步，抛错只跳过本区块。不要返回原始 HTML。
+- 禁用/卸载后文件源与区块自动消失，磁盘文件保留，插件专属路由 404；运行时接口 `runtime.file_sources()` / `runtime.file_center_sections("recent")` 只返回已加载插件贡献。
+- 参考实现：`plugins/radar/plugin.py`（注册 `radar` 文件源与 `radar.latest` 最近区块，保留 `/results` 兼容）与测试 `tests/unit/test_file_center_plugins.py`、`tests/api/test_file_center_redesign.py`。
 
 **插件自管表幂等初始化提示**：`ctx.register_migration(version, note)` / `ctx.migrations.register(...)` 只登记版本号到 `plugin_migrations`，**不执行建表 SQL**。如果插件需要自己的表（如 `reader` 的 `reader_documents`/`reader_blocks`/`reader_notes`/`reader_messages`），请在首次使用（或路由处理）时自行执行幂等 DDL（`CREATE TABLE IF NOT EXISTS` / `CREATE INDEX IF NOT EXISTS`），并可使用一个进程内/模块级标记避免重复执行；不要修改内核 `SCHEMA_VERSION`，也不要假设 `plugin_migrations` 会帮你建表。禁用/卸载时保留插件表与数据（原文件不删除、笔记可重新启用后读取）。
 
@@ -288,6 +333,8 @@ ctx.register_api_router(my_settings_router)
 | `register_cli_command(name, callback, help="")` | CLI 入口（`self-loop <name>`，别名 `task-center`） | 接受普通可调用对象或 `typer.Typer` 子命令组；`name` 只能字母数字/`-`/`_`；重名冲突跳过；禁用/卸载后命令消失；CLI 运行时惰性加载启用插件 | `tests/unit/test_plugin_runtime.py`、`tests/unit/test_review_plugins.py`、`tests/unit/test_personal_plugins.py`、`tests/unit/test_ai_api.py`（`ai` CLI 与贡献） |
 | `register_ui_slot(slot, entry)` | 导航 / 设置 Tab / 其他查询型 slot | `"nav"` 条目渲染到 `base.html` 侧边栏（admin 才能看到「设置」入口；非 admin 不可见）；`"settings_section"` 条目作为设置 Tab（`widget: "tab"`）；同 slot 同 `title+href` 冲突跳过；禁用/卸载撤销；其他 slot 可通过 `runtime.ui_slot_entries(slot)` 查询 | `tests/unit/test_plugin_runtime.py`、`tests/api/test_navigation.py`、`tests/api/test_settings_pages.py`、`tests/api/test_settings_plugins.py` |
 | `register_artifact_opener(opener)` | 文件中心列表/详情页的单文件操作入口 | `opener` 含 `title`/`suffixes`/`url_builder`，`plugin_id` 由运行时注入；仅普通文件且后缀匹配时渲染；URL 必须站内 `/` 开头（`//`、`\`、控制字符拒绝）；禁用/卸载撤销；插件路由复用 `services.artifacts` 访问检查；示例见 §2.7 与 `plugins/reader/plugin.py` | `tests/unit/test_artifact_openers.py`、`tests/api/test_reader_plugin.py` |
+| `register_file_source(source)` | 文件中心「文件浏览」左侧数据源、快捷入口与最近更新 | `source` 含 `id`/`root`/`views`；`root` 必须在 `artifacts.roots` 允许根内；view 含 `id`/`title`/`group`/`base_path`/`include_in_recent`/`show_in_quick`/`order`；禁用/卸载撤销；示例见 §2.7.1 与 `plugins/radar/plugin.py` | `tests/unit/test_file_center_plugins.py`、`tests/api/test_file_center_redesign.py` |
+| `register_file_center_section(section)` | 文件中心「最近」页结构化区块 | `slot`（当前 `recent`）、`id`/`title`/`order`/`provider`；provider 返回结构化 view model，条目 `artifact_path` 由内核转相对链接；失败只跳过本区块；禁用/卸载撤销；示例见 §2.7.1 与 `plugins/radar/plugin.py` | `tests/unit/test_file_center_plugins.py`、`tests/api/test_file_center_redesign.py` |
 | `register_ai_tool(tool)` | AI Gateway 工具调用（§5）与助手只读白名单 | 接受 `ToolDefinition`、映射或带属性的对象；写入 `ToolRegistry`（带 `permission`/`requires_confirmation`/来源 `plugin:<id>`）；写工具默认需确认；重名冲突记录并跳过；禁用/卸载撤销。**助手的 `_allowed_read_tools` 包含内核只读工具 + 当前已加载插件贡献且 `permission=read` 的工具**（写工具即使来自插件也不会进入直接执行白名单）；插件只读工具调用使用当前 actor/owner context、回合超时预算与逐工具 `ai_tool_invocations` 审计（`source` 记录为模型触发来源）；工具 handler 可声明 `_context` 参数接收 `db`/`actor`/`owner_id`/`config` | `tests/api/test_ai_api.py`（`test_plugin_can_contribute_ai_tool_and_prompt`、`test_plugin_ai_tool_conflict_is_isolated`）、`tests/unit/test_assistant_reads.py`（`test_plugin_read_tool_allowed_and_write_tool_rejected`）、`tests/unit/test_tool_registry.py`、`tests/unit/test_ai_gateway.py` |
 | `register_prompt(prompt)` | AI Gateway 提示词（§5） | 接受 `PromptTemplate` 或映射（`id`/`version`/`system`/`user`/`description`/`response_schema`）；同 `id@version` 冲突跳过；禁用/卸载撤销；版本化查询用 `PromptRegistry` | `tests/api/test_ai_api.py`、`tests/unit/test_prompt_registry.py`、`tests/unit/test_ai_gateway.py` |
 | `subscribe_event(event, callback)` / `emit_event(event, payload)` | 请求/投递/插件生命周期联动 | 订阅自动归属插件，卸载自动取消；同步回调直接执行，async 回调有事件循环时 `create_task`、否则 `asyncio.run`；回调异常被捕获并记录在 `EventBus.errors()`，不影响其他订阅者。内核实际发出：`plugin.loaded`、`plugin.unloaded`、`request.created`、`request.status_changed`、`request.delivered`、`delivery.created` | `tests/unit/test_plugin_runtime.py`（事件隔离/取消/requests 事件）、`tests/unit/test_delivery.py`、`plugins/example/plugin.py` |
@@ -363,7 +410,7 @@ class Plugin:
 - [ ] 页面/路由遵守登录、owner 隔离、CSRF；设置相关页面/路由自行 admin 校验（非 admin 403）。
 - [ ] 插件自己声明的配置没有自动注入 schema `default` 到 `ctx.config`——读取时自行兜底；`config_schema` 类型/`options`/`default` 与读取逻辑一致。
 - [ ] `settings_section` 条目同时注册对应路由；禁用后路由 404 且 Tab 消失（用热启停验证）。
-- [ ] 贡献文件中心入口优先用 `ctx.register_artifact_opener`（不要改内核模板/写死插件 id）；opener 路由复用 `services.artifacts` 访问范围检查，不信任任意 `path`；需要自管表时在首次使用处幂等 `CREATE TABLE IF NOT EXISTS`（`register_migration` 只登记版本不建表）；禁用/卸载不删除用户文件与数据。
+- [ ] 贡献文件中心入口优先用 `ctx.register_artifact_opener`（不要改内核模板/写死插件 id）；文件结果优先用 `ctx.register_file_source`，最近页卡片用 `ctx.register_file_center_section`；opener 路由复用 `services.artifacts` 访问范围检查，不信任任意 `path`；需要自管表时在首次使用处幂等 `CREATE TABLE IF NOT EXISTS`（`register_migration` 只登记版本不建表）；禁用/卸载不删除用户文件与数据。
 - [ ] 订阅事件回调吞掉/记录自身异常（运行时也会隔离），卸载时 `unload()` 清理自有资源（贡献点自动撤销）。
 - [ ] 测试覆盖：启用、禁用/卸载后降级、失败隔离、配置/迁移/事件（对照 §1/§3 的测试文件）。
 - [ ] 跑全量校验：`uv run pytest -q`、`uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy src scripts`；不在仓库留下临时文件/真实个人数据/密钥。

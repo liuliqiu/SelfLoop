@@ -10,15 +10,16 @@ from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from time import monotonic
-from typing import Annotated, Any, cast
+from typing import Any, cast
 from urllib.parse import quote, urlsplit
 
-from fastapi import FastAPI, File, Request, UploadFile
+from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import select
 from starlette.datastructures import Headers
+from starlette.datastructures import UploadFile as StarletteUploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartParser
 
@@ -40,7 +41,7 @@ from task_center.api.settings_nav import create_router as create_settings_nav_ro
 from task_center.api.state import AppState, uptime
 from task_center.api.welcome import create_router as create_welcome_router
 from task_center.config import Config
-from task_center.errors import AppError, ForbiddenError, NotFoundError
+from task_center.errors import AppError, ForbiddenError, NotFoundError, ValidationError
 from task_center.executor.manager import ExecutorManager
 from task_center.plugin_runtime import (
     PluginActionError,
@@ -54,6 +55,7 @@ from task_center.services import (
     artifacts,
     auth,
     delivery,
+    file_center,
     uploads,
 )
 from task_center.services import (
@@ -794,61 +796,329 @@ def create_app(config: Config) -> FastAPI:
             status_code=303,
         )
 
-    @app.get("/uploads")
-    async def uploads_page(request: Request, uploaded: str | None = None) -> Response:
+    async def _render_docs(
+        request: Request,
+        *,
+        path: str = "",
+        query: str = "",
+        uploaded: str | None = None,
+        notice: str | None = None,
+        page: str = "uploads",
+    ) -> Response:
         state: AppState = request.app.state.tc
         actor = get_current_user(request)
-        owners, legacy_admin, _paths = await _upload_scope(state, actor)
-        items = await asyncio.to_thread(
-            uploads.list_uploads,
+        _owners, legacy_admin, _paths = await _upload_scope(state, actor)
+        data = await asyncio.to_thread(
+            uploads.list_entries,
             state.config,
-            owner_ids=owners,
+            relative=path,
+            owner_id=actor.id,
+            legacy_admin_id=legacy_admin,
+            query=query,
+        )
+        folders = await asyncio.to_thread(
+            uploads.list_folders,
+            state.config,
+            owner_id=actor.id,
             legacy_admin_id=legacy_admin,
         )
+        crumbs: list[dict[str, str]] = [{"title": "我的文档", "href": "/uploads"}]
+        accumulated = ""
+        for part in [chunk for chunk in str(data.get("relative") or "").split("/") if chunk]:
+            accumulated = f"{accumulated}/{part}" if accumulated else part
+            crumbs.append(
+                {
+                    "title": part,
+                    "href": f"/uploads?path={quote(accumulated, safe='/')}",
+                }
+            )
+        parent_href: str | None = None
+        if data.get("parent") is not None:
+            parent = str(data.get("parent") or "")
+            parent_href = f"/uploads?path={quote(parent, safe='/')}" if parent else "/uploads"
+        for entry in data.get("entries") or []:
+            entry["openers"] = _attach_openers(request, entry, kind=str(entry.get("kind") or ""))
         return templates.TemplateResponse(
             request,
             "uploads.html",
-            _context(request, "uploads", items=items, uploaded=uploaded),
+            _context(
+                request,
+                page,
+                data=data,
+                folders=folders,
+                crumbs=crumbs,
+                parent_href=parent_href,
+                uploaded=uploaded,
+                notice=notice,
+                query=query,
+                file_center_active_tab="docs",
+            ),
+        )
+
+    async def _save_upload_form(
+        request: Request, *, state: AppState, actor: Any, legacy_admin_id: str, relative_dir: str
+    ) -> list[dict[str, Any]]:
+        form = await request.form()
+        raw_items: list[Any] = []
+        for key in ("file", "files"):
+            raw_items.extend(form.getlist(key))
+        uploads_in = [item for item in raw_items if isinstance(item, StarletteUploadFile)]
+        if not uploads_in:
+            raise ValidationError("请选择要上传的文件", code="invalid_upload")
+        saved: list[dict[str, Any]] = []
+        for upload in uploads_in:
+            filename = upload.filename or ""
+            data = await upload.read(state.config.artifact_upload_max_bytes + 1)
+            await upload.close()
+            item = await asyncio.to_thread(
+                uploads.save_markdown,
+                state.config,
+                filename=filename,
+                data=data,
+                owner_id=actor.id,
+                legacy_admin_id=legacy_admin_id,
+                relative_dir=relative_dir,
+            )
+            saved.append(item)
+        return saved
+
+    def _public_upload_item(item: dict[str, Any]) -> dict[str, Any]:
+        return {
+            key: item.get(key)
+            for key in (
+                "name",
+                "title",
+                "relative",
+                "root_id",
+                "view_href",
+                "download_href",
+                "size",
+                "mtime",
+                "suffix",
+                "is_markdown",
+                "is_upload",
+            )
+        }
+
+    @app.get("/uploads")
+    async def uploads_page(
+        request: Request,
+        uploaded: str | None = None,
+        path: str = "",
+        q: str = "",
+        notice: str | None = None,
+    ) -> Response:
+        return await _render_docs(
+            request, path=path, query=q, uploaded=uploaded, notice=notice, page="uploads"
         )
 
     @app.post("/uploads")
-    async def upload_markdown(request: Request, file: Annotated[UploadFile, File()]) -> Response:
+    async def upload_markdown(request: Request) -> Response:
         state: AppState = request.app.state.tc
         actor = get_current_user(request)
         admin = await access.ensure_default_admin(state.database)
-        data = await file.read(state.config.artifact_upload_max_bytes + 1)
-        filename = file.filename or ""
-        await file.close()
-        item = await asyncio.to_thread(
-            uploads.save_markdown,
+        form = await request.form()
+        path_value = _form_text(form, "path")
+        # Re-parse upload fields from the same cached form via Starlette.
+        # (``request.form()`` already parsed both fields and files.)
+        raw_items: list[Any] = []
+        for key in ("file", "files"):
+            raw_items.extend(form.getlist(key))
+        uploads_in = [item for item in raw_items if isinstance(item, StarletteUploadFile)]
+        if not uploads_in:
+            raise ValidationError("请选择要上传的文件", code="invalid_upload")
+        saved: list[dict[str, Any]] = []
+        for upload in uploads_in:
+            filename = upload.filename or ""
+            data = await upload.read(state.config.artifact_upload_max_bytes + 1)
+            await upload.close()
+            item = await asyncio.to_thread(
+                uploads.save_markdown,
+                state.config,
+                filename=filename,
+                data=data,
+                owner_id=actor.id,
+                legacy_admin_id=admin.id,
+                relative_dir=path_value,
+            )
+            saved.append(item)
+        last_name = quote(str(saved[-1]["name"]))
+        location = f"/uploads?uploaded={last_name}"
+        if path_value:
+            location += f"&path={quote(path_value, safe='/')}"
+        return RedirectResponse(location, status_code=303)
+
+    @app.post("/api/v1/uploads")
+    async def api_upload_files(request: Request) -> Response:
+        state: AppState = request.app.state.tc
+        actor = get_current_user(request)
+        admin = await access.ensure_default_admin(state.database)
+        form = await request.form()
+        path_value = _form_text(form, "path")
+        saved = await _save_upload_form(
+            request,
+            state=state,
+            actor=actor,
+            legacy_admin_id=admin.id,
+            relative_dir=path_value,
+        )
+        return JSONResponse({"items": [_public_upload_item(item) for item in saved]})
+
+    @app.post("/uploads/folders")
+    async def uploads_create_folder(request: Request) -> Response:
+        state: AppState = request.app.state.tc
+        actor = get_current_user(request)
+        admin = await access.ensure_default_admin(state.database)
+        form = await request.form()
+        path_value = _form_text(form, "path")
+        name = _form_text(form, "name")
+        await asyncio.to_thread(
+            uploads.create_folder,
             state.config,
-            filename=filename,
-            data=data,
+            relative_dir=path_value,
+            name=name,
             owner_id=actor.id,
             legacy_admin_id=admin.id,
         )
-        return RedirectResponse(f"/uploads?uploaded={quote(str(item['name']))}", status_code=303)
+        location = f"/uploads?path={quote(path_value, safe='/')}&notice={quote('已创建文件夹')}"
+        return RedirectResponse(location, status_code=303)
+
+    @app.post("/uploads/rename")
+    async def uploads_rename_entry(request: Request) -> Response:
+        state: AppState = request.app.state.tc
+        actor = get_current_user(request)
+        admin = await access.ensure_default_admin(state.database)
+        form = await request.form()
+        relative = _form_text(form, "relative")
+        new_name = _form_text(form, "name")
+        await asyncio.to_thread(
+            uploads.rename_entry,
+            state.config,
+            relative=relative,
+            new_name=new_name,
+            owner_id=actor.id,
+            legacy_admin_id=admin.id,
+        )
+        parent = "/".join(relative.split("/")[:-1])
+        location = f"/uploads?path={quote(parent, safe='/')}&notice={quote('已重命名')}"
+        return RedirectResponse(location, status_code=303)
+
+    @app.post("/uploads/move")
+    async def uploads_move_entry(request: Request) -> Response:
+        state: AppState = request.app.state.tc
+        actor = get_current_user(request)
+        admin = await access.ensure_default_admin(state.database)
+        form = await request.form()
+        relative = _form_text(form, "relative")
+        target_dir = _form_text(form, "target_dir")
+        await asyncio.to_thread(
+            uploads.move_entry,
+            state.config,
+            relative=relative,
+            target_dir=target_dir,
+            owner_id=actor.id,
+            legacy_admin_id=admin.id,
+        )
+        parent = "/".join(relative.split("/")[:-1])
+        location = f"/uploads?path={quote(parent, safe='/')}&notice={quote('已移动')}"
+        return RedirectResponse(location, status_code=303)
+
+    @app.post("/uploads/delete")
+    async def uploads_delete_entry(request: Request) -> Response:
+        state: AppState = request.app.state.tc
+        actor = get_current_user(request)
+        admin = await access.ensure_default_admin(state.database)
+        form = await request.form()
+        relative = _form_text(form, "relative")
+        await asyncio.to_thread(
+            uploads.delete_entry,
+            state.config,
+            relative=relative,
+            owner_id=actor.id,
+            legacy_admin_id=admin.id,
+        )
+        parent = "/".join(relative.split("/")[:-1])
+        location = f"/uploads?path={quote(parent, safe='/')}&notice={quote('已删除')}"
+        return RedirectResponse(location, status_code=303)
+
+    def _decorate_openers(request: Request, entries: list[dict[str, Any]]) -> None:
+        for entry in entries:
+            entry["openers"] = _attach_openers(request, entry, kind=str(entry.get("kind") or ""))
 
     @app.get("/artifacts")
     async def artifacts_page(
         request: Request,
+        tab: str | None = None,
         root: str | None = None,
         path: str | None = None,
+        q: str = "",
+        type: str = "all",
+        time: str = "all",
+        sort: str = "updated-desc",
     ) -> Response:
         state: AppState = request.app.state.tc
         actor = get_current_user(request)
-        _owners, _legacy, upload_roots = await _upload_scope(state, actor)
-        data = await asyncio.to_thread(
-            artifacts.list_directory,
+        if tab == "docs":
+            return await _render_docs(request, path=path or "", query=q, page="artifacts")
+        owners, legacy_admin, upload_roots = await _upload_scope(state, actor)
+        runtime = getattr(request.app.state, "plugin_runtime", None)
+        if tab == "browse" or root is not None or path is not None:
+            root_value = root or None
+            if root_value is None and path:
+                data = await asyncio.to_thread(
+                    file_center.build_legacy_browse_view,
+                    state.config,
+                    runtime=runtime,
+                    raw_path=path,
+                    query=q,
+                    type_filter=type,
+                    time_filter=time,
+                    sort=sort,
+                    upload_roots=upload_roots,
+                )
+                data["browse_href"] = "/artifacts?tab=browse"
+            else:
+                data = await asyncio.to_thread(
+                    file_center.build_browse_view,
+                    state.config,
+                    runtime=runtime,
+                    root_id=root_value,
+                    path=path,
+                    query=q,
+                    type_filter=type,
+                    time_filter=time,
+                    sort=sort,
+                    upload_roots=upload_roots,
+                )
+            _decorate_openers(request, data.get("entries") or [])
+            return templates.TemplateResponse(
+                request,
+                "artifacts.html",
+                _context(
+                    request,
+                    "artifacts",
+                    data=data,
+                    file_center_active_tab="browse",
+                ),
+            )
+        overview = await file_center.recent_view(
             state.config,
-            path,
-            root_id=root,
+            runtime,
+            database=state.database,
+            actor=actor,
+            owner_ids=owners,
+            legacy_admin_id=legacy_admin,
             upload_roots=upload_roots,
         )
-        for entry in data.get("entries") or []:
-            entry["openers"] = _attach_openers(request, entry, kind=str(entry.get("kind") or ""))
         return templates.TemplateResponse(
-            request, "artifacts.html", _context(request, "artifacts", data=data)
+            request,
+            "artifacts_recent.html",
+            _context(
+                request,
+                "artifacts",
+                overview=overview,
+                file_center_active_tab="recent",
+            ),
         )
 
     @app.get("/artifacts/view")
@@ -868,10 +1138,22 @@ def create_app(config: Config) -> FastAPI:
             upload_roots=upload_roots,
         )
         openers = _attach_openers(request, artifact, kind="file")
+        neighbors = await asyncio.to_thread(
+            file_center.preview_neighbors,
+            state.config,
+            artifact,
+            upload_roots=upload_roots,
+        )
         return templates.TemplateResponse(
             request,
             "artifact_view.html",
-            _context(request, "artifacts", artifact=artifact, artifact_openers=openers),
+            _context(
+                request,
+                "artifacts",
+                artifact=artifact,
+                artifact_openers=openers,
+                neighbors=neighbors,
+            ),
         )
 
     @app.get("/artifacts/download")

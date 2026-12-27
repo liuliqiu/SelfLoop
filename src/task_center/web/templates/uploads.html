@@ -1,44 +1,200 @@
 {% extends "base.html" %}
-{% block title %}文件中心 · 上传 · SelfLoop{% endblock %}
-{% block heading %}上传文档{% endblock %}
-{% block actions %}<a class="btn ghost" href="/artifacts">文件中心</a>{% endblock %}
+{% block title %}我的文档 · SelfLoop{% endblock %}
+{% block heading %}文件中心{% endblock %}
+{% block actions %}
+  <button type="button" class="btn ghost" data-open-dialog="doc-new-folder">新建文件夹</button>
+  <button type="button" class="btn primary" data-trigger-upload>上传文件</button>
+{% endblock %}
 {% block content %}
 {% include "file_center_tabs.html" %}
-<section class="panel">
-  <div class="panel-head"><h2>上传文档</h2></div>
-  <p class="muted small">支持文档格式：<code>.md</code> / <code>.markdown</code>（渲染预览）、<code>.txt</code> / <code>.csv</code> / <code>.json</code> / <code>.html</code> / <code>.htm</code> / <code>.xml</code>（只读预览），以及 <code>.docx</code> / <code>.xlsx</code> / <code>.pptx</code> / <code>.pdf</code>（保存与下载）；上传后可以在“文件中心”中查看。</p>
-  {% if uploaded %}<div class="alert">已上传：{{ uploaded }}</div>{% endif %}
-  <form class="upload-form" method="post" action="/uploads" enctype="multipart/form-data" id="upload-form">
-    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
-    <input type="file" name="file" accept=".md,.markdown,.txt,.docx,.xlsx,.pptx,.pdf,.csv,.json,.html,.htm,.xml,text/markdown,text/plain,application/pdf" required>
-    <button class="btn primary" type="submit">上传</button>
-  </form>
-</section>
-
-<section class="panel">
+<section class="panel fc-docs-panel">
   <div class="panel-head">
-    <h2>已上传的文件</h2>
-    <span class="muted small">{{ items|length }} 个文件</span>
+    <div>
+      <h2>我的文档</h2>
+      <p class="panel-sub">仅显示当前空间上传的文档 · 支持文件夹管理</p>
+    </div>
   </div>
-  {% if items %}
-  <table class="table">
-    <thead><tr><th>文件</th><th>类型</th><th>大小</th><th>修改时间</th></tr></thead>
-    <tbody>
-    {% for item in items %}
-      <tr>
-        <td>{% if item.is_markdown %}<a class="strong" href="{{ item.view_href }}">{{ item.title }}</a>{% else %}<a class="strong" href="{{ item.download_href }}">{{ item.title }}</a>{% endif %}
-          <div class="muted small mono">{{ item.name }}</div>
-        </td>
-        <td>{{ item.name.rsplit('.', 1)[-1]|lower if '.' in item.name else '文件' }}</td>
-        <td>{{ item.size|bytes }}</td>
-        <td>{{ item.mtime|local }}</td>
-      </tr>
-    {% endfor %}
-    </tbody>
-  </table>
+
+  <div class="fc-docs-toolbar">
+    <nav class="breadcrumb fc-breadcrumb" aria-label="当前文件夹">
+      {% for crumb in crumbs %}
+        {% if not loop.first %}<span class="fc-crumb-sep">/</span>{% endif %}
+        {% if loop.last %}
+        <span class="fc-crumb current">{{ crumb.title }}</span>
+        {% else %}
+        <a class="fc-crumb" href="{{ crumb.href }}">{{ crumb.title }}</a>
+        {% endif %}
+      {% endfor %}
+    </nav>
+    {% if parent_href %}
+    <a class="btn small ghost" href="{{ parent_href }}">上一级</a>
+    {% endif %}
+    <form class="fc-docs-search" method="get" action="/uploads">
+      {% if data.relative %}<input type="hidden" name="path" value="{{ data.relative }}">{% endif %}
+      <input type="search" name="q" value="{{ query }}" placeholder="在当前文件夹筛选…" aria-label="筛选当前文件夹" data-auto-submit>
+    </form>
+  </div>
+
+  {% if uploaded %}<div class="alert">已上传：{{ uploaded }}</div>{% endif %}
+  {% if notice %}<div class="alert">{{ notice }}</div>{% endif %}
+
+  <form class="fc-upload-form" method="post" action="/uploads" enctype="multipart/form-data" id="upload-form">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="path" value="{{ data.relative }}" id="upload-path-input">
+    <label class="fc-dropzone" for="upload-file-input" id="upload-dropzone">
+      <span class="fc-drop-icon">↑</span>
+      <span class="fc-drop-main">
+        <span class="fc-drop-title">拖拽文件到这里，或点击选择</span>
+        <span class="fc-drop-hint muted small">支持多文件 · md / txt / pdf / docx / xlsx / pptx / json / html · 上传到当前文件夹</span>
+      </span>
+      <input type="file" name="file" id="upload-file-input" class="fc-file-input" multiple required
+             accept=".md,.markdown,.txt,.docx,.xlsx,.pptx,.pdf,.csv,.json,.html,.htm,.xml,text/markdown,text/plain,application/pdf">
+    </label>
+    <div class="fc-upload-actions">
+      <span class="muted small" id="upload-selection-hint">未选择文件</span>
+      <button class="btn primary" type="submit" id="upload-submit">上传</button>
+    </div>
+  </form>
+  <div class="fc-upload-queue" id="upload-queue" hidden></div>
+
+  {% if data.entries %}
+  <div class="fc-table-wrap">
+    <table class="table fc-table fc-docs-table">
+      <thead><tr><th>名称</th><th>类型</th><th>大小</th><th>修改时间</th><th></th></tr></thead>
+      <tbody>
+      {% for entry in data.entries %}
+        <tr data-entry-kind="{{ entry.kind }}"
+            {% if entry.kind == 'file' %}data-doc-file="{{ entry.relative }}"{% endif %}>
+          <td>
+            <div class="fc-name-cell">
+              <span class="fc-file-icon {{ 'folder' if entry.kind == 'directory' else ('md' if entry.is_markdown else 'doc') }}">
+                {{ 'DIR' if entry.kind == 'directory' else (entry.suffix or 'FILE') }}
+              </span>
+              <div class="fc-name-main">
+                {% if entry.kind == 'directory' %}
+                <a class="strong" href="/uploads?path={{ entry.relative|urlencode }}">{{ entry.name }}/</a>
+                {% else %}
+                <a class="strong" href="{{ entry.view_href }}">{{ entry.name }}</a>
+                <div class="muted small mono">{{ entry.relative }}</div>
+                {% endif %}
+              </div>
+            </div>
+          </td>
+          <td>{{ '文件夹' if entry.kind == 'directory' else (entry.suffix or '文件') }}</td>
+          <td>{{ entry.size|bytes if entry.kind == 'file' else '—' }}</td>
+          <td>{{ entry.mtime|local }}</td>
+          <td>
+            <div class="row-actions">
+              {% if entry.kind == 'directory' %}
+                <a class="btn small ghost" href="/uploads?path={{ entry.relative|urlencode }}">进入</a>
+              {% else %}
+                <a class="btn small ghost" href="{{ entry.view_href }}">预览</a>
+                {% for opener in entry.openers or [] %}
+                <a class="btn small ghost" href="{{ opener.href }}" data-artifact-opener="{{ opener.plugin_id }}">{{ opener.title }}</a>
+                {% endfor %}
+                <a class="btn small ghost" href="{{ entry.download_href }}">下载</a>
+              {% endif %}
+              <button type="button" class="btn small ghost" data-doc-rename
+                      data-relative="{{ entry.relative }}" data-name="{{ entry.name }}">重命名</button>
+              <button type="button" class="btn small ghost" data-doc-move
+                      data-relative="{{ entry.relative }}" data-name="{{ entry.name }}">移动</button>
+              <button type="button" class="btn small ghost danger" data-doc-delete
+                      data-relative="{{ entry.relative }}" data-name="{{ entry.name }}">删除</button>
+            </div>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="muted small fc-table-foot">{{ data.entries|length }} 个项目</p>
   {% else %}
   {% from "empty_state.html" import empty_state %}
-  {{ empty_state('还没有上传的文件', '在上方选择文档并点击「上传」，上传后即可在文件中心预览或下载。', '#upload-form', '去上传文档', '/artifacts', '查看文件中心') }}
+  {{ empty_state('这个文件夹还是空的', '在上方选择文档或拖拽上传，也可以新建文件夹整理材料。', '#upload-dropzone', '上传文档', '/artifacts', '返回最近') }}
   {% endif %}
 </section>
+
+<dialog id="doc-new-folder" class="fc-dialog">
+  <form method="post" action="/uploads/folders" class="fc-dialog-box">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="path" value="{{ data.relative }}">
+    <div class="fc-dialog-head">
+      <h3>新建文件夹</h3>
+      <button type="button" class="btn small ghost" data-close-dialog>关闭</button>
+    </div>
+    <div class="fc-dialog-body">
+      <label class="fc-field-label" for="new-folder-name">文件夹名称</label>
+      <input type="text" id="new-folder-name" name="name" value="新建文件夹" autocomplete="off" required>
+      <p class="muted small">创建位置：我的文档{% if data.relative %} / {{ data.relative }}{% endif %}</p>
+    </div>
+    <div class="fc-dialog-foot">
+      <button type="button" class="btn ghost" data-close-dialog>取消</button>
+      <button type="submit" class="btn primary">创建</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="doc-rename" class="fc-dialog">
+  <form method="post" action="/uploads/rename" class="fc-dialog-box">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="relative" id="rename-relative">
+    <div class="fc-dialog-head">
+      <h3>重命名</h3>
+      <button type="button" class="btn small ghost" data-close-dialog>关闭</button>
+    </div>
+    <div class="fc-dialog-body">
+      <label class="fc-field-label" for="rename-name">新名称</label>
+      <input type="text" id="rename-name" name="name" autocomplete="off" required>
+    </div>
+    <div class="fc-dialog-foot">
+      <button type="button" class="btn ghost" data-close-dialog>取消</button>
+      <button type="submit" class="btn primary">保存</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="doc-move" class="fc-dialog">
+  <form method="post" action="/uploads/move" class="fc-dialog-box">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="relative" id="move-relative">
+    <div class="fc-dialog-head">
+      <h3>移动</h3>
+      <button type="button" class="btn small ghost" data-close-dialog>关闭</button>
+    </div>
+    <div class="fc-dialog-body">
+      <label class="fc-field-label" for="move-target">目标文件夹</label>
+      <select id="move-target" name="target_dir">
+        {% for folder in folders %}
+        <option value="{{ folder.path }}">{{ folder.name }}</option>
+        {% endfor %}
+      </select>
+      <p class="muted small" id="move-item-name"></p>
+    </div>
+    <div class="fc-dialog-foot">
+      <button type="button" class="btn ghost" data-close-dialog>取消</button>
+      <button type="submit" class="btn primary">移动</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="doc-delete" class="fc-dialog">
+  <form method="post" action="/uploads/delete" class="fc-dialog-box">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <input type="hidden" name="relative" id="delete-relative">
+    <div class="fc-dialog-head">
+      <h3>删除确认</h3>
+      <button type="button" class="btn small ghost" data-close-dialog>关闭</button>
+    </div>
+    <div class="fc-dialog-body">
+      <p>确定删除 <strong id="delete-item-name"></strong> 吗？此操作会移除该文件或文件夹及其内容。</p>
+    </div>
+    <div class="fc-dialog-foot">
+      <button type="button" class="btn ghost" data-close-dialog>取消</button>
+      <button type="submit" class="btn danger">删除</button>
+    </div>
+  </form>
+</dialog>
+{% endblock %}
+{% block scripts %}
+<script src="/static/file_center.js" defer></script>
 {% endblock %}
