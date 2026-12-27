@@ -38,7 +38,7 @@ SelfLoop（包名/CLI `self-loop`）是**本地优先、自托管**工具。默�
 - 清除审计：`self-loop ai purge --yes`（默认空间）。
 - 删除全部数据：停止服务后删除 `data_dir`（默认 `var/`）；删除健康数据删 `var/health/`；删除上传/产物删对应 `artifacts` 目录。
 - 删除账号/token：`self-loop token revoke <id>`；用户与数据清理请直接在停服后处理数据库或删除整个 `data_dir`。
-- 备份：停服后复制整个 `data_dir`（含 `task-center.db` 及 WAL/SHM，若存在）与本机配置（不含 `.env` 可另行安全保存）即可；不要在服务运行时仅复制 db 文件。
+- 备份：优先使用内核 CLI `self-loop backup create`（SQLite 在线备份一致性快照、含主配置/`state/`/上传/健康 JSON，默认不含 `logs/`、`var/radar` 等 artifact roots、`.env`、密钥与 Garmin token；详见 [docs/23-backup-and-restore.md](docs/23-backup-and-restore.md)）。也可停服后复制整个 `data_dir`（不含 `.env` 可另行安全保存）；不要在服务运行时仅复制 db 文件。`self-loop backup restore <id> --yes` 恢复前会自动生成 `pre-restore` 快照。
 
 ## 个人插件与自托管
 

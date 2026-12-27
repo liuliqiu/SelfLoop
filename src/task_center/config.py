@@ -217,6 +217,19 @@ class HealthConfig:
 
 
 @dataclass(frozen=True)
+class BackupConfig:
+    """Optional ``[backup]`` settings (issue #41); safe defaults keep legacy behavior."""
+
+    dir: Path | None = None
+    keep: int = 7
+    include_uploads: bool = True
+    include_health: bool = True
+
+    def resolved_dir(self, data_dir: Path) -> Path:
+        return self.dir if self.dir is not None else data_dir / "backups"
+
+
+@dataclass(frozen=True)
 class Config:
     project_root: Path
     config_path: Path | None
@@ -251,10 +264,15 @@ class Config:
     visuals: VisualsConfig = field(default_factory=VisualsConfig)
     health: HealthConfig = field(default_factory=HealthConfig)
     plugins: PluginsConfig = field(default_factory=PluginsConfig)
+    backup: BackupConfig = field(default_factory=BackupConfig)
 
     @property
     def db_url(self) -> str:
         return f"sqlite+aiosqlite:///{self.database_path}"
+
+    @property
+    def backup_dir(self) -> Path:
+        return self.backup.resolved_dir(self.data_dir)
 
     def ensure_dirs(self) -> None:
         self.data_dir.mkdir(parents=True, exist_ok=True)
@@ -1116,6 +1134,32 @@ def load_config(
 
     plugins = _load_plugins_config(_toml_section(data, "plugins"), data_dir)
 
+    backup_section = _toml_section(data, "backup")
+    backup_dir_value = backup_section.get("dir")
+    backup_dir: Path | None = None
+    if backup_dir_value is not None:
+        if not isinstance(backup_dir_value, str) or not backup_dir_value.strip():
+            raise ConfigError("backup.dir 必须是非空字符串")
+        backup_dir = _resolve_path(project_root, backup_dir_value)
+    try:
+        backup_keep = int(backup_section.get("keep", 7))
+    except (TypeError, ValueError) as exc:
+        raise ConfigError("backup.keep 必须是整数") from exc
+    if backup_keep < 1:
+        raise ConfigError("backup.keep 必须 >= 1")
+    backup_include_uploads = backup_section.get("include_uploads", True)
+    backup_include_health = backup_section.get("include_health", True)
+    if not isinstance(backup_include_uploads, bool):
+        raise ConfigError("backup.include_uploads 必须是布尔值")
+    if not isinstance(backup_include_health, bool):
+        raise ConfigError("backup.include_health 必须是布尔值")
+    backup = BackupConfig(
+        dir=backup_dir,
+        keep=backup_keep,
+        include_uploads=backup_include_uploads,
+        include_health=backup_include_health,
+    )
+
     log_level = str(core.get("log_level", "INFO")).upper()
     open_browser = bool(server.get("open_browser", True))
     # Safe mode is retired as a security boundary; keep the field inert for old callers.
@@ -1178,6 +1222,7 @@ def load_config(
         visuals=visuals,
         health=health,
         plugins=plugins,
+        backup=backup,
     )
     config.ensure_dirs()
     return config
@@ -1242,6 +1287,13 @@ output_dir = "output/visuals"
 [health]
 # Garmin 健康数据根目录；fetch_garmin.py --out 和 weekly/<ISO周>.json 都在这里
 data_dir = "var/health"
+
+[backup]
+# 备份快照目录（默认 <data_dir>/backups）；保留最近 keep 份（至少 1 份）
+# dir = "var/backups"
+keep = 7
+include_uploads = true
+include_health = true
 
 [plugins]
 # 可选插件骨架配置；不配置时与旧版行为一致。

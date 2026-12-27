@@ -3,7 +3,7 @@
 SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、自托管的「周期复盘 + 自动化执行 + AI 原生工作流」中心。把通用的「周期 → 意图 → 捕获 → 计划 → 执行 → 产出 → 复盘 → 上卷」内核与个人/集成功能（Garmin 健康/跑步、技术雷达、可视化出图等）通过插件 SPI 与贡献点解耦；AI 作为默认引擎接入闭环，但未配置或关闭时不外发、不阻塞人工流程。
 
 - **当前版本**：`v0.5.0`（包发行名 `self-loop`、Python 模块 `task_center`、CLI `self-loop`、URL 路径与配置键保持兼容，**不重命名**）。
-- **测试**：当前 **1205 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
+- **测试**：当前 **1243 tests**（`uv run pytest -q`），ruff / ruff format / mypy 全绿；CI 在 Python 3.11 与 3.13 运行。
 - **许可证**：MIT（见 [LICENSE](LICENSE) 与 [docs/open-source-scope.md](docs/open-source-scope.md)）。
 - **设计事实来源**：架构决策见 `docs/adr/ADR-001` ~ `ADR-008`（AI Gateway 见 [ADR-007](docs/adr/ADR-007-ai-gateway-and-workflows.md)，插件所有权/冲突让位见 [ADR-008](docs/adr/ADR-008-plugin-ownership-and-dependencies.md)），插件见 [docs/plugins.md](docs/plugins.md)，流程见 [docs/flows.md](docs/flows.md)，开发者路径见 [docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)，术语见 [docs/glossary.md](docs/glossary.md)；`docs/01`–`docs/21` 为旧 Task Center 历史设计，冲突时以新 ADR 为准；`docs/selfdev/` 为历史归档。
 - **旧名兼容**：旧 Task Center 的包名/CLI `self-loop`、模块 `task_center` 保留；旧单用户数据在 schema 升级时归入默认 admin 空间（见 [docs/migration-strategy.md](docs/migration-strategy.md)）。
@@ -129,6 +129,7 @@ uv run self-loop request send|list|deliveries
 uv run self-loop plugin list|info|enable|disable
 uv run self-loop plugin info example --graph
 uv run self-loop ai status|prompts|tools|invocations|purge
+uv run self-loop backup create|list|verify|restore|register-schedule  # 备份/恢复（见下文）
 uv run self-loop review prepare|status|save|skip   # 依赖 review 插件
 uv run self-loop review regenerate-summary --week 2026-W52 [--dry-run]  # 仅重新生成材料汇总
 uv run python scripts/migrate_legacy_summaries.py --config self-loop.toml        # 旧周总结/父总结迁移预览（dry-run）
@@ -231,6 +232,23 @@ data_dir = "var/health"
 - 定时只在 `self-loop serve` 运行时生效；任务以服务进程用户身份、argv 形式执行（无 shell 管道/重定向/通配符）。
 - 插件启停写入 `<data_dir>/plugins-state.json`，不重写 `self-loop.toml`。
 
+### 备份与恢复
+
+```bash
+uv run self-loop backup create [--json]                       # 创建快照并按 keep 清理最旧
+uv run self-loop backup list [--json]                         # 列出有效快照
+uv run self-loop backup verify <snapshot-id|path> [--json]    # 校验 hash/size/DB integrity
+uv run self-loop backup restore <snapshot-id|path> --yes [--dry-run] [--json]
+uv run self-loop backup register-schedule [--cron "15 4 * * *"] [--user <账号>] [--json]
+```
+
+- 配置 `[backup]`（可选）：`dir` 默认 `<data_dir>/backups`、`keep` 默认 7、`include_uploads`/`include_health` 默认 true；快照目录 `0700`、文件 `0600`，含 `manifest.json`（sha256/size/版本/scope）、SQLite 在线备份 `task-center.db`、主配置 `config/<name>`、`state/plugins-state.json|ai-config.json|onboarding.json`、`files/uploads/`（legacy + `spaces/*/uploads`）与 `files/health/` JSON。
+- 默认**不含** `logs/`、artifact roots（如 `var/radar`）、缓存、WAL/SHM、`.env`、密钥文件与 Garmin token。
+- 保留 `keep` 份（至少 1 份，仅清理合法命名且有 manifest 的快照）；`<backup_dir>/.lock` 防重叠；创建失败清理临时目录不推进保留序列。
+- 恢复前先 verify，需 `--yes`；数据库被占用时拒绝（先停服）；恢复前自动生成 `pre-restore` 安全快照；DB 原子替换并清理旧 WAL/SHM；上传/健康按快照相对路径覆盖写回、不删除当前额外文件；拒绝路径穿越与根外符号链接。
+- `register-schedule` 幂等创建/更新名为「SelfLoop 每日备份」的脚本（`python -m task_center.cli backup create --json`）、任务与默认每天 04:15 的 cron（`success_policy=keep`）；执行依赖 `automation` 插件，禁用时调度明确失败记录且不影响服务。
+- 设计细节见 [docs/23-backup-and-restore.md](docs/23-backup-and-restore.md)。
+
 ## 登录与账号
 
 ### 首次初始化 / Bootstrap
@@ -294,7 +312,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 - **旧 planner 兼容**：旧 `/planner` `/summaries` 与旧 `planner_*` 表仍可用；新周期模型通过适配器读旧写新，需要在 `/api/v1/periods/adapt-legacy` 显式触发。
 - **旧数据共享只读路径**：默认 admin 仍可读取旧全局上传目录（`artifacts.upload_dir`）与旧健康数据目录（`var/health`）；其他 owner 使用 `spaces/<owner_id>/...` 隔离目录。
 - **显式授权未实现**：跨空间只支持投递副本，没有按范围/时间的显式授权模型；AI 工具自动循环默认关闭（需显式 opt-in）。
-- **尚无运维功能**：自动清理（gc）、备份/恢复向导、通知、Prometheus 指标未实现；`docs/12` 的复杂 Bash wrapper 与 AI 解析器仍未实现；调度仅支持任务级 cron（interval/condition/YAML/自动重试未实现）。
+- **运维功能部分实现**：备份/恢复（内核 CLI：create/list/verify/restore/register-schedule，见 [docs/23-backup-and-restore.md](docs/23-backup-and-restore.md)）已实现；Web 恢复向导、自动清理（gc）、通知、Prometheus 指标未实现；`docs/12` 的复杂 Bash wrapper 与 AI 解析器仍未实现；调度仅支持任务级 cron（interval/condition/YAML/自动重试未实现）。
 - **文件/可视化外部依赖**：`visuals` 通用渲染默认使用内置纯 Python SVG 引擎（无 Node/imagekit 也能渲染）；`imagekit` 引擎与 `weekly-visuals` 的周数据出图需要外部 imagekit + Node（不配置时页面提示错误/保留数据表，不影响核心与 SVG 渲染）；Garmin 取数需要可选依赖 `garmin-fit-sdk`/`garth` 与 token；不配置时相关功能不可用但核心正常启动。
 
 ## 插件开发
@@ -311,7 +329,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 
 ```bash
 uv sync --all-groups
-uv run pytest -q                 # 当前 1205 tests（含架构守卫与仓库卫生测试）
+uv run pytest -q                 # 当前 1243 tests（含架构守卫与仓库卫生测试）
 uv run ruff check .
 uv run ruff format --check .
 uv run mypy src scripts
@@ -323,6 +341,7 @@ CI（`.github/workflows/ci.yml`）在 Python 3.11 与 3.13 上执行相同命令
 
 - [CONTRIBUTING.md](CONTRIBUTING.md)：开发环境、测试/静态检查、插件开发、架构约束、PR 规范。
 - [PRIVACY.md](PRIVACY.md)：本地/自托管数据、AI 外发范围、密钥管理、审计与删除、备份。
+- [docs/23-backup-and-restore.md](docs/23-backup-and-restore.md)：备份与恢复（范围/布局/CLI/恢复步骤/限制/安全/不含 radar 说明）。
 - [SECURITY.md](SECURITY.md)：漏洞报告、HTTPS 反向代理、session/CSRF/token、插件非沙箱、prompt 注入边界。
 - [docs/ui-interaction-guidelines.md](docs/ui-interaction-guidelines.md)：前端交互规范（SSR + 渐进增强、同页局部加载、query/hash 状态恢复、原生 `<dialog>` 弹窗、反馈与测试约定）。
 - [docs/flows.md](docs/flows.md)：六条主流程（启动与插件加载、周期与上卷、捕获→证据→周复盘、请求与投递、AI Gateway 与工作流、定时/Job）、Mermaid 全景/时序图、贡献点决策表与术语↔代码符号对照表。

@@ -13,13 +13,13 @@
 | v0.2.0 | 任务级 cron 定时（最小范围） | ✅ 已实现 |
 | v0.2.1 | 报告链接代理、点击统计、结果文件查看 | ✅ 已实现 |
 | v0.2.2 | 安全阅读模式、最新结果页、Markdown 上传 | ✅ 已实现 |
-| v0.3.0 | 定时成功策略（已实现）；CLI/API 自动化、通知、保留清理、备份、指标（构想） | 🚧 部分实现 |
+| v0.3.0 | 定时成功策略、备份/恢复与每日定时备份（已实现，[23](23-backup-and-restore.md)）；CLI/API 自动化、通知、保留清理（gc）、指标（构想） | 🚧 部分实现 |
 | v0.4.0 | 周计划、周总结、父总结、追加、可选 AI 汇总 | ✅ 已实现 |
 | v0.4.1 | 最近周数据可视化独立页面（imagekit 出图，不接入周总结） | ✅ 已实现（独立分支） |
 | 附加 | Garmin 跑步 FIT 动态与周计划卡片回写（独立 CLI，不新增 schema） | ✅ 已实现 |
 | v1.0 | 稳定性、迁移、发布与安全加固 | 💡 构想 |
 
-> 注：包版本号为 0.4.0；定时成功策略（schema v4）与周计划/周总结（schema v5）已实现，其余运维与集成功能仍处于构想阶段。
+> 注：包版本号为 0.5.0；定时成功策略（schema v4）、周计划/周总结（schema v5）与备份/恢复（issue #41，不新增 schema，见 [23](23-backup-and-restore.md)）已实现；其余运维与集成功能仍处于构想阶段。
 
 版本号遵循 SemVer。v1.0 前允许破坏性变更，但必须提供数据库迁移或重置说明。
 
@@ -219,7 +219,7 @@
 候选范围（按价值排序）：
 
 - 保留策略与 `gc`：运行、日志、事件按天清理。
-- 备份/恢复：SQLite Online Backup、恢复向导。
+- 备份/恢复：✅ 已实现内核 CLI（`self-loop backup create/list/verify/restore/register-schedule`，SQLite Online Backup、保留与并发锁、`pre-restore` 快照、每日定时备份）；见 [23-backup-and-restore.md](23-backup-and-restore.md)。Web 恢复向导仍未实现。
 - 通知：webhook/邮件/IM，订阅失败/超时/成功事件。
 - 指标：运行计数、耗时、队列深度；Prometheus 可选。
 - CLI/API 自动化：`run`、`runs list/show/logs`、`status`、`task` 子命令。

@@ -4,7 +4,7 @@
 
 ## 1. 项目一句话
 
-SelfLoop 是一个本地优先的任务中心：v0.1.0 已实现「一条 shell 命令 → 可复用脚本 → 参数化执行 → 回看输入/输出/错误/摘要」；v0.2.0 加入任务级 cron 定时；v0.2.1 加入报告链接代理、点击统计和文件中心查看；v0.2.2 默认安全阅读模式，新增最新结果页和文档上传；v0.3.0 增加定时成功策略；v0.4.0 增加周计划、周总结、父总结与可选 AI 汇总；当前包版本为 v0.4.0，v0.3.0 规划的运维功能尚未实现；interval/condition 在后续版本。
+SelfLoop 是一个本地优先的任务中心：v0.1.0 已实现「一条 shell 命令 → 可复用脚本 → 参数化执行 → 回看输入/输出/错误/摘要」；v0.2.0 加入任务级 cron 定时；v0.2.1 加入报告链接代理、点击统计和文件中心查看；v0.2.2 默认安全阅读模式，新增最新结果页和文档上传；v0.3.0 增加定时成功策略；v0.4.0 增加周计划、周总结、父总结与可选 AI 汇总；当前包版本为 v0.5.0；v0.3.0 规划中备份/恢复、每日定时备份已实现（[23](23-backup-and-restore.md)），gc/通知/指标等其余运维功能尚未实现；interval/condition 在后续版本。
 
 ## 2. 阅读顺序
 
@@ -50,9 +50,10 @@ SelfLoop 是一个本地优先的任务中心：v0.1.0 已实现「一条 shell 
 | 20 | [20-garmin-health.md](20-garmin-health.md) | Garmin 健康数据取数脚本：睡眠/身体电量/训练状态/HRV、token、fixture、按天 JSON | 所有人 |
 | 21 | [21-garmin-runs.md](21-garmin-runs.md) | Garmin 跑步 FIT 动态：活动列表、FIT 解析、按公里分段、周聚合、周计划卡片回写 | 所有人 |
 | 22 | [22-github-data-source.md](22-github-data-source.md) | GitHub 数据源插件（commits/issues/PRs 归属、卡片 #编号/别名自动关联、降级 notes）与账号基本信息（GitHub 用户名/Git 邮箱，schema v16） | 所有人 |
+| 23 | [23-backup-and-restore.md](23-backup-and-restore.md) | 备份与恢复（issue #41）：`self-loop backup create/list/verify/restore/register-schedule`、快照布局与范围（SQLite 在线备份）、保留与锁、恢复安全、每日定时、不含 radar 说明 | 运维、用户 |
 | 24 | [24-daily-card-drafts.md](24-daily-card-drafts.md) | 每日周计划卡片草稿（issue #42）：本地 git + `docs/selfdev` 日志 → 每天卡片草稿 Markdown/JSON；参数、归属去重、输出字段与限制 | 所有人 |
 
-刚接触 SelfLoop 时先读 2.1 的当前文档（flows → plugin-dev-guide/plugins → ADR-001~009 → ai-gateway）；需要追旧 Task Center 背景时再读 01、10、02、08、09；修命令导入时读 11，修定时时读 14，改链接代理/文件中心时读 15，改技术雷达周报时读 13/16，改默认阅读模式时读 17，改周计划/周总结时读 18，改周数据可视化时读 19，改 Garmin 健康取数时读 20，改 Garmin 跑步动态/卡片回写时读 21，改 GitHub 数据源/账号基本信息时读 22。**实现 v0.1.0 时以文档 10 为准，v0.2.0 定时以文档 14 为准，v0.2.1 链接代理以文档 15 为准，v0.2.2 安全阅读模式以文档 17 为准，v0.4.0 周计划/周总结以文档 18 为准，技术雷达周报以文档 16 为准**；文档 03–07 描述的是长期方向，与当前版本的差异已在各文档开头标注。
+刚接触 SelfLoop 时先读 2.1 的当前文档（flows → plugin-dev-guide/plugins → ADR-001~009 → ai-gateway）；需要追旧 Task Center 背景时再读 01、10、02、08、09；修命令导入时读 11，修定时时读 14，改链接代理/文件中心时读 15，改技术雷达周报时读 13/16，改默认阅读模式时读 17，改周计划/周总结时读 18，改周数据可视化时读 19，改 Garmin 健康取数时读 20，改 Garmin 跑步动态/卡片回写时读 21，改 GitHub 数据源/账号基本信息时读 22，改备份/恢复时读 23，改每日卡片草稿时读 24。**实现 v0.1.0 时以文档 10 为准，v0.2.0 定时以文档 14 为准，v0.2.1 链接代理以文档 15 为准，v0.2.2 安全阅读模式以文档 17 为准，v0.4.0 周计划/周总结以文档 18 为准，技术雷达周报以文档 16 为准**；文档 03–07 描述的是长期方向，与当前版本的差异已在各文档开头标注。
 
 ## 3. 设计先行规则
 
@@ -104,6 +105,7 @@ SelfLoop 是一个本地优先的任务中心：v0.1.0 已实现「一条 shell 
 | v0.3.0 定时成功策略 | ✅ | 任务成功后暂停到次月第一次触发；schema v4；见 [14](14-v0.2.0-scheduling.md) §13 |
 | v0.4.0 周计划与周总结 | ✅ | 七列周看板（标签 chip、选择周、双击就地编辑）、周总结、父总结连续区间、追加、可选 AI 汇总；schema v5；见 [18](18-v0.4.0-weekly-planner.md) |
 | v0.3.0 版本号 | ✅ | 包版本更新为 0.3.0；gc/备份/通知/指标等运维功能仍按 [09](09-roadmap.md) 规划中 |
+| 备份与恢复（#41） | ✅ | `self-loop backup create/list/verify/restore/register-schedule`、快照目录 `0700`/文件 `0600`、SQLite 在线备份一致性快照、`[backup]` 配置（keep/包含项）、保留清理与 `.lock` 并发保护、`pre-restore` 快照、每日 04:15 定时脚本任务（依赖 automation 插件）；不新增 schema；见 [23](23-backup-and-restore.md) |
 | v0.4.0 版本号 | ✅ | 包版本更新为 0.4.0；schema v5；401 → 496 tests；v0.4.1 可视化后共 516 tests；Garmin 健康取数后共 580 tests |
 | 最近周数据可视化 | ✅ | 独立 `/visuals` 页面：最近 N 周指标 → imagekit combo + 按周分组 counts → 两张 PNG，缓存与错误降级；见 [19](19-weekly-visuals.md) |
 | 技术雷达辅助工具 | ✅ | 独立抓取/SSH SOCKS5 代理/文件归档/周报/过程文档；月度源含中指云、易车；list/content 类型与内容型 AI 摘要；分类/规则配置化到 `radar.toml`（插件 `tech-radar` 改名 `radar`，保留 CLI/旧键兼容）；见 [13](13-tech-radar.md) |

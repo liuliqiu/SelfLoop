@@ -189,7 +189,10 @@ class SchedulerManager:
                     handler_id,
                 )
                 await schedules.disable_with_error(
-                    self.db, schedule.task_id, f"未知的 JobHandler: {handler_id}", at
+                    self.db,
+                    schedule.task_id,
+                    f"未知的 JobHandler: {handler_id}（若为自动化任务，请启用 automation 插件）",
+                    at,
                 )
                 result.errors += 1
                 continue

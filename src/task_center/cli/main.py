@@ -143,6 +143,238 @@ ai_app = typer.Typer(
     help="AI Gateway：查看状态/profiles/审计（不发起真实调用）。", no_args_is_help=True
 )
 app.add_typer(ai_app, name="ai")
+backup_app = typer.Typer(
+    help="备份与恢复：创建/列表/校验/恢复快照与每日定时备份。", no_args_is_help=True
+)
+app.add_typer(backup_app, name="backup")
+
+
+def _backup_config() -> Any:
+    from task_center.config import ConfigError
+
+    try:
+        return load_config()
+    except ConfigError as exc:
+        typer.echo(f"错误: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+
+@backup_app.command("create")
+def backup_create_cmd(
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """Create a consistent snapshot and prune old snapshots by [backup].keep."""
+
+    from task_center.services import backup as backup_service
+
+    config = _backup_config()
+    try:
+        result = backup_service.create_backup_sync(config)
+    except AppError as exc:
+        if json_output:
+            typer.echo(
+                json.dumps(
+                    {"ok": False, "error": exc.message, "code": exc.code},
+                    ensure_ascii=False,
+                )
+            )
+        typer.echo(f"错误: {exc.message}", err=True)
+        raise typer.Exit(1) from exc
+    if json_output:
+        payload = {key: value for key, value in result.items() if key != "manifest"}
+        payload["manifest"] = result["manifest"]
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+        return
+    typer.echo(f"已创建备份快照: {result['snapshot_id']}")
+    typer.echo(f"路径: {result['path']}")
+    typer.echo(
+        f"大小: {result['size_bytes']} bytes  耗时: {result['duration_ms']} ms  "
+        f"app={result['app_version']} schema={result['schema_version'] or '-'}"
+    )
+    typer.echo(f"数据库完整性: {result['manifest'].get('db_integrity')}  文件数: {result['files']}")
+    removed = result.get("pruned") or []
+    if removed:
+        typer.echo(f"清理旧快照: {', '.join(str(item) for item in removed)}")
+    else:
+        typer.echo("清理旧快照: 无")
+    for warning in result.get("warnings") or []:
+        typer.echo(f"提示: {warning}")
+
+
+@backup_app.command("list")
+def backup_list_cmd(
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """List valid backup snapshots."""
+
+    from task_center.services import backup as backup_service
+
+    config = _backup_config()
+    snapshots = backup_service.list_snapshots_sync(config)
+    if json_output:
+        typer.echo(
+            json.dumps(
+                {"snapshots": snapshots, "backup_dir": str(config.backup_dir)},
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return
+    if not snapshots:
+        typer.echo(f"还没有备份快照（目录: {config.backup_dir}）。")
+        return
+    for item in snapshots:
+        typer.echo(
+            f"{item['id']}  {item.get('created_at') or '-'}  "
+            f"size={item.get('size_bytes')}  app={item.get('app_version') or '-'}  "
+            f"schema={item.get('schema_version') or '-'}  path={item['path']}"
+        )
+
+
+@backup_app.command("verify")
+def backup_verify_cmd(
+    snapshot: Annotated[str, typer.Argument(help="快照 id 或路径")],
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """Verify a snapshot's manifest, file hashes/sizes and DB integrity."""
+
+    from task_center.services import backup as backup_service
+
+    config = _backup_config()
+    result = backup_service.verify_backup_sync(config, snapshot)
+    if json_output:
+        payload = {key: value for key, value in result.items() if key != "manifest"}
+        manifest = result.get("manifest")
+        if isinstance(manifest, dict):
+            payload["manifest"] = {
+                key: manifest.get(key)
+                for key in (
+                    "format_version",
+                    "snapshot_id",
+                    "kind",
+                    "created_at",
+                    "app_version",
+                    "schema_version",
+                    "db_integrity",
+                )
+            }
+        typer.echo(json.dumps(payload, ensure_ascii=False, indent=2))
+    elif result["ok"]:
+        typer.echo(f"校验通过: {result['snapshot_id']}")
+    else:
+        typer.echo(f"校验失败: {result['snapshot_id']}", err=True)
+        for error in result.get("errors") or []:
+            typer.echo(f"  - {error}", err=True)
+    if not result["ok"]:
+        if not json_output:
+            typer.echo(f"原因: {result.get('reason')}", err=True)
+        raise typer.Exit(1)
+
+
+@backup_app.command("restore")
+def backup_restore_cmd(
+    snapshot: Annotated[str, typer.Argument(help="快照 id 或路径")],
+    yes: Annotated[bool, typer.Option("--yes", help="确认覆盖当前数据")] = False,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="只打印将恢复内容，不修改文件")
+    ] = False,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """Verify and restore a snapshot into the current project/data directory."""
+
+    from task_center.services import backup as backup_service
+
+    if not yes:
+        message = "恢复会覆盖当前数据，请加 --yes 确认（可先用 --dry-run 预览）"
+        if json_output:
+            typer.echo(
+                json.dumps(
+                    {"ok": False, "error": message, "code": "confirmation_required"},
+                    ensure_ascii=False,
+                )
+            )
+        typer.echo(f"错误: {message}", err=True)
+        raise typer.Exit(2)
+    config = _backup_config()
+    try:
+        result = backup_service.restore_backup_sync(config, snapshot, yes=yes, dry_run=dry_run)
+    except AppError as exc:
+        if json_output:
+            typer.echo(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error": exc.message,
+                        "code": exc.code,
+                        "details": exc.details,
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        typer.echo(f"错误: {exc.message}", err=True)
+        raise typer.Exit(1) from exc
+    if json_output:
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+        return
+    if dry_run:
+        typer.echo(f"[dry-run] 将恢复快照 {result['snapshot_id']}，不修改任何文件：")
+        for item in result.get("files") or []:
+            typer.echo(f"  - {item['kind']}: {item['path']} -> {item['target']}")
+        return
+    typer.echo(f"已恢复快照: {result['snapshot_id']}")
+    typer.echo(f"恢复文件数: {result['count']}")
+    pre = result.get("pre_restore")
+    if isinstance(pre, dict):
+        typer.echo(f"恢复前安全快照: {pre.get('snapshot_id')} ({pre.get('path')})")
+    typer.echo("提示: 如服务正在运行，请重启以加载恢复后的配置/数据库。")
+
+
+@backup_app.command("register-schedule")
+def backup_register_schedule_cmd(
+    cron: Annotated[
+        str, typer.Option("--cron", help="cron 表达式（默认每天 04:15）")
+    ] = "15 4 * * *",
+    user: Annotated[
+        str | None,
+        typer.Option("--user", help="归属账号（默认使用默认 admin 空间）"),
+    ] = None,
+    json_output: Annotated[bool, typer.Option("--json", help="输出 JSON")] = False,
+) -> None:
+    """Idempotently register the daily ``backup create`` script/task/cron schedule."""
+
+    from task_center.services import backup as backup_service
+
+    config = _backup_config()
+    try:
+        result = asyncio.run(backup_service.register_schedule(config, cron=cron, user=user))
+    except AppError as exc:
+        if json_output:
+            typer.echo(
+                json.dumps(
+                    {"ok": False, "error": exc.message, "code": exc.code},
+                    ensure_ascii=False,
+                )
+            )
+        typer.echo(f"错误: {exc.message}", err=True)
+        raise typer.Exit(1) from exc
+    except (DatabaseError, OSError) as exc:
+        typer.echo(f"错误: 数据库: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if json_output:
+        typer.echo(json.dumps(result, ensure_ascii=False, indent=2))
+        return
+    typer.echo(f"脚本: {result['script_id']}（{'新建' if result['script_created'] else '更新'}）")
+    typer.echo(f"任务: {result['task_id']}（{'新建' if result['task_created'] else '更新'}）")
+    schedule = result.get("schedule") or {}
+    next_run = schedule.get("next_run_at") or "-"
+    policy = schedule.get("success_policy")
+    typer.echo(
+        f"定时: {result['cron']}（{result['timezone']}），"
+        f"下次运行: {next_run}，success_policy={policy}"
+    )
+    typer.echo(f"执行命令: {' '.join(result['argv'])}  (cwd={result['project_root']})")
+    for warning in result.get("warnings") or []:
+        typer.echo(f"提示: {warning}")
 
 
 @ai_app.command("status")
