@@ -3,10 +3,10 @@
 > **SelfLoop 迁移说明（置顶，先读）**
 >
 > - 本仓库是 **SelfLoop** 新项目仓库：原 Task Center 的插件化 / AI 原生化重构，保留 MIT [LICENSE](LICENSE)。
-> - 当前处于 **P0 基线 / P1 做缝** 阶段：P0 只做文档与基线（ADR、术语表、开源范围、迁移策略、基线核对表），P1 先解耦不改行为（把周总结/健康/visuals 的直接依赖改为贡献点，调度器接入 `JobHandler`，加架构测试）；**不要改对外 URL、CLI 命令、配置键、包名/模块名 `task_center`**。
-> - **架构决策以 `docs/adr/`（ADR-001 ~ ADR-006）与 `docs/planning/`（规划输入说明、简化版 v2、总览）为准**；旧 `docs/01`–`docs/21` 描述的是 SelfLoop 历史设计，与新 ADR 冲突时以新 ADR 为准。术语以 `docs/glossary.md` 为准。
+> - 当前处于 **v0.5.0**（P0 基线 / P1 做缝已完成，插件化与 AI 原生化已落地；schema `v16`、**1375 tests**）：**不要改对外 URL、CLI 命令、配置键、包名/模块名 `task_center`**。
+> - **架构决策以 `docs/adr/`（ADR-001 ~ ADR-009）与 `docs/planning/`（规划输入说明、简化版 v2、总览）为准**；旧 `docs/01`–`docs/24` 描述的是 SelfLoop 历史/专题设计，与新 ADR 冲突时以新 ADR 为准。术语以 `docs/glossary.md` 为准。
 > - 多用户/空间模型以《SelfLoop 多用户与 AI 协作架构建议-简化版 v2》为准：1 账号 = 1 空间、`owner_id` + `actor_id`、Delivery 副本是唯一共享机制；不采用 Workspace / Membership / RBAC 权限矩阵 / Connection / Assignment 状态机。
-> - 旧项目 `~/code/task_center` 保持运行；本仓库当前基线仍是 SelfLoop v0.4.0（包名 `self-loop`、模块 `task_center`、CLI `self-loop`），迁移策略见 `docs/migration-strategy.md`。
+> - 旧项目 `~/code/task_center` 保持运行；本仓库当前版本为 SelfLoop v0.5.0（schema v16、1375 tests；包名 `self-loop`、模块 `task_center`、CLI `self-loop`），迁移策略见 `docs/migration-strategy.md`。
 > - 不提交运行数据（`var/`、`.env`、SQLite、日志、缓存、密钥）；许可 MIT，开源边界见 `docs/open-source-scope.md`。
 >
 > 以下为原 Task Center `AGENTS.md` 规范，在 P0/P1 阶段继续有效（除与上述 SelfLoop 说明或 `docs/adr/` 冲突处）。
@@ -15,15 +15,16 @@
 
 ## 1. 项目定位
 
-SelfLoop 是一个**本地优先**的任务中心。v0.1.0 聚焦：把一条 shell 命令导入为可复用脚本，管理参数/任务，在本地 Web 界面中选择文件/目录并主动执行，查看输入、输出、错误和简洁摘要。v0.2.0 加入任务级 cron 定时；v0.2.1 加入报告链接代理、点击统计和结果文件查看；v0.2.2 默认安全阅读模式，新增最新结果页和 Markdown 上传；v0.3.0 增加定时成功策略；v0.4.0 增加周计划、周总结、父总结、追加与可选 AI 汇总；当前包版本为 v0.4.0，v0.3.0 规划的运维功能尚未实现；interval/condition 在后续版本。
+SelfLoop 是一个**本地优先**的任务中心。v0.1.0 聚焦：把一条 shell 命令导入为可复用脚本，管理参数/任务，在本地 Web 界面中选择文件/目录并主动执行，查看输入、输出、错误和简洁摘要。v0.2.0 加入任务级 cron 定时；v0.2.1 加入报告链接代理、点击统计和结果文件查看；v0.2.2 默认安全阅读模式，新增最新结果页和 Markdown 上传；v0.3.0 增加定时成功策略；v0.4.0 增加周计划、周总结、父总结、追加与可选 AI 汇总；当前包版本为 v0.5.0（schema v16），备份/恢复（#41）已实现，gc/通知/指标等其余运维功能尚未实现；interval/condition 在后续版本。
 
 - 技术栈：Python 3.11+、uv、FastAPI、Jinja2、原生 JS/CSS（无 Node 构建）、markdown-it-py（结果文件渲染）、Pydantic v2、SQLAlchemy 2 async + SQLite、Typer/Rich；可选外部出图工具 imagekit（Node，独立子进程，不进入构建链）。
 - 独立附加功能：`/visuals` 最近周数据可视化（v0.4.1，见 [19](docs/19-weekly-visuals.md)）；只读 planner 指标，调用外部 imagekit 生成 PNG，不接入周总结/调度器。
 - 独立附加工具：`scripts/health/` 下的 Garmin 健康取数（睡眠/身体电量（7 天窗口切片）/训练状态/HRV，按天 JSON 与 ISO 周聚合，见 [20](docs/20-garmin-health.md)）；周总结自动带健康行、`self-loop health append` 历史追加、每周一 06:00 抓取最近完整周；不改数据库 schema。
 - 独立附加功能：`self-loop health runs` 拉取 Garmin 跑步活动、下载解析 FIT 跑步动态（触地平衡/触地时间/垂直振幅/垂直比率/步幅），按公里分段、写入 `var/health/runs/` 与 weekly `runs`，回写 `life/运动` 周计划卡片的 `<!-- garmin:run -->` 机器块，并把跑步动态写进周总结「本周数据」（见 [21](docs/21-garmin-runs.md) 与 [18](docs/18-v0.4.0-weekly-planner.md)）；复用同一 token，不改数据库 schema。
+- 独立附加功能：`scripts/daily_cards.py` 从本地 git 提交与 `docs/selfdev/YYYY-MM-DD.md` 日志生成每日周计划卡片草稿（只读、纯标准库、不联网，见 [24](docs/24-daily-card-drafts.md)）。
 - 领域模型：**Script（脚本模板+参数）→ Task（脚本+保存参数）→ Run（一次执行）**。
 - 运行模型：`self-loop serve` 启动 Web 服务 + 进程内执行器；SQLite 是唯一状态源；任务在子进程中以 argv 执行，不经过 shell。
-- 当前阶段：**包版本 v0.4.0**：v0.2.0 任务级 cron、进程内调度器、schema v2；v0.2.1 链接代理、点击统计、结果文件查看、schema v3；v0.2.2 安全阅读模式、最新结果页、Markdown 上传；v0.3.0 定时成功策略 schema v4；v0.4.0 周计划、周总结、父总结/追加、可选 AI 汇总、schema v5；v0.4.1 独立 `/visuals` 周数据可视化；Garmin 跑步 FIT 动态与卡片回写（当前全量 613 tests）。v0.3.0 规划的 gc、备份、通知、指标尚未实现。v0.1.1 的 `cd`/解释器/`uv run`/`--help` 参数命名已实现；Bash wrapper 与 AI 解析器设计完成（[12](docs/12-ai-parser-and-shell-wrapper.md)），待实现；interval/condition/YAML/自动重试未实现。`scripts/` 另含独立的技术雷达抓取/周报/服务器结果同步辅助工具（[13](docs/13-tech-radar.md)），可通过链接 API 与 SelfLoop 集成。
+- 当前阶段：**包版本 v0.5.0**：v0.2.0 任务级 cron、进程内调度器、schema v2；v0.2.1 链接代理、点击统计、结果文件查看、schema v3；v0.2.2 安全阅读模式、最新结果页、Markdown 上传；v0.3.0 定时成功策略 schema v4；v0.4.0 周计划、周总结、父总结/追加、可选 AI 汇总、schema v5；v0.4.1 独立 `/visuals` 周数据可视化；Garmin 跑步 FIT 动态与卡片回写；v0.5.0 周期复盘对话化/动态过程+静态总结（schema v12–v15）、文件中心三 Tab 与插件文件源（#39）、GitHub 数据源插件（#36，schema v16）与只读助手工具（#40）、备份/恢复（#41）、每日卡片草稿 `scripts/daily_cards.py`（#42）、复盘 AI 质量测评与清理（#44）。当前全量 **1375 tests**，schema `v16`。gc/通知/指标、Web 备份恢复向导、Bash wrapper/AI 解析器尚未实现。v0.1.1 的 `cd`/解释器/`uv run`/`--help` 参数命名已实现；Bash wrapper 与 AI 解析器设计完成（[12](docs/12-ai-parser-and-shell-wrapper.md)），待实现；interval/condition/YAML/自动重试未实现。`scripts/` 另含独立的技术雷达抓取/周报/服务器结果同步辅助工具（[13](docs/13-tech-radar.md)），可通过链接 API 与 SelfLoop 集成。
 
 ## 2. 开始前必读
 
@@ -39,6 +40,9 @@ SelfLoop 是一个**本地优先**的任务中心。v0.1.0 聚焦：把一条 sh
 8. `docs/17-v0.2.2-reader-mode.md`（v0.2.2 安全阅读模式/最新结果/上传）
 9. `docs/18-v0.4.0-weekly-planner.md`（v0.4.0 周计划/周总结/父总结/AI 汇总）
 10. `docs/19-weekly-visuals.md`（v0.4.1 最近周数据可视化，imagekit 出图）
+11. `docs/22-github-data-source.md`（GitHub 数据源插件与只读助手工具，schema v16）
+12. `docs/23-backup-and-restore.md`（备份与恢复 CLI、每日定时备份）
+13. `docs/24-daily-card-drafts.md`（`scripts/daily_cards.py` 每日卡片草稿）与 `docs/review-ai-eval.md`（复盘 AI 质量改造/测评）
 
 写代码前再读与任务相关的专题：`02` 架构、`05` 执行、`06` 数据模型、`07` 接口。文档 03–07 描述 v0.2+ 方向；链接代理/结果文件以文档 15 为准，安全阅读模式/最新结果/上传以文档 17 为准，周计划/周总结以文档 18 为准。
 
@@ -51,7 +55,7 @@ SelfLoop 是一个**本地优先**的任务中心。v0.1.0 聚焦：把一条 sh
 5. **默认安全。** 任务以 argv 执行，不经过 shell；Web/API 默认绑定 `127.0.0.1`；mutating API 需要 Origin/Host 校验，并拒绝 `Origin: null`；参数选择器只通过 fs API 访问允许根目录且不读取内容；结果文件页只读取显式配置的 artifact roots，并限制路径/扩展名/大小。
 6. **时间统一 UTC。** 存储与 API 用 UTC；界面按配置时区展示。
 7. **不提交运行数据。** `var/`、`.venv/`、日志、数据库、`.env`、`self-loop.local.toml`、密钥一律不提交。
-8. **不要静默扩 scope。** v0.1.0 只做手动执行与 Web UI；v0.2.0 只做任务级 cron；v0.2.1 只做链接代理、点击统计和只读结果文件；v0.2.2 只做安全阅读模式、最新结果页和 Markdown 上传；v0.3.0 已实现定时成功策略（schema v4）；v0.4.0 只做周计划、周总结、父总结/追加与可选 AI 汇总（schema v5），gc/备份/通知/指标/鉴权等尚未实现；外链正文抓取、interval/condition/YAML/重试/通知/DAG/分布式/多用户仍不在当前版本；需要时先改路线图与版本设计。
+8. **不要静默扩 scope。** v0.1.0 只做手动执行与 Web UI；v0.2.0 只做任务级 cron；v0.2.1 只做链接代理、点击统计和只读结果文件；v0.2.2 只做安全阅读模式、最新结果页和 Markdown 上传；v0.3.0 已实现定时成功策略（schema v4）；v0.4.0 周计划、周总结、父总结/追加与可选 AI 汇总（schema v5）；v0.5.0 周期复盘、GitHub 数据源/助手工具、备份/恢复（#41，不新增 schema）、每日卡片草稿脚本；gc/通知/指标/鉴权等尚未实现；外链正文抓取、interval/condition/YAML/重试/通知/DAG/分布式/多用户仍不在当前版本；需要时先改路线图与版本设计。
 
 ## 4. 常用命令
 
@@ -128,7 +132,7 @@ tests/                    # unit / api
 var/                      # 运行时数据（忽略）
 tech-radar.toml           # 技术雷达配置；tech-radar.local.toml 为忽略的本机覆盖
 .env                      # 忽略的本机环境；代理开关/地址、SelfLoop URL
-# v0.4.0+ 规划：interval/condition、manifests/triggers、标签管理、6/7/8 天周期
+# v0.5.0+ 规划：interval/condition、manifests/triggers、标签管理、6/7/8 天周期
 ```
 
 依赖方向：`web`/`api`/`cli` → `services` → `storage`/`executor`/`parsing`；`scheduler` → `services`，`api` 启动/停止 `scheduler`。禁止在 Web/API/CLI 写 SQL 或直接启动子进程；禁止 `storage` 依赖 `api`。
@@ -152,7 +156,7 @@ tech-radar.toml           # 技术雷达配置；tech-radar.local.toml 为忽略
 - 新行为必须有测试，包含失败路径（非法输入、超时、取消、路径越界、Origin 拒绝）。
 - 单元测试不碰真实网络；纯函数不碰文件系统；需要临时目录的测试用 `tmp_path`；API 用 ASGITransport；e2e 用随机端口。
 - 子进程测试用 `sys.executable -c`，确保进程被清理。
-- v0.1.0 已覆盖：命令解析、参数校验、模板渲染、摘要、执行成功/失败/超时、fs 根限制、Host/Origin 拒绝。v0.2.1 新增链接 URL/去重/点击、代理跳转、报告链接映射、artifacts 路径/符号链接/大小/Markdown 渲染测试；v0.2.2 新增安全模式路由白名单、最新周回退、Markdown 上传/拒绝/路径穿越测试；定时成功策略新增跨月/跨年暂停、失败/手动不暂停、v3→v4 迁移测试；服务器结果同步新增配置、路径校验、rsync 参数、失败/超时测试；周报 v2 新增 inputs/文件输入、历史抑制、周期、分节、点击反馈测试；周总结本周数据新增跑步/力量/工作天数/工作项分类、工作天数手动覆盖、旧总结回填、缺数据渲染与正文一致性核验测试；周数据可视化新增 combo 缺口、按周分组 counts、渲染缓存/强制刷新/假 harness、页面降级与图片路径校验测试；Garmin 健康取数新增端点 URL、真实训练结构/设备选择、body battery 7 天切片、深睡 0 判断、missing/空数据、ISO 周聚合、周总结健康行、父总结剥离、历史追加 dry-run/幂等、定时注册、fixture 离线与 token 权限测试；Garmin 跑步新增活动分页/筛选、FIT zip 解析、跑步动态/缺失字段、按公里分段/lap 回退、weekly runs 距离加权/趋势/合并、卡片机器块替换/一天两跑、`--dry-run` 不建库、周总结跑步动态两行/父总结剥离/核验不误报、机器块优先解析/手写数字忽略/一天多跑计数、周总结标记行渲染剥离/`health clean-markers` 清理幂等、`health append --update` 整节替换/跑步动态两行测试；力量次数新增强制回填/不叠加测试（只有跑步卡片时回退旧总结运动小节，卡片含力量时不叠加）；当前共 613 tests。
+- v0.1.0 已覆盖：命令解析、参数校验、模板渲染、摘要、执行成功/失败/超时、fs 根限制、Host/Origin 拒绝。v0.2.1 新增链接 URL/去重/点击、代理跳转、报告链接映射、artifacts 路径/符号链接/大小/Markdown 渲染测试；v0.2.2 新增安全模式路由白名单、最新周回退、Markdown 上传/拒绝/路径穿越测试；定时成功策略新增跨月/跨年暂停、失败/手动不暂停、v3→v4 迁移测试；服务器结果同步新增配置、路径校验、rsync 参数、失败/超时测试；周报 v2 新增 inputs/文件输入、历史抑制、周期、分节、点击反馈测试；周总结本周数据新增跑步/力量/工作天数/工作项分类、工作天数手动覆盖、旧总结回填、缺数据渲染与正文一致性核验测试；周数据可视化新增 combo 缺口、按周分组 counts、渲染缓存/强制刷新/假 harness、页面降级与图片路径校验测试；Garmin 健康取数新增端点 URL、真实训练结构/设备选择、body battery 7 天切片、深睡 0 判断、missing/空数据、ISO 周聚合、周总结健康行、父总结剥离、历史追加 dry-run/幂等、定时注册、fixture 离线与 token 权限测试；Garmin 跑步新增活动分页/筛选、FIT zip 解析、跑步动态/缺失字段、按公里分段/lap 回退、weekly runs 距离加权/趋势/合并、卡片机器块替换/一天两跑、`--dry-run` 不建库、周总结跑步动态两行/父总结剥离/核验不误报、机器块优先解析/手写数字忽略/一天多跑计数、周总结标记行渲染剥离/`health clean-markers` 清理幂等、`health append --update` 整节替换/跑步动态两行测试；力量次数新增强制回填/不叠加测试（只有跑步卡片时回退旧总结运动小节，卡片含力量时不叠加）；当前共 1375 tests（schema v16）。
 - 技术雷达测试放 `tests/unit/test_tech_radar_*.py`，不访问真实网络，fixture 放 `tests/unit/fixtures/tech_radar/`；SOCKS5 用本机假服务器，SSH 用假进程。
 - 新增功能必须补测试；覆盖率参考：解析器/参数/摘要 ≥ 85%，整体 ≥ 75%。
 
@@ -212,6 +216,11 @@ tech-radar.toml           # 技术雷达配置；tech-radar.local.toml 为忽略
 | v0.2.1 链接代理/点击统计/结果文件 | `docs/15-v0.2.1-link-proxy-and-artifacts.md` |
 | v0.2.2 安全阅读模式/最新结果/上传 | `docs/17-v0.2.2-reader-mode.md` |
 | v0.4.0 周计划/周总结/父总结/AI 汇总 | `docs/18-v0.4.0-weekly-planner.md` |
+| GitHub 数据源插件与账号基本信息/只读助手工具（#36/#40） | `docs/22-github-data-source.md` |
+| 备份与恢复、每日定时备份（#41） | `docs/23-backup-and-restore.md` |
+| 每日周计划卡片草稿（#42） | `docs/24-daily-card-drafts.md` |
+| 复盘材料汇总与 AI 质量测评（#38/#44） | `docs/review-material-digest.md`、`docs/review-ai-eval.md` |
+| 文件中心三 Tab 与插件文件源（#39） | `docs/15-v0.2.1-link-proxy-and-artifacts.md`、`docs/plugins.md` |
 | 最近周数据可视化（imagekit 出图） | `docs/19-weekly-visuals.md` |
 | Garmin 健康数据取数（睡眠/身体电量/训练状态/HRV） | `docs/20-garmin-health.md` |
 | Garmin 跑步 FIT 动态与周计划卡片回写 | `docs/21-garmin-runs.md` |
