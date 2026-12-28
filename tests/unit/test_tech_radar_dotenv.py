@@ -14,6 +14,8 @@ def test_dotenv_values_parses_quotes_comments_and_prefixes(tmp_path: Path) -> No
 export TECH_RADAR_PROXY_ENABLED=true
 TECH_RADAR_PROXY_URL="socks5h://127.0.0.1:1081"
 TASK_CENTER_URL='http://127.0.0.1:8765/#value'
+SELF_LOOP_URL=http://127.0.0.1:8324
+SELF_LOOP_TOKEN="sl-token-value"
 TECH_RADAR_EMPTY=
 TECH_RADAR_HASH="a#b"
 TECH_RADAR_QUOTED_COMMENT="value" # trailing comment
@@ -26,6 +28,8 @@ PATH=/should/not/load
     assert values["TECH_RADAR_PROXY_ENABLED"] == "true"
     assert values["TECH_RADAR_PROXY_URL"] == "socks5h://127.0.0.1:1081"
     assert values["TASK_CENTER_URL"] == "http://127.0.0.1:8765/#value"
+    assert values["SELF_LOOP_URL"] == "http://127.0.0.1:8324"
+    assert values["SELF_LOOP_TOKEN"] == "sl-token-value"
     assert values["TECH_RADAR_EMPTY"] == ""
     assert values["TECH_RADAR_HASH"] == "a#b"
     assert values["TECH_RADAR_QUOTED_COMMENT"] == "value"

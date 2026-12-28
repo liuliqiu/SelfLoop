@@ -45,8 +45,9 @@ uv run python scripts/report_weekly.py \
 # 有旧 SQLite 时回填便携 inputs/
 uv run python scripts/export_inputs.py --home var/radar
 
-# 启用 SelfLoop 链接代理：先启动服务，再生成报告
+# 启用 SelfLoop 链接代理：先启动服务并准备好 API token，再生成报告
 uv run self-loop serve --no-open
+uv run self-loop token create omar --name radar-weekly   # 生成 API token，写入 0600 的 .env 或环境变量
 uv run python scripts/report_weekly.py --week last
 
 # 查看状态
@@ -167,7 +168,7 @@ enabled = [
 - `fetch_daily.py` 读取 `[sources].enabled`；月度源 `cih_index` / `yiche` 不放在该列表中，可用单源脚本抓取，或由 `fetch_monthly.py` 作为月度聚合入口抓取。
 - `--config PATH` 指定配置；`--home PATH` 覆盖数据根目录。
 - `tech-radar.local.toml`（已忽略）会与 `tech-radar.toml` 深合并；适合放本机 SSH 隧道参数。
-- `.env`（已忽略）在 CLI 启动时读取代理开关/地址、SelfLoop URL 等；实际 shell 环境变量优先。
+- `.env`（已忽略）在 CLI 启动时读取代理开关/地址、SelfLoop URL/token 等；实际 shell 环境变量优先。
 - `raw_dir` / `markdown_dir` / `output_dir` 可指向 Obsidian、笔记目录等外部路径。
 - 来源分为 `list`（榜单型）和 `content`（内容型）；`cih_index`、`yiche` 是 content，其余是 list。类型写在 `inputs/` 的 run、报告 JSON 和过程文档中。
 - 内容型来源可启用 `[ai]` 生成逐条摘要；密钥放 `.env` 的 `TECH_RADAR_AI_API_KEY`。关闭或失败时周报回退规则摘要。
@@ -201,7 +202,7 @@ auto_start = true
 ssh_target = "<user>@<server>"
 ```
 
-`.env` 在 CLI 启动时读取：当前目录优先，其次仓库根目录；实际 shell 环境变量优先。支持 `TECH_RADAR_*`、`TASK_CENTER_*` 和 `YICHE_*` 前缀。
+`.env` 在 CLI 启动时读取：当前目录优先，其次仓库根目录；实际 shell 环境变量优先。支持 `TECH_RADAR_*`、`TASK_CENTER_*`、`SELF_LOOP_*` 和 `YICHE_*` 前缀。
 
 ```bash
 # 自动启动隧道，只代理 GitHub / Hugging Face，其他源直连
@@ -331,9 +332,34 @@ uv run python scripts/report_weekly.py --week last --feedback
 ```
 
 - 不指定时：自动尝试 SelfLoop；不可用时 warning 并保留原链接。
-- `--link-proxy` 强制启用；API 失败时报告生成失败。
+- `--link-proxy` 强制启用；API 失败时报告生成失败（含鉴权失败，行为不变）。
 - `--no-link-proxy` 关闭链接登记，保留原链接。
 - 结果文件可在 SelfLoop `/artifacts` 查看，点击数据在 `/links`。
+
+### SelfLoop 链接代理鉴权
+
+SelfLoop 的 `/api/v1/links` 需要 Bearer token，脚本会从环境变量读取并在请求头带 `Authorization: Bearer <token>`：
+
+```bash
+# 生成 API token（只显示一次）
+uv run self-loop token create omar --name radar-weekly
+
+# 方式一：环境注入（推荐给 cron/systemd）
+export SELF_LOOP_URL=http://127.0.0.1:8324
+export SELF_LOOP_TOKEN=sl_xxx
+
+# 方式二：权限 0600 的 .env（已被 .gitignore 忽略，不要提交或打印）
+install -m 600 /dev/null .env
+cat >> .env <<'EOF'
+SELF_LOOP_URL=http://127.0.0.1:8324
+SELF_LOOP_TOKEN=sl_xxx
+EOF
+```
+
+- `SELF_LOOP_URL`（默认 `http://127.0.0.1:8765`）优先于旧的 `TASK_CENTER_URL`；`SELF_LOOP_TOKEN` 优先于旧的 `TASK_CENTER_TOKEN`（旧 Task Center token 在 SelfLoop 下无效，仅作兼容）。
+- 未配置 token 时不发送 `Authorization` 头（兼容未启用鉴权的旧部署）；此时 API 返回 401 会按上面的失败规则处理。
+- token 只从环境变量/`.env` 读取，strip 后使用；含换行或控制字符会被拒绝，且不会出现在日志、错误消息、过程文档或报告输出中。
+- 推荐用 `0600` 文件或进程环境注入，不要写入仓库、配置模板或命令行参数。
 
 ## 调度
 
@@ -463,6 +489,8 @@ uv run python scripts/sync_radar.py --include output --include markdown
 - `TECH_RADAR_SYNC_TIMEOUT`：每个目录的 rsync 超时秒数，默认 300。
 - `TECH_RADAR_ZHIHU_COOKIE`：可选，仅用于知乎请求，不落盘。
 - `TECH_RADAR_PRODUCT_HUNT_FEED`：可选，覆盖 Product Hunt Atom feed URL。
+- `SELF_LOOP_URL`（兼容 `TASK_CENTER_URL`）：SelfLoop 链接代理地址，默认 `http://127.0.0.1:8765`。
+- `SELF_LOOP_TOKEN`（兼容 `TASK_CENTER_TOKEN`）：SelfLoop API token（`self-loop token create` 生成），空值视为无 token；只用 `Authorization: Bearer` 发送，不写入日志/报告。
 
 ## 每日周计划卡片草稿（daily_cards.py）
 

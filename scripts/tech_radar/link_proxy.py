@@ -22,12 +22,19 @@ class LinkProxyClient:
     http: HttpClient = field(
         default_factory=lambda: UrllibHttpClient(timeout_seconds=5.0, retries=1)
     )
+    token: str | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         self.base_url = self.base_url.rstrip("/")
         parsed = urlsplit(self.base_url)
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise LinkProxyError(f"SELF_LOOP_URL/TASK_CENTER_URL 无效: {self.base_url}")
+        self.token = _normalize_token(self.token)
+
+    def _auth_headers(self) -> dict[str, str] | None:
+        if not self.token:
+            return None
+        return {"Authorization": f"Bearer {self.token}"}
 
     def proxy_urls(self, items: Iterable[tuple[str, str]], *, source: str) -> dict[str, str]:
         mapping: dict[str, str] = {}
@@ -39,6 +46,7 @@ class LinkProxyClient:
                 response = self.http.request(
                     "POST",
                     f"{self.base_url}/api/v1/links",
+                    headers=self._auth_headers(),
                     json_body={
                         "url": url,
                         "title": (title or "").strip()[:500],
@@ -77,6 +85,7 @@ class LinkProxyClient:
                 response = self.http.request(
                     "GET",
                     f"{self.base_url}/api/v1/links?{query}",
+                    headers=self._auth_headers(),
                 )
             except HttpError as exc:
                 raise LinkProxyError(f"读取链接反馈失败: {exc}") from exc
@@ -110,4 +119,18 @@ def link_proxy_from_env(enabled: bool | None) -> LinkProxyClient | None:
         or os.environ.get("TASK_CENTER_URL")
         or "http://127.0.0.1:8765"
     )
-    return LinkProxyClient(base_url=base_url)
+    token = os.environ.get("SELF_LOOP_TOKEN") or os.environ.get("TASK_CENTER_TOKEN") or None
+    return LinkProxyClient(base_url=base_url, token=token)
+
+
+def _normalize_token(raw: str | None) -> str | None:
+    """Strip and validate an API token without echoing its value in errors."""
+
+    if raw is None:
+        return None
+    token = raw.strip()
+    if not token:
+        return None
+    if any(ord(character) < 0x20 or ord(character) == 0x7F for character in token):
+        raise LinkProxyError("SELF_LOOP_TOKEN 无效: 不能包含换行或控制字符")
+    return token

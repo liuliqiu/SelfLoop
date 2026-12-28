@@ -151,7 +151,7 @@ enabled = [
 - `--home` 覆盖 `home`，相对子路径随新 home 解析。
 - 配置优先级：`--config` > `TECH_RADAR_CONFIG` > 当前目录 `tech-radar.local.toml` + `tech-radar.toml` > 仓库根目录同名文件 > 内置默认值。
 - 显式 `--config` / `TECH_RADAR_CONFIG` 只读单个文件；同目录的 `tech-radar.local.toml` 会与 `tech-radar.toml` 深合并，适合放本机 SSH 隧道参数，且已被 `.gitignore` 忽略。
-- `.env`（已忽略）在 CLI 启动时加载，适合放代理开关/地址和 Task Center URL；实际 shell 环境变量优先。
+- `.env`（已忽略）在 CLI 启动时加载，适合放代理开关/地址和 SelfLoop URL/token；实际 shell 环境变量优先。
 
 ### 4.1 代理与 SSH 隧道
 
@@ -170,7 +170,7 @@ auto_start = true
 ssh_target = "<user>@<server>"
 ```
 
-- `.env` 在 CLI 启动时读取：当前目录优先，其次仓库根目录；实际 shell 环境变量优先。只加载 `TECH_RADAR_*`、`TASK_CENTER_*` 和 `YICHE_*` 前缀。
+- `.env` 在 CLI 启动时读取：当前目录优先，其次仓库根目录；实际 shell 环境变量优先。只加载 `TECH_RADAR_*`、`TASK_CENTER_*`、`SELF_LOOP_*` 和 `YICHE_*` 前缀。
 - `TECH_RADAR_PROXY_ENABLED` 控制是否启用；`TECH_RADAR_PROXY_URL` 控制地址；TOML 中不再接受 `enabled`/`url`。
 - SOCKS5 客户端只使用标准库，支持 `socks5://`/`socks5h://`，可选用户名/密码；域名由远端解析。
 - 只代理 `hosts` 匹配的域名，默认 GitHub 和 Hugging Face；其他源直连。`hosts = []` 表示全部代理。
@@ -491,15 +491,26 @@ uv run python scripts/sync_radar.py
 - `export_inputs.py` 从 SQLite 回填 `inputs/`，已有服务器数据先回填再同步。
 - 退出码：0 成功/partial；1 有 failed 源，或指定 `--require-complete` 时有 failed/不完整源；2 配置/参数/存储/输入错误。
 - `--require-complete` 适合 Task Center 定时任务：只有完整抓到目标数据才返回 0，便于“成功后暂停”策略生效。
-- 环境变量：`TECH_RADAR_CONFIG`、`TECH_RADAR_HOME`、`TECH_RADAR_TZ`、`TECH_RADAR_TIMEOUT`、`TECH_RADAR_RETRIES`、`TECH_RADAR_DELAY`、`TECH_RADAR_PROXY_ENABLED`、`TECH_RADAR_PROXY_URL`、`TECH_RADAR_PROXY_HOSTS`、`TECH_RADAR_PROXY_AUTO_START`、`TECH_RADAR_SSH_TARGET`、`TECH_RADAR_SYNC_TARGET`、`TECH_RADAR_SYNC_REMOTE_HOME`、`TECH_RADAR_SYNC_LOCAL_HOME`、`TECH_RADAR_SYNC_INCLUDE`、`TECH_RADAR_SYNC_TIMEOUT`、`TECH_RADAR_MAX_SECTION_ITEMS`、`TECH_RADAR_HISTORY_WEEKS`、`TECH_RADAR_FEEDBACK_WEIGHT`、`TECH_RADAR_REPEAT_POLICY`、`TECH_RADAR_ZHIHU_COOKIE`、`TECH_RADAR_PRODUCT_HUNT_FEED`、`TECH_RADAR_AI_ENABLED`、`TECH_RADAR_AI_BASE_URL`、`TECH_RADAR_AI_MODEL`、`TECH_RADAR_AI_API_KEY_ENV`、`TECH_RADAR_AI_TIMEOUT`、`TECH_RADAR_AI_MAX_INPUT_CHARS`、`TECH_RADAR_AI_MAX_OUTPUT_TOKENS`、`TECH_RADAR_YICHE_MONTH`、`YICHE_PC_SECRET`、`YICHE_PC_CID`、`TASK_CENTER_URL`。
+- 环境变量：`TECH_RADAR_CONFIG`、`TECH_RADAR_HOME`、`TECH_RADAR_TZ`、`TECH_RADAR_TIMEOUT`、`TECH_RADAR_RETRIES`、`TECH_RADAR_DELAY`、`TECH_RADAR_PROXY_ENABLED`、`TECH_RADAR_PROXY_URL`、`TECH_RADAR_PROXY_HOSTS`、`TECH_RADAR_PROXY_AUTO_START`、`TECH_RADAR_SSH_TARGET`、`TECH_RADAR_SYNC_TARGET`、`TECH_RADAR_SYNC_REMOTE_HOME`、`TECH_RADAR_SYNC_LOCAL_HOME`、`TECH_RADAR_SYNC_INCLUDE`、`TECH_RADAR_SYNC_TIMEOUT`、`TECH_RADAR_MAX_SECTION_ITEMS`、`TECH_RADAR_HISTORY_WEEKS`、`TECH_RADAR_FEEDBACK_WEIGHT`、`TECH_RADAR_REPEAT_POLICY`、`TECH_RADAR_ZHIHU_COOKIE`、`TECH_RADAR_PRODUCT_HUNT_FEED`、`TECH_RADAR_AI_ENABLED`、`TECH_RADAR_AI_BASE_URL`、`TECH_RADAR_AI_MODEL`、`TECH_RADAR_AI_API_KEY_ENV`、`TECH_RADAR_AI_TIMEOUT`、`TECH_RADAR_AI_MAX_INPUT_CHARS`、`TECH_RADAR_AI_MAX_OUTPUT_TOKENS`、`TECH_RADAR_YICHE_MONTH`、`YICHE_PC_SECRET`、`YICHE_PC_CID`、`SELF_LOOP_URL`、`SELF_LOOP_TOKEN`、`TASK_CENTER_URL`、`TASK_CENTER_TOKEN`。
 
-### 10.1 Task Center 链接代理
+### 10.1 SelfLoop 链接代理
 
-- 启用条件：Task Center 正在运行，且内置 `link-proxy` 插件已启用（提供 `/links` `/l/{id}` `/api/v1/links`；未启用时 API 404，脚本自动降级保留原始链接）；`TASK_CENTER_URL` 默认 `http://127.0.0.1:8765`。
-- 不指定时自动尝试，API 失败则 warning 并保留原链接；`--link-proxy` 强制启用（失败则报告生成失败）；`--no-link-proxy` 保持原链接。
+- 启用条件：SelfLoop 正在运行，且内置 `link-proxy` 插件已启用（提供 `/links` `/l/{id}` `/api/v1/links`；未启用时 API 404，脚本自动降级保留原始链接）；`SELF_LOOP_URL`（兼容旧 `TASK_CENTER_URL`）默认 `http://127.0.0.1:8765`。
+- SelfLoop 鉴权：`/api/v1/links` 需要 Bearer token，脚本对 POST `/api/v1/links` 和 GET `/api/v1/links?...` 均发送 `Authorization: Bearer <token>`。
+  - token 由 `self-loop token create <user> --name <name>` 生成；填到 `SELF_LOOP_TOKEN`（兼容旧 `TASK_CENTER_TOKEN`，旧 Task Center token 在 SelfLoop 下无效），空值视为无 token。
+  - 未配置 token 时不发送 `Authorization` 头（向后兼容）；此时若服务端要求鉴权会返回 401，并按下面的失败规则处理。
+  - token 建议放在权限 0600 的 `.env`（已被 `.gitignore` 忽略）或用进程环境注入；不写入仓库、配置模板、日志、过程文档或报告输出。脚本会 strip 后使用，并拒绝含换行/控制字符的 token，错误消息中不回显 token。
+  - 示例：
+
+    ```dotenv
+    # .env（chmod 600，不提交）
+    SELF_LOOP_URL=http://127.0.0.1:8324
+    SELF_LOOP_TOKEN=sl_xxx
+    ```
+
+- 不指定时自动尝试，API 失败则 warning 并保留原链接；`--link-proxy` 强制启用（失败则报告生成失败，鉴权失败同样失败）；`--no-link-proxy` 保持原链接。
 - 只登记需要外链的周报选中条目；内容型条目改用抓取 Markdown 的 `/artifacts/view` 链接，不登记代理。
 - 摘要 Markdown/JSON 使用代理 URL 或内容抓取 Markdown URL，过程文档保留原始 URL 作为审计。
-- 不再需要 API token；Task Center 默认只监听回环地址。
 - 点击统计与结果文件查看见 [15-v0.2.1-link-proxy-and-artifacts.md](15-v0.2.1-link-proxy-and-artifacts.md)。
 
 ## 11. 调度与服务器运行
@@ -519,7 +530,7 @@ uv run python scripts/sync_radar.py
 
 - 不访问真实网络；源解析用注入 `HttpClient` + 裁剪 fixture。
 - SOCKS5 握手/认证/失败和 SSH 隧道生命周期使用本地假服务器/假进程。
-- 覆盖：14 源解析、月度源周内可见性、标签/标题分类与同分优先级、配置路径与 local 合并、raw/meta/markdown、SQLite upsert/周聚合、动态 taxonomy、周报/过程文档、HTTP 重试、代理路由、CLI 参数、Task Center 链接登记与摘要 URL 映射、内容型来源类型/AI 摘要/失败回退/抓取 Markdown 链接、服务器同步配置/路径校验/rsync 参数/失败与超时。
+- 覆盖：14 源解析、月度源周内可见性、标签/标题分类与同分优先级、配置路径与 local 合并、raw/meta/markdown、SQLite upsert/周聚合、动态 taxonomy、周报/过程文档、HTTP 重试、代理路由、CLI 参数、SelfLoop 链接登记（含 `SELF_LOOP_TOKEN`/`TASK_CENTER_TOKEN` 兼容与 Bearer 头）与摘要 URL 映射、内容型来源类型/AI 摘要/失败回退/抓取 Markdown 链接、服务器同步配置/路径校验/rsync 参数/失败与超时。
 - 手工冒烟：逐源真实抓取、自动隧道/复用隧道、重复抓取、生成周报、修改 taxonomy 重新生成、从服务器同步结果。
 
 ## 13. 验收
@@ -544,6 +555,6 @@ uv run python scripts/sync_radar.py
 - [ ] 内容型来源在启用 AI 时生成逐条摘要并保存；AI 不可用时回退规则摘要且不影响抓取。
 - [ ] 周报中内容型条目链接为抓取 Markdown 的 `/artifacts/view?path=...`，介绍优先使用 AI 摘要；榜单型仍为原始链接或代理链接。
 - [ ] Task Center 运行时，榜单型报告摘要链接为 Task Center 代理 URL；过程文档保留原链接。
-- [ ] `--no-link-proxy` 可生成原链接报告；Task Center 不可达时显式启用会失败。
+- [ ] `--no-link-proxy` 可生成原链接报告；SelfLoop 不可达或鉴权失败时显式 `--link-proxy` 会失败。
 - [ ] Task Center `/artifacts` 可查看本周 output 文件和内容型来源的抓取 Markdown。
 - [ ] `ruff`、`mypy src scripts`、`pytest` 全绿。

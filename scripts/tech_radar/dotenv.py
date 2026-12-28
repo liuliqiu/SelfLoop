@@ -6,7 +6,7 @@ import os
 from collections.abc import Sequence
 from pathlib import Path
 
-DEFAULT_PREFIXES: tuple[str, ...] = ("TECH_RADAR_", "TASK_CENTER_", "YICHE_")
+DEFAULT_PREFIXES: tuple[str, ...] = ("TECH_RADAR_", "TASK_CENTER_", "SELF_LOOP_", "YICHE_")
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
