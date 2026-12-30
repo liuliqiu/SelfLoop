@@ -10,7 +10,6 @@ paths = [
   'samples/.*',
   # Public frontend signing constant used by the yiche public web rank API (not a personal credential).
   'scripts/tech_radar/yiche.py',
-  'docs/.*\.md$',
 ]
 regexes = [
   'sk-(test|example|fake|super-secret|livekey)[A-Za-z0-9_-]*',
