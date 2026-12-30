@@ -238,3 +238,68 @@ tech-radar.toml           # 技术雷达配置；tech-radar.local.toml 为忽略
 | 版本节奏/范围/风险 | `docs/09-roadmap.md` |
 
 如果本文件与专题文档不一致，以专题文档为准，并在同一次变更中修正本文件。
+
+## 13. 文档、自开发归档与敏感信息规范
+
+> 本节优先级高于历史示例和旧归档习惯；违反本节的内容必须在提交前移除。
+
+### 13.1 文档提交边界
+
+- `docs/` 只提交设计文档、ADR、用户文档、决策记录和人工整理后的总结。
+- **禁止提交原始运行产物**：对话/session、trace、完整工具输出、环境变量 dump、执行日志、stdout/stderr 全量文本、数据库、备份和缓存。
+- `docs/selfdev/` **只允许**保留人工整理、已脱敏的每日汇总 `YYYY-MM-DD.md`。
+- 禁止提交 `docs/selfdev/` 下的子目录及任何原始任务归档文件，包括但不限于：
+  - `session.json`
+  - `trace.jsonl`
+  - `task.yaml`
+  - `result.json`
+  - 其他 `*.json` / `*.jsonl` / `*.yaml` / `*.yml` / `*.log` 运行文件
+- 原始运行记录（LikeWater session/trace/task/result、夜间计划、fixture）只保存在本地忽略目录（如 `var/selfdev-archive/`）、`/tmp/opencode/` 或仓库外私有归档，不进入 Git。
+
+### 13.2 禁止提交真实凭据
+
+严禁提交或粘贴到文档/提交信息/截图中的内容：
+
+- API key、GitHub PAT、Bearer token、登录密码、CSRF/session token、cookie、私钥、证书、SSH 密钥
+- `.env` 或任何本地 secret 配置文件内容
+- 带凭据的 URL、`Authorization` 请求头、带 token 的 curl 命令或日志
+- Garmin token、健康/运动个人数据、数据库、备份文件
+- 真实账号、邮箱、服务器登录信息
+
+示例与 fixture 必须使用明显的占位符或合成假值，例如 `sk-example-...`、`<your-token>`、`Bearer <token>`、`<user>@<server>`。
+
+### 13.3 禁止提交个人/内部敏感信息
+
+- 真实服务器 IP、SSH 用户名/目标、内网地址、生产 URL
+- 个人绝对路径（例如 `/home/<user>/...`）；统一使用 `~/...` 或相对路径
+- 个人文件名、健康数据、行程、家庭住址、私人账号等
+- 文档示例统一使用占位符：`<server>`、`<user>`、`~/code/<repo>`、`example.com`
+- 截图、图片、PDF 等附件提交前确认不含个人信息、token、内部页面或 EXIF 定位信息
+
+### 13.4 自开发/夜间任务归档规范
+
+夜间任务和 LikeWater 任务在仓库内只允许沉淀以下信息：
+
+- issue 编号、标题和范围摘要
+- commit hash 与变更摘要
+- 独立验收结论、测试数量、验证命令/结果摘要
+- 花费、耗时、返工次数、遗留缺口
+- 必要的脱敏后结论说明
+
+禁止把完整 `session.json`、`trace.jsonl`、`task.yaml`、`result.json`、工具调用原始输出或环境变量输出复制进 `docs/selfdev/` 或任何 Git 跟踪文件。
+
+### 13.5 提交前检查
+
+提交前必须自查：
+
+1. `git status --ignored`：确认没有将 `docs/selfdev/*/`、`var/`、`.env`、token、日志、缓存加入索引。
+2. `git diff --cached`：逐项检查文档与提交内容是否含密钥、个人路径、服务器 IP、内部地址或原始日志。
+3. 运行 secret scan（本地 `gitleaks` 或 CI 的 secret-scan 任务），不得有真实命中；测试 fixture 的合成假值应加入白名单而不是删除扫描。
+4. `git ls-files docs/selfdev` 应只列出 `YYYY-MM-DD.md`。
+5. 确认没有把测试日志、备份、数据库、`.pytest_cache`、`.venv` 等带入提交。
+
+### 13.6 完成定义新增项
+
+- [ ] `docs/selfdev/` 仅含脱敏后的 `YYYY-MM-DD.md` 汇总，无原始运行产物。
+- [ ] 无真实密钥、token、个人敏感信息、真实服务器 IP 或本机绝对路径进入提交。
+- [ ] secret scan（当前树与历史）通过，必要的合成 fixture 白名单已维护。

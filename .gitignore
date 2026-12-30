@@ -57,3 +57,21 @@ garmin-token*
 
 # Keep the pinned Python version for uv
 !.python-version
+
+# Self-development raw run artifacts (never commit)
+docs/selfdev/*/
+docs/selfdev/**/*.json
+docs/selfdev/**/*.jsonl
+docs/selfdev/**/*.yaml
+docs/selfdev/**/*.yml
+docs/selfdev/**/*.log
+docs/selfdev/**/session.json
+docs/selfdev/**/trace.jsonl
+docs/selfdev/**/task.yaml
+docs/selfdev/**/result.json
+
+# Common local secret/config variants
+*.local.toml
+*.local.json
+*.token
+*.secret

@@ -1,0 +1,22 @@
+# Gitleaks configuration: use defaults plus narrow allowlists for synthetic test fixtures.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allow synthetic test/example fixtures only"
+paths = [
+  'tests/.*',
+  'examples/.*',
+  'samples/.*',
+  # Public frontend signing constant used by the yiche public web rank API (not a personal credential).
+  'scripts/tech_radar/yiche.py',
+  'docs/.*\.md$',
+]
+regexes = [
+  'sk-(test|example|fake|super-secret|livekey)[A-Za-z0-9_-]*',
+  'sk-ant-\.\.\.',
+  'ghp_example[A-Za-z0-9]*',
+  'github_pat_example[A-Za-z0-9_]*',
+  'tc_xxx',
+  'Bearer (<token>|tc_xxx|test[A-Za-z0-9_-]*)',
+]

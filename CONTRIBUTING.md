@@ -59,7 +59,7 @@ TASK_CENTER_DATA_DIR=/tmp/selfloop-data TASK_CENTER_HOST=127.0.0.1 TASK_CENTER_P
 
 设计事实来源：`docs/adr/ADR-001` ~ `ADR-007`、`docs/glossary.md`、`docs/plugins.md`。提交前请确认：
 
-1. **ADR 优先**：行为/契约变更先改 `docs/` 或新增 ADR；`docs/01`–`docs/21` 为旧设计，冲突时以新 ADR 为准。`docs/selfdev/` 是历史归档，不要修改。
+1. **ADR 优先**：行为/契约变更先改 `docs/` 或新增 ADR；`docs/01`–`docs/21` 为旧设计，冲突时以新 ADR 为准。`docs/selfdev/` 仅保留脱敏后的每日 `YYYY-MM-DD.md` 汇总；原始运行记录不入库。
 2. **owner 隔离**：所有业务数据按 owner（local/agent 空间）过滤；任何查询、写操作、API、页面都不得绕开 owner 过滤；跨 owner 访问必须拒绝。新增数据表/服务需带 owner 字段并补充隔离测试（`tests/api/test_isolation_api.py`）。
 3. **认证与写保护**：页面/`/api/v1` 默认需要登录；写请求需要 session+CSRF 或 Bearer API token；`/health` 保持匿名。
 4. **插件化与依赖方向**：
@@ -75,5 +75,5 @@ TASK_CENTER_DATA_DIR=/tmp/selfloop-data TASK_CENTER_HOST=127.0.0.1 TASK_CENTER_P
 - 提交信息使用 Conventional Commits 风格（`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`），说明变更动机与范围；关联 issue 用 `#<n>`。
 - PR 应聚焦单一主题，描述：改了什么、为什么、如何验证（命令与结果）；包含 UI 变更时附截图或说明（不要含真实个人数据）。
 - 合入前需通过：`uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy src scripts`、`uv run pytest -q`（CI 在 Python 3.11 与 3.13 上运行）。
-- 新功能/修复需带测试；架构/契约变更需更新文档或 ADR；不要提交 `var/`、`.env`、本地 db/密钥或 `docs/selfdev/` 改动。
+- 新功能/修复需带测试；架构/契约变更需更新文档或 ADR；不要提交 `var/`、`.env`、本地 db/密钥，或 `docs/selfdev/` 下的 JSON/YAML/JSONL/日志运行产物；仅可提交脱敏后的 `docs/selfdev/YYYY-MM-DD.md` 汇总。
 - 提交贡献即同意以 MIT 许可证发布（见 [LICENSE](LICENSE)）。

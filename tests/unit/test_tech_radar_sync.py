@@ -280,7 +280,7 @@ def test_sync_all_tolerates_missing_inputs(
                 ["rsync"],
                 returncode=23,
                 stderr=(
-                    'rsync: change_dir "~/tech-radar/data/inputs" failed: '
+                    'rsync: change_dir "/home/alice/tech-radar/data/inputs" failed: '
                     "No such file or directory (2)"
                 ),
             ),

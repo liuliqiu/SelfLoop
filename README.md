@@ -358,7 +358,7 @@ CI（`.github/workflows/ci.yml`）在 Python 3.11 与 3.13 上执行相同命令
 - [docs/README.md](docs/README.md)：设计文档总索引（含新文档与旧 `docs/01`–`docs/24` 历史设计）。
 - [docs/migration-strategy.md](docs/migration-strategy.md)、[docs/open-source-scope.md](docs/open-source-scope.md)、[docs/glossary.md](docs/glossary.md)。
 - [examples/README.md](examples/README.md)：**全部虚构**的样例配置、捕获项与复盘 JSON（不含真实个人/健康/Garmin 数据）。
-- 历史设计（旧 Task Center）：[docs/README.md](docs/README.md) 索引 `docs/01`–`docs/24`；`docs/selfdev/` 为归档。
+- 历史设计（旧 Task Center）：[docs/README.md](docs/README.md) 索引 `docs/01`–`docs/24`；`docs/selfdev/` 仅保留脱敏后的每日 `YYYY-MM-DD.md` 汇总。
 
 ## 技术雷达（可选辅助工具）
 

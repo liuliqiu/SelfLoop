@@ -24,7 +24,7 @@ SelfLoop 是一个本地优先的任务中心：v0.1.0 已实现「一条 shell 
 | 0 | [migration-strategy.md](migration-strategy.md)、[glossary.md](glossary.md)、[open-source-scope.md](open-source-scope.md) | 旧 Task Center → SelfLoop 迁移策略、领域词典、开源范围 | 所有人 |
 | 0 | [task-center-overview.md](task-center-overview.md) | 入口概览（旧结构 + 新模型指针） | 所有人 |
 
-> 说明：`docs/flows.md`、`docs/plugin-dev-guide.md`、`docs/plugins.md`、`docs/ai-gateway.md`、`docs/assistant.md`、`docs/review-material-digest.md`、`docs/review-ai-eval.md` 与 ADR-001~009 是当前已实现行为的文档；`#9` 等后续 issue 的能力尚未实现，不在这些文档中写成已完成。`docs/planning/` 为规划输入，`docs/selfdev/` 为开发归档（含 `2026-12-27.md` 交付与 47 巡检记录）。
+> 说明：`docs/flows.md`、`docs/plugin-dev-guide.md`、`docs/plugins.md`、`docs/ai-gateway.md`、`docs/assistant.md`、`docs/review-material-digest.md`、`docs/review-ai-eval.md` 与 ADR-001~009 是当前已实现行为的文档；`#9` 等后续 issue 的能力尚未实现，不在这些文档中写成已完成。`docs/planning/` 为规划输入，`docs/selfdev/` 仅保留脱敏后的每日 `YYYY-MM-DD.md` 开发汇总；原始 session/trace/task/result 等运行产物不入库。
 
 ### 2.2 历史/专题设计（`docs/01`–`docs/24`，冲突时以新 ADR 为准；18 为已实现 v0.4.0 设计，22/23/24 为已实现 v0.5.0 专题）
 
