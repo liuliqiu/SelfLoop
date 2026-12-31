@@ -36,6 +36,7 @@ from task_center.services import (
     reviews,
 )
 from task_center.services.auth import AuthUser
+from task_center.services.redaction import redact_text
 from task_center.services.review_philosophy import (
     EXTRA_SECTION_TITLE,
     default_philosophy,
@@ -1318,7 +1319,7 @@ async def _invoke_review_ai(
             actor_id=actor_id,
         )
     except Exception as exc:  # pragma: no cover - gateway should not raise
-        return None, str(exc)
+        return None, redact_text(str(exc))
     return result, ""
 
 
@@ -1482,6 +1483,7 @@ async def _invoke_update(
         payload = None
     if validation_errors:
         ai_error = "AI 输出校验失败：" + "；".join(validation_errors)
+    ai_error = redact_text(ai_error)
     now = now_iso()
     messages = [dict(item) for item in (state.get("messages") or []) if isinstance(item, dict)]
     raw_statements = [
@@ -1536,7 +1538,9 @@ async def _invoke_update(
                 "preserved_previous": True,
             }
             if validation_errors:
-                ai_meta["validation_errors"] = list(validation_errors)
+                ai_meta["validation_errors"] = [
+                    redact_text(str(item)) for item in validation_errors
+                ]
             source_ids: list[str] = []
         else:
             first_turn_fallback = True

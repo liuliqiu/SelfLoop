@@ -61,6 +61,11 @@ from task_center.services import (
 from task_center.services import (
     requests as request_service,
 )
+from task_center.services.redaction import (
+    redact_text,
+    redact_value,
+    register_config_secret_envs,
+)
 from task_center.storage.db import Database
 from task_center.storage.models import User
 from task_center.weekutil import shift_week
@@ -293,6 +298,7 @@ def _attach_openers(
 
 
 def create_app(config: Config) -> FastAPI:
+    register_config_secret_envs(config)
     templates = _create_templates(config)
 
     @asynccontextmanager
@@ -598,41 +604,55 @@ def create_app(config: Config) -> FastAPI:
 
     @app.exception_handler(AppError)
     async def app_error(request: Request, exc: AppError) -> Response:
+        # Issue #47: every error output boundary (HTML page and JSON API)
+        # redacts secret-shaped text and configured known secret values.
+        message = redact_text(exc.message, config=config)
+        details = redact_value(exc.details, config=config)
         if request.url.path.startswith("/api/"):
             return JSONResponse(
                 {
                     "error": {
                         "code": exc.code,
-                        "message": exc.message,
-                        "details": exc.details,
+                        "message": message,
+                        "details": details,
                     }
                 },
                 status_code=exc.status_code,
             )
+        safe_error = AppError(
+            message,
+            code=exc.code,
+            status_code=exc.status_code,
+            details=details if isinstance(details, dict) else {},
+        )
         return templates.TemplateResponse(
             request,
             "error.html",
-            _context(request, "error", error=exc, status_code=exc.status_code),
+            _context(request, "error", error=safe_error, status_code=exc.status_code),
             status_code=exc.status_code,
         )
 
     @app.exception_handler(StarletteHTTPException)
     async def http_error(request: Request, exc: StarletteHTTPException) -> Response:
+        detail = redact_text(str(exc.detail), config=config)
         if request.url.path.startswith("/api/"):
             return JSONResponse(
-                {"error": {"code": "http_error", "message": str(exc.detail)}},
+                {"error": {"code": "http_error", "message": detail}},
                 status_code=exc.status_code,
             )
         return templates.TemplateResponse(
             request,
             "error.html",
-            _context(request, "error", error=exc, status_code=exc.status_code),
+            _context(request, "error", error=detail, status_code=exc.status_code),
             status_code=exc.status_code,
         )
 
     @app.exception_handler(Exception)
     async def unexpected_error(request: Request, exc: Exception) -> Response:
-        logger.exception("未处理异常: %s", exc)
+        # Never echo raw exception text (it may contain provider bodies or
+        # credentials) into pages or logs without redaction.
+        message = redact_text(str(exc), config=config)
+        logger.exception("未处理异常: %s", message)
         if request.url.path.startswith("/api/"):
             return JSONResponse(
                 {"error": {"code": "internal_error", "message": "服务内部错误"}},
@@ -641,7 +661,7 @@ def create_app(config: Config) -> FastAPI:
         return templates.TemplateResponse(
             request,
             "error.html",
-            _context(request, "error", error=exc, status_code=500),
+            _context(request, "error", error=message, status_code=500),
             status_code=500,
         )
 

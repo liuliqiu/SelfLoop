@@ -19,6 +19,7 @@ from typing import Any
 
 from sqlalchemy import select
 
+from task_center.services.redaction import redact_text
 from task_center.storage.db import Database
 from task_center.storage.models import AiToolInvocation
 from task_center.timeutil import now_iso
@@ -41,7 +42,7 @@ def tool_invocation_dict(row: AiToolInvocation) -> dict[str, Any]:
         "source": row.source,
         "status": row.status,
         "ok": bool(row.ok),
-        "error": row.error,
+        "error": redact_text(row.error or ""),
         "error_kind": row.error_kind,
         "confirmed": row.confirmed,
         "duration_ms": row.duration_ms,
@@ -85,7 +86,7 @@ async def record_tool_invocation(
         "source": source or SOURCE_DIRECT,
         "status": status or "error",
         "ok": bool(ok),
-        "error": str(error or "")[:1000],
+        "error": redact_text(str(error or ""))[:1000],
         "error_kind": str(error_kind or "")[:32],
         "confirmed": confirmed,
         "duration_ms": max(0, int(duration_ms or 0)),

@@ -23,6 +23,7 @@ from task_center.api.state import AppState
 from task_center.errors import AppError, NotFoundError
 from task_center.services import runs, schedules, scripts, tasks
 from task_center.services.common import run_dict, script_dict, task_dict
+from task_center.services.redaction import redact_bytes
 
 
 def _state(request: Request) -> AppState:
@@ -309,9 +310,12 @@ def create_router() -> APIRouter:
         path = Path(path_text)
         if not path.is_file():
             raise NotFoundError("日志文件不存在", code="log_not_found")
+        raw_logs = bool(app.config.raw_logs)
         size = path.stat().st_size
         if download:
             content = await asyncio.to_thread(path.read_bytes)
+            if not raw_logs:
+                content = redact_bytes(content, config=app.config)
             return Response(
                 content=content,
                 media_type="application/octet-stream",
@@ -319,6 +323,8 @@ def create_router() -> APIRouter:
             )
         content = await asyncio.to_thread(read_tail, path, tail_bytes)
         truncated = size > len(content)
+        if not raw_logs:
+            content = redact_bytes(content, config=app.config)
         return PlainTextResponse(
             content.decode("utf-8", errors="replace"),
             headers={

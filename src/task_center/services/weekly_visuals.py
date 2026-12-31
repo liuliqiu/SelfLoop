@@ -14,6 +14,7 @@ from typing import Any
 from task_center.config import Config
 from task_center.services import planner, planner_metrics
 from task_center.services.auth import AuthUser
+from task_center.services.redaction import redact_text
 from task_center.services.visuals_scenes import (
     DEFAULT_WEEKS,
     MAX_WEEKS,
@@ -281,7 +282,9 @@ async def _render_spec(
     if returncode != 0:
         return RenderResult(
             spec=spec,
-            error=_render_error_message(returncode, _error_tail(stderr), _error_tail(stdout)),
+            error=redact_text(
+                _render_error_message(returncode, _error_tail(stderr), _error_tail(stdout))
+            ),
         )
     if not image_path.is_file():
         return RenderResult(spec=spec, error="imagekit 已退出，但没有生成 PNG。")

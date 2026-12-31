@@ -15,6 +15,7 @@ from task_center.markdown import render_markdown
 from task_center.services import access
 from task_center.services.auth import AuthUser
 from task_center.services.planner import KIND_LABELS, summary_period_label
+from task_center.services.redaction import redact_text
 from task_center.storage.db import Database
 from task_center.storage.models import PlannerMeta, PlannerSummary
 from task_center.timeutil import now_iso
@@ -72,7 +73,7 @@ def summary_dict(summary: PlannerSummary, *, child_count: int = 0) -> dict[str, 
         "generation_label": GENERATION_LABELS.get(generation, generation),
         "ai_status": ai_status,
         "ai_status_label": AI_STATUS_LABELS.get(ai_status, ""),
-        "ai_error": str(meta.get("ai_error") or ""),
+        "ai_error": redact_text(str(meta.get("ai_error") or "")),
         "generated_at": summary.generated_at,
         "edited_at": summary.edited_at,
         "created_at": summary.created_at,

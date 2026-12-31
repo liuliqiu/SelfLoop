@@ -25,6 +25,7 @@ from task_center.services.planner_summaries.render import (
     _truncate_input,
     clean_ai_body,
 )
+from task_center.services.redaction import redact_text
 from task_center.storage.db import Database
 from task_center.storage.models import PlannerSummary
 from task_center.timeutil import now_iso
@@ -191,14 +192,14 @@ async def append_summary(
             "AI 汇总失败，未追加任何内容",
             code="ai_failed",
             status_code=502,
-            details={"reason": str(exc)},
+            details={"reason": redact_text(str(exc))},
         ) from exc
     except Exception as exc:
         raise AppError(
             "AI 汇总失败，未追加任何内容",
             code="ai_failed",
             status_code=502,
-            details={"reason": f"{type(exc).__name__}: {exc}"},
+            details={"reason": redact_text(f"{type(exc).__name__}: {exc}")},
         ) from exc
     stamp = now_iso()
     meta: dict[str, Any] = {

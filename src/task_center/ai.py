@@ -11,6 +11,7 @@ from collections.abc import Callable
 from typing import Any, Protocol
 
 from task_center.config import AiConfig
+from task_center.services.redaction import redact_text
 
 
 class AiError(RuntimeError):
@@ -34,9 +35,9 @@ def _urllib_transport(url: str, headers: dict[str, str], body: bytes, timeout: f
             return data
     except urllib.error.HTTPError as exc:
         detail = exc.read(500).decode("utf-8", errors="replace")
-        raise AiError(f"AI 服务返回 HTTP {exc.code}: {detail[:300]}") from exc
+        raise AiError(redact_text(f"AI 服务返回 HTTP {exc.code}: {detail[:300]}")) from exc
     except urllib.error.URLError as exc:
-        raise AiError(f"AI 服务连接失败: {exc.reason}") from exc
+        raise AiError(redact_text(f"AI 服务连接失败: {exc.reason}")) from exc
     except TimeoutError as exc:
         raise AiError("AI 服务请求超时") from exc
 
@@ -81,7 +82,7 @@ class OpenAICompatibleParentAI:
         except AiError:
             raise
         except Exception as exc:
-            raise AiError(f"AI 请求失败: {exc}") from exc
+            raise AiError(redact_text(f"AI 请求失败: {exc}")) from exc
         try:
             data: Any = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:

@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from task_center.ai_schema import validate_json_schema
+from task_center.services.redaction import redact_text
 
 TRUST_FACTS = "facts"
 TRUST_USER_TEXT = "user_text"
@@ -37,14 +38,6 @@ _DROP_PRIORITY = {
     TRUST_FACTS: 3,
 }
 
-_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\bsk-[A-Za-z0-9_\-]{8,}"), "[REDACTED_KEY]"),
-    (re.compile(r"(?i)\bBearer\s+[A-Za-z0-9._\-]{8,}"), "Bearer [REDACTED]"),
-    (
-        re.compile(r"(?i)\b(api[_-]?key|token|password|secret)\s*[:=]\s*\S+"),
-        "[REDACTED_SECRET]",
-    ),
-)
 _CONTROL_CHARS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _DELIMITER_ESCAPE = re.compile(r"(?i)</?\s*(untrusted|context|system|evidence)[^>]*>")
 
@@ -77,12 +70,13 @@ class ContextSource:
 
 
 def redact_secrets(text: str) -> str:
-    """Defensively strip common secret shapes before sending text to a model."""
+    """Defensively strip common secret shapes before sending text to a model.
 
-    cleaned = text
-    for pattern, replacement in _SECRET_PATTERNS:
-        cleaned = pattern.sub(replacement, cleaned)
-    return cleaned
+    Delegates to the shared pure-text redaction module (issue #47) so AI
+    context sanitization and diagnostic/export redaction use one rule set.
+    """
+
+    return redact_text(text)
 
 
 def sanitize_untrusted(text: str) -> str:

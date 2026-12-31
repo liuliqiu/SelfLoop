@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from task_center.ai_schema import validate_json_schema
+from task_center.services.redaction import redact_text
 
 PERMISSION_READ = "read"
 PERMISSION_WRITE = "write"
@@ -70,6 +71,10 @@ class ToolCallResult:
     permission: str = PERMISSION_READ
     confirmed: bool | None = None
     duration_ms: int = 0
+
+    def __post_init__(self) -> None:
+        if isinstance(self.error, str):
+            self.error = redact_text(self.error)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -193,13 +198,14 @@ class ToolRegistry:
                 error_kind = "unknown_tool" if "未知 tool" in error else "tool_error"
             elif status != "ok":
                 error_kind = status
+        safe_error = redact_text(error or "")
         entry: dict[str, Any] = {
             "tool": tool.name,
             "permission": tool.permission,
             "status": status,
             "ok": ok,
             "confirmed": confirmed,
-            "error": error,
+            "error": safe_error,
             "error_kind": error_kind,
             "owner_id": owner_id,
             "actor_id": actor_id,

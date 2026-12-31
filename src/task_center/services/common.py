@@ -6,6 +6,7 @@ from typing import Any
 
 from task_center.errors import ValidationError
 from task_center.parsing import validate_param_values
+from task_center.services.redaction import redact_text, redact_value
 from task_center.storage.models import Run, Script, Task
 
 
@@ -84,15 +85,15 @@ def run_dict(run: Run, *, include_definition: bool = False) -> dict[str, Any]:
         "exit_code": run.exit_code,
         "term_signal": run.term_signal,
         "error_type": run.error_type,
-        "error_message": run.error_message,
+        "error_message": redact_text(run.error_message or "") or None,
         "stdout_bytes": run.stdout_bytes,
         "stderr_bytes": run.stderr_bytes,
         "stdout_lines": run.stdout_lines,
         "stderr_lines": run.stderr_lines,
         "stdout_truncated": bool(run.stdout_truncated),
         "stderr_truncated": bool(run.stderr_truncated),
-        "summary": run.summary,
-        "summary_text": run.summary_text,
+        "summary": redact_value(run.summary),
+        "summary_text": redact_text(run.summary_text or ""),
         "cancel_requested_at": run.cancel_requested_at,
         "requested_from": run.requested_from,
         "has_stdout": bool(run.stdout_path),

@@ -46,6 +46,7 @@ SelfLoop 是原 Task Center 的插件化 / AI 原生化重构：本地优先、�
 
 ### AI Gateway 与 AI 工作流（P4A/P4B）
 
+- **诊断脱敏**（issue #47）：`task_center.services.redaction` 统一规则（`sk-`/`sk-ant-`、GitHub PAT、Bearer/Authorization、cookie、赋值、带凭据 URL、JWT、PEM、长高熵 token 及配置引用的已知 secret），默认开启；`[executor].raw_logs` 原始日志 opt-in。
 - **AI Gateway**（`task_center.ai_gateway`，内核能力）：provider 抽象（OpenAI-compatible + `mock`）、`[ai.profiles.*]` 模型 profile、PromptRegistry（7 个内置版本化提示词）、ToolRegistry（只读内置工具 + 写确认 + 审计）、ContextBuilder（最小必要、来源引用、信任分级、untrusted 清洗、脱敏、显式截断）、预算/限流/重试/超时、`ai_invocations` 审计（不存原始 prompt/response）；`ai_tool_invocations`（schema v11）逐工具调用持久审计（工具名/权限/来源/状态/错误/是否确认/耗时/关联 `invocation_id`，不存参数与结果，独立于模型审计故用量统计不变），`/ai/audit` 页面新增「工具调用审计」表。
 - **默认开启 + 应急关闭**：`[ai].enabled` 默认 `true`；未配置 `model` 或缺少 key 时不外发，返回 `unavailable`；应急关闭用 `[ai].enabled = false` 或 `TASK_CENTER_AI_ENABLED=false`；`provider = "mock"` 可离线/测试。密钥只从环境变量读取。设置中心「模型」Tab 可改 profile/model/base_url/api_key_env 等，保存到 `<data_dir>/ai-config.json` 并热生效（优先级 `ai-config.json` > `self-loop.toml [ai]`，env 仍最高优先；绝不落盘明文密钥）。
 - **AI 工作流**：周复盘预备（AI 草稿 + 规则回退）、输出陪练、上卷草稿（规则回退）、捕获整理（仅建议）、计划建议（人工采纳才创建计划项）、维护提醒（只读建议）；AI 输出带 `ai_generated` 标记，**人写字段不被静默改写**，AI 不可用时降级且不阻塞人工流程。
@@ -305,7 +306,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 
 ## 安全与自托管限制
 
-**安全基线**：argv 执行不用 shell；回环绑定、Host/Origin 校验；文件访问限制在允许根目录（realpath 白名单）；上传仅文档格式（`.md`/`.markdown`/`.txt`/`.docx`/`.xlsx`/`.pptx`/`.pdf`/`.csv`/`.json`/`.html`/`.htm`/`.xml`）且按 owner 存放；无 CORS；AI 密钥只从环境变量读取；AI 审计不存原始输入输出；AI 上下文对外部内容做 untrusted 隔离与脱敏。
+**安全基线**：argv 执行不用 shell；回环绑定、Host/Origin 校验；任务日志/摘要/下载、错误页面/JSON 错误、AI provider 错误与审计错误字段默认统一脱敏（原始日志仅 `raw_logs` 显式 opt-in）；文件访问限制在允许根目录（realpath 白名单）；上传仅文档格式（`.md`/`.markdown`/`.txt`/`.docx`/`.xlsx`/`.pptx`/`.pdf`/`.csv`/`.json`/`.html`/`.htm`/`.xml`）且按 owner 存放；无 CORS；AI 密钥只从环境变量读取；AI 审计不存原始输入输出；AI 上下文对外部内容做 untrusted 隔离与脱敏。
 
 **已知限制（如实列出）**：
 

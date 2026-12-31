@@ -171,7 +171,7 @@ task-center serve [--host 127.0.0.1] [--port 8765] [--no-api]
 - **默认无 shell**：`command` 为 argv 数组，直接 `exec`；`shell` 字段是显式选择，会使用 `/bin/sh -c`。
 - **环境变量**：只注入基础变量、显式 `env` 和 `env_passthrough` 白名单；不把守护进程完整环境传给任务。
 - **网络**：默认回环绑定；无鉴权。若监听外网，用户需自行加反向代理与访问控制（v1 不支持 token）。
-- **文件权限**：数据目录 `0700`，数据库/日志 `0600`；日志内容不保证脱敏。
+- **文件权限**：数据目录 `0700`，数据库/日志 `0600`；**诊断输出默认脱敏**（issue #47）：任务 stdout/stderr 落盘与摘要、日志查看/下载、错误页面/JSON 错误、AI provider 错误与审计错误字段统一经 `task_center.services.redaction` 处理（`sk-`/`sk-ant-`、GitHub PAT、Bearer/Authorization、cookie、赋值、带凭据 URL、JWT、PEM 与长高熵 token，以及当前配置引用的环境变量中的已知 secret）。仅在显式设置 `executor.raw_logs = true` / `TASK_CENTER_RAW_LOGS=1` 时保留原始日志（可能含敏感信息，仅限本机排障，不要分享）；用户正文、卡片/材料原文和模型输入正文不做改写。
 - **条件**：只支持内置结构化谓词，禁止 `eval`、shell 或任意代码。
 - **路径**：任务 `cwd` 与日志路径必须解析为绝对路径；清单路径限制在 `tasks_dir` 下加载。
 

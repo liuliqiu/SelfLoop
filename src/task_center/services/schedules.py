@@ -26,6 +26,7 @@ from task_center.scheduler.cron import (
 from task_center.services import access
 from task_center.services.auth import AuthUser
 from task_center.services.common import validate_task_params
+from task_center.services.redaction import redact_text
 from task_center.services.tasks import get_task
 from task_center.storage.db import Database
 from task_center.storage.models import Script, Task, TaskSchedule
@@ -52,7 +53,7 @@ def schedule_dict(schedule: TaskSchedule, timezone: str) -> dict[str, Any]:
         "enabled": bool(schedule.enabled),
         "next_run_at": schedule.next_run_at,
         "last_fire_at": schedule.last_fire_at,
-        "last_error": schedule.last_error,
+        "last_error": redact_text(schedule.last_error or ""),
         "allow_dangerous": bool(schedule.allow_dangerous),
         "success_policy": schedule.success_policy or SUCCESS_KEEP,
         "last_success_at": schedule.last_success_at,
@@ -250,7 +251,11 @@ async def advance_missed(
                 TaskSchedule.next_run_at == expected_next_run_at,
                 TaskSchedule.enabled.is_(True),
             )
-            .values(next_run_at=next_run_at, last_error=message[:2000], updated_at=stamp)
+            .values(
+                next_run_at=next_run_at,
+                last_error=redact_text(message)[:2000],
+                updated_at=stamp,
+            )
         )
         await session.commit()
         return bool(getattr(result, "rowcount", 0))
@@ -262,7 +267,7 @@ async def record_error(db: Database, task_id: str, message: str, now: datetime) 
         await session.execute(
             update(TaskSchedule)
             .where(TaskSchedule.task_id == task_id)
-            .values(last_error=message[:2000], updated_at=stamp)
+            .values(last_error=redact_text(message)[:2000], updated_at=stamp)
         )
         await session.commit()
 
@@ -314,7 +319,7 @@ async def disable_with_error(db: Database, task_id: str, message: str, now: date
             .values(
                 enabled=False,
                 next_run_at=None,
-                last_error=message[:2000],
+                last_error=redact_text(message)[:2000],
                 updated_at=stamp,
             )
         )

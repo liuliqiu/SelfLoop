@@ -9,7 +9,7 @@ SelfLoop（包名/CLI `self-loop`）是**本地优先、自托管**工具。默�
 | 内容 | 位置（默认） | 说明 |
 | --- | --- | --- |
 | SQLite 数据库 | `var/task-center.db` | 用户/会话/API token、脚本/任务/运行日志、周期 `periods`/`reviews`/`captures`/`evidence`/`plan_items`/`boundary_decisions`、旧 planner 表、AI 调用审计等 |
-| 运行日志/产物 | `var/logs/`、`output/`、`var/radar-uploads/` | 任务 stdout/stderr、上传的 Markdown、周报/可视化输出 |
+| 运行日志/产物 | `var/logs/`、`output/`、`var/radar-uploads/` | 任务 stdout/stderr（默认脱敏，`raw_logs` opt-in 时原文）、上传的 Markdown、周报/可视化输出 |
 | 健康/跑步（可选插件） | `var/health/`（`[health].data_dir` / `TASK_CENTER_HEALTH_DIR`） | 仅在你启用 `garmin`/`health-review` 插件并主动抓取时写入；数据来自 Garmin，token 默认在 `~/.config/garmin/token` |
 | 可视化（可选插件） | `output/visuals/`（`[visuals].output_dir`） | 由外部 imagekit 生成的图片缓存 |
 | 插件启停状态 | `<data_dir>/plugins-state.json` | 记录 `plugin enable/disable` 的覆盖状态 |

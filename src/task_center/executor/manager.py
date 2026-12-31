@@ -20,6 +20,7 @@ from sqlalchemy import select, update
 
 from task_center.config import Config
 from task_center.executor.summary import build_summary
+from task_center.services.redaction import redact_bytes, redact_text, redact_value
 from task_center.storage.db import Database
 from task_center.storage.models import Run, Script, Task
 from task_center.timeutil import human_duration, now_iso
@@ -190,7 +191,7 @@ class ExecutorManager:
                 )
             except (OSError, ValueError) as exc:
                 error_type = "spawn_error"
-                error_message = str(exc)[:2000]
+                error_message = redact_text(str(exc)[:2000], config=self.config)
                 status = "failed"
                 summary, summary_text = build_summary(
                     executable=run.argv[0],
@@ -288,7 +289,9 @@ class ExecutorManager:
                 stderr_lines=stderr_lines,
             )
             if status == "failed" and error_type == "nonzero_exit" and summary.get("error_excerpt"):
-                error_message = f"退出码 {exit_code}: {summary['error_excerpt']}"
+                error_message = redact_text(
+                    f"退出码 {exit_code}: {summary['error_excerpt']}", config=self.config
+                )
             await self._finalize(
                 run,
                 status=status,
@@ -341,7 +344,7 @@ class ExecutorManager:
                         exit_code=proc.returncode if proc else None,
                         term_signal=None,
                         error_type="internal_error",
-                        error_message=str(exc)[:2000],
+                        error_message=redact_text(str(exc)[:2000], config=self.config),
                         stdout_path=str(stdout_path) if stdout_path else None,
                         stderr_path=str(stderr_path) if stderr_path else None,
                         stdout_bytes=stdout_bytes,
@@ -366,20 +369,46 @@ class ExecutorManager:
         written = 0
         lines = 0
         truncated = False
+        raw_logs = bool(self.config.raw_logs)
+        buffered = b""
+
+        def redact_chunk(data: bytes) -> bytes:
+            if raw_logs:
+                return data
+            return redact_bytes(data, config=self.config)
+
         with path.open("wb") as handle:
             with contextlib.suppress(OSError):
                 path.chmod(0o600)
+
+            def write_piece(piece: bytes) -> None:
+                nonlocal written, truncated
+                remaining = self.config.max_log_bytes - written
+                if remaining > 0:
+                    handle.write(piece[:remaining])
+                    written += min(len(piece), remaining)
+                if len(piece) > max(remaining, 0):
+                    truncated = True
+
             while True:
                 chunk = await stream.read(65536)
                 if not chunk:
                     break
                 lines += chunk.count(b"\n")
-                remaining = self.config.max_log_bytes - written
-                if remaining > 0:
-                    handle.write(chunk[:remaining])
-                    written += min(len(chunk), remaining)
-                if len(chunk) > max(remaining, 0):
-                    truncated = True
+                if raw_logs:
+                    write_piece(chunk)
+                    continue
+                buffered += chunk
+                # Process complete lines so multi-chunk secrets are still caught.
+                while b"\n" in buffered:
+                    line, buffered = buffered.split(b"\n", 1)
+                    write_piece(redact_chunk(line + b"\n"))
+                # Bound memory for extremely long lines without newlines.
+                if len(buffered) >= 65536:
+                    write_piece(redact_chunk(buffered))
+                    buffered = b""
+            if buffered and not raw_logs:
+                write_piece(redact_chunk(buffered))
         return written, lines, truncated
 
     async def _terminate(self, proc: asyncio.subprocess.Process) -> None:
@@ -431,7 +460,9 @@ class ExecutorManager:
             current.exit_code = exit_code
             current.term_signal = term_signal
             current.error_type = error_type
-            current.error_message = (error_message or "")[:2000] or None
+            current.error_message = (
+                redact_text((error_message or "")[:2000], config=self.config) or None
+            )
             current.stdout_path = stdout_path
             current.stderr_path = stderr_path
             current.stdout_bytes = stdout_bytes
@@ -440,8 +471,10 @@ class ExecutorManager:
             current.stderr_lines = stderr_lines
             current.stdout_truncated = 1 if stdout_truncated else 0
             current.stderr_truncated = 1 if stderr_truncated else 0
-            current.summary = summary
-            current.summary_text = summary_text
+            current.summary = redact_value(summary, config=self.config)
+            current.summary_text = (
+                redact_text(summary_text, config=self.config) if summary_text else summary_text
+            )
             if run.task_id:
                 task = await session.get(Task, run.task_id)
                 if task is not None and task.owner_id == run.owner_id:

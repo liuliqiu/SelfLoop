@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from task_center.config import AiProfileConfig
+from task_center.services.redaction import redact_text
 
 Transport = Callable[[str, dict[str, str], bytes, float], bytes]
 SleepFn = Callable[[float], Awaitable[None]]
@@ -107,7 +108,7 @@ def _urllib_transport(url: str, headers: dict[str, str], body: bytes, timeout: f
             data: bytes = response.read()
             return data
     except urllib.error.HTTPError as exc:
-        detail = exc.read(500).decode("utf-8", errors="replace")
+        detail = redact_text(exc.read(500).decode("utf-8", errors="replace"))
         status = int(exc.code)
         if status in {401, 403}:
             raise AIProviderError(
@@ -127,8 +128,8 @@ def _urllib_transport(url: str, headers: dict[str, str], body: bytes, timeout: f
             f"AI 服务返回 HTTP {status}: {detail[:200]}", kind=ERROR_BAD_RESPONSE
         ) from exc
     except urllib.error.URLError as exc:
-        reason = exc.reason
-        if isinstance(reason, TimeoutError) or "timed out" in str(reason).lower():
+        reason = redact_text(str(exc.reason))
+        if isinstance(exc.reason, TimeoutError) or "timed out" in reason.lower():
             raise AIProviderError("AI 服务请求超时", kind=ERROR_TIMEOUT, retryable=True) from exc
         raise AIProviderError(
             f"AI 服务连接失败: {reason}", kind=ERROR_NETWORK, retryable=True
@@ -189,7 +190,7 @@ class OpenAICompatibleProvider:
             raise AIProviderError("AI 服务请求超时", kind=ERROR_TIMEOUT, retryable=True) from exc
         except OSError as exc:
             raise AIProviderError(
-                f"AI 服务请求失败: {exc}", kind=ERROR_NETWORK, retryable=True
+                redact_text(f"AI 服务请求失败: {exc}"), kind=ERROR_NETWORK, retryable=True
             ) from exc
 
     async def _attempt(self, request: AIRequest, api_key: str) -> AIResponse:

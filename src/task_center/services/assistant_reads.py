@@ -29,6 +29,7 @@ from task_center.services.date_range import (
     parse_date_range,
 )
 from task_center.services.planner_summaries import _common as summaries_common
+from task_center.services.redaction import redact_text
 from task_center.storage.db import Database
 from task_center.storage.models import Capture, PlannerEntry, PlannerSummary, Run
 from task_center.timeutil import iso, now_iso
@@ -486,9 +487,11 @@ def _run_item(run: Run, tz_name: str) -> dict[str, Any]:
         "finished_at": run.finished_at,
         "duration_ms": run.duration_ms,
         "exit_code": run.exit_code,
-        "summary": _short(run.summary_text or run.summary or "", SUMMARY_PREVIEW_CHARS),
+        "summary": _short(
+            redact_text(run.summary_text or "") or run.summary or "", SUMMARY_PREVIEW_CHARS
+        ),
         "error_type": run.error_type,
-        "error_message": _short(run.error_message or "", 160),
+        "error_message": _short(redact_text(run.error_message or ""), 160),
         "requested_from": run.requested_from,
         "route": f"/runs/{run.id}",
     }

@@ -27,6 +27,7 @@ from task_center.services.planner_summaries.render import (
     build_parent_content,
     clean_ai_body,
 )
+from task_center.services.redaction import redact_text
 from task_center.storage.db import Database
 from task_center.storage.models import PlannerSummary
 from task_center.timeutil import now_iso
@@ -280,10 +281,10 @@ async def create_parent_summary(
             ai_model = ai.model
         except AiError as exc:
             ai_status = "failed"
-            ai_error = str(exc)[:500]
+            ai_error = redact_text(str(exc))[:500]
         except Exception as exc:
             ai_status = "failed"
-            ai_error = f"{type(exc).__name__}: {exc}"[:500]
+            ai_error = redact_text(f"{type(exc).__name__}: {exc}")[:500]
     pre_child_ids = {str(child["id"]) for child in children}
     generated_at = now_iso()
     meta: dict[str, Any] = {

@@ -58,6 +58,7 @@ SelfLoop（包名/CLI `self-loop`）是本地优先、自托管的单用户/小�
 ### 执行与文件访问
 
 - 任务以服务进程当前用户身份、argv 形式执行（无 shell 解析）；只给受信任的操作者创建任务/脚本的权限。
+- **诊断输出默认脱敏**（issue #47）：任务 stdout/stderr 落盘与摘要、日志查看/下载、错误页面/JSON 错误、AI provider 错误体与审计错误字段统一经 `task_center.services.redaction` 处理（常见密钥格式 + 当前配置引用的环境变量中的已知 secret）。`[executor].raw_logs = true` / `TASK_CENTER_RAW_LOGS=1` 是显式的原始日志 opt-in，可能含敏感信息，仅限本机排障，不要分享或提交；用户正文/卡片/材料原文与模型输入正文不改写。
 - 文件选择器与结果文件视图限制在 `[fs].allowed_roots` / `[artifacts].roots` 内，不要把根目录（`/`）加入允许列表。
 
 ### CI 供应链与依赖漏洞

@@ -24,6 +24,7 @@ from task_center.services.planner_summaries.render import (
     clean_ai_body,
 )
 from task_center.services.planner_summaries.weekly import _collect_review_section_lines
+from task_center.services.redaction import redact_text
 from task_center.storage.db import Database
 from task_center.storage.models import PlannerSummary
 from task_center.timeutil import now_iso
@@ -99,10 +100,10 @@ async def regenerate_summary(
             ai_model = ai.model
         except AiError as exc:
             ai_status = "failed"
-            ai_error = str(exc)[:500]
+            ai_error = redact_text(str(exc))[:500]
         except Exception as exc:
             ai_status = "failed"
-            ai_error = f"{type(exc).__name__}: {exc}"[:500]
+            ai_error = redact_text(f"{type(exc).__name__}: {exc}")[:500]
     content = (
         _compose(summary.title, start, end, body)
         if generation == "ai" and body

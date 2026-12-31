@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from task_center.services.redaction import register_config_secret_envs
 from task_center.timeutil import display_tz, parse_duration
 
 
@@ -248,6 +249,12 @@ class Config:
     kill_grace: float = 5.0
     shutdown_grace: float = 10.0
     max_log_bytes: int = 100 * 1024 * 1024
+    # Issue #47: diagnostic redaction is on by default.  Setting this to true
+    # is an explicit opt-in to raw (potentially sensitive) task logs.
+    raw_logs: bool = False
+    # Extra environment variable *names* whose values should be redacted in
+    # diagnostic output (values themselves are never stored in config).
+    known_secret_envs: tuple[str, ...] = field(default_factory=tuple)
     scheduler_enabled: bool = True
     scheduler_tick_seconds: float = 5.0
     scheduler_batch_size: int = 50
@@ -1017,8 +1024,30 @@ def load_config(
         kill_grace = float(parse_duration(executor.get("kill_grace", "5s")))
         shutdown_grace = float(parse_duration(executor.get("shutdown_grace", "10s")))
         max_log_bytes = int(executor.get("max_log_bytes", 100 * 1024 * 1024))
+        raw_logs = executor.get("raw_logs", False)
     except (TypeError, ValueError) as exc:
         raise ConfigError(f"executor 配置无效: {exc}") from exc
+    if not isinstance(raw_logs, bool):
+        raise ConfigError("executor.raw_logs 必须是布尔值")
+    raw_logs = _env_bool("TASK_CENTER_RAW_LOGS", raw_logs)
+    raw_known_envs = executor.get("known_secret_envs", [])
+    if not isinstance(raw_known_envs, list) or not all(
+        isinstance(item, str) for item in raw_known_envs
+    ):
+        raise ConfigError("executor.known_secret_envs 必须是字符串数组")
+    known_secret_envs = tuple(
+        dict.fromkeys(item.strip() for item in raw_known_envs if item.strip())
+    )
+    env_known = get_env("TASK_CENTER_KNOWN_SECRET_ENVS")
+    if env_known:
+        known_secret_envs = tuple(
+            dict.fromkeys(
+                [
+                    *known_secret_envs,
+                    *(item.strip() for item in env_known.split(",") if item.strip()),
+                ]
+            )
+        )
     if max_parallel < 1 or max_parallel > 32:
         raise ConfigError("executor.max_parallel 必须在 1-32 之间")
     if max_queue < 1 or max_queue > 10000:
@@ -1207,6 +1236,8 @@ def load_config(
         kill_grace=kill_grace,
         shutdown_grace=shutdown_grace,
         max_log_bytes=max_log_bytes,
+        raw_logs=raw_logs,
+        known_secret_envs=known_secret_envs,
         scheduler_enabled=scheduler_enabled,
         scheduler_tick_seconds=scheduler_tick_seconds,
         scheduler_batch_size=scheduler_batch_size,
@@ -1224,6 +1255,7 @@ def load_config(
         plugins=plugins,
         backup=backup,
     )
+    register_config_secret_envs(config)
     config.ensure_dirs()
     return config
 
@@ -1251,6 +1283,10 @@ default_timeout = "1h"
 kill_grace = "5s"
 shutdown_grace = "10s"
 max_log_bytes = 104857600
+# 诊断输出脱敏默认开启；仅排障时显式开启原始日志（可能包含敏感信息，勿分享）。
+raw_logs = false
+# 额外需要脱敏的环境变量名（只写变量名，不写值），逗号分隔；也可用 TASK_CENTER_KNOWN_SECRET_ENVS。
+# known_secret_envs = []
 
 [scheduler]
 enabled = true

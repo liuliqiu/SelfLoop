@@ -35,6 +35,7 @@ from task_center.config import Config
 from task_center.errors import ConflictError, NotFoundError, ValidationError
 from task_center.services import access, ai_tool_audit
 from task_center.services.date_range import build_date_context, format_date_context
+from task_center.services.redaction import redact_text
 from task_center.storage.db import Database
 from task_center.timeutil import now_iso
 from task_center.tool_registry import (
@@ -344,7 +345,7 @@ def _tool_record(
         "duration_ms": duration_ms,
         # UI/stored display summary only; model input uses _model_tool_result.
         "result": _snippet(result.result, UI_TOOL_RESULT_CHARS),
-        "error": str(result.error or "")[:500],
+        "error": redact_text(str(result.error or ""))[:500],
     }
 
 
@@ -438,7 +439,7 @@ def _empty_turn_result(
     return {
         "ok": status == "ok",
         "status": status,
-        "error": error,
+        "error": redact_text(error or ""),
         "error_kind": error_kind,
         "conversation": conversation,
         "message": message,
@@ -559,6 +560,7 @@ async def run_turn(
         pending_actions: list[dict[str, Any]] | None = None,
         ai_generated: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        error = redact_text(error or "")
         content = assistant_content or (
             error if status == "timeout" and error else (f"AI 暂时不可用：{error}" if error else "")
         )
@@ -1028,6 +1030,7 @@ async def _finish_turn(
     error: str,
     steps: int,
 ) -> dict[str, Any]:
+    error = redact_text(error or "")
     meta: dict[str, Any] = dict(last_result.ai_generated or {}) if last_result else {}
     if last_result is not None and last_result.audit_id:
         meta["invocation_id"] = last_result.audit_id
@@ -1185,14 +1188,14 @@ async def adopt_action(
         # Keep pending? Mark error but preserve pending so the user may retry?
         # Record the failure clearly without marking adopted.
         action["status"] = ACTION_PENDING
-        action["error"] = str(tool_result.error or tool_result.status)[:500]
+        action["error"] = redact_text(str(tool_result.error or tool_result.status))[:500]
     action["decided_at"] = now
     action["decided_by"] = owner_id
     updated = _persist_action(config, conversation, action)
     return {
         "ok": bool(tool_result.ok),
         "status": tool_result.status if not tool_result.ok else "adopted",
-        "error": "" if tool_result.ok else str(tool_result.error or ""),
+        "error": "" if tool_result.ok else redact_text(str(tool_result.error or "")),
         "action": updated,
         "result": tool_result.result if tool_result.ok else None,
         "conversation": conversation,

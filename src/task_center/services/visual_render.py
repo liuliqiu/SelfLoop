@@ -29,6 +29,7 @@ from typing import Any
 from xml.sax.saxutils import escape
 
 from task_center.config import Config, VisualsConfig
+from task_center.services.redaction import redact_text
 from task_center.timeutil import now_iso
 
 MAX_DOCUMENT_BYTES = 256 * 1024
@@ -684,7 +685,7 @@ def _render_imagekit(
         return RenderResult(
             engine=engine,
             input_hash=input_hash,
-            error=f"imagekit 渲染失败（退出码 {completed.returncode}）：{detail}",
+            error=redact_text(f"imagekit 渲染失败（退出码 {completed.returncode}）：{detail}"),
         )
     if not image_path.is_file():
         return RenderResult(

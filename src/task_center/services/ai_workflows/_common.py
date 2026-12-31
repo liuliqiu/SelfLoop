@@ -7,6 +7,7 @@ from typing import Any
 from task_center.ai_gateway import AIResult
 from task_center.services import access
 from task_center.services.auth import AuthUser
+from task_center.services.redaction import redact_text
 from task_center.storage.db import Database
 from task_center.storage.models import AiSuggestion
 from task_center.timeutil import now_iso
@@ -194,7 +195,7 @@ def _ai_draft_payload(
         "created_at": created_at,
         "fallback": fallback,
         "ai_status": result.status if result is not None else "fallback",
-        "error": result.error if result is not None and not result.ok else "",
+        "error": (redact_text(result.error) if result is not None and not result.ok else ""),
     }
     if extra:
         draft.update(extra)
@@ -213,7 +214,7 @@ def _suggestion_dict(row: AiSuggestion) -> dict[str, Any]:
         "items": list(row.items or []),
         "ai_meta": dict(row.ai_meta or {}),
         "ai_generated": bool((row.ai_meta or {}).get("ai_generated")),
-        "error": row.error,
+        "error": redact_text(row.error or ""),
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     }

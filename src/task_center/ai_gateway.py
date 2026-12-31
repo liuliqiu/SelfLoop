@@ -52,6 +52,7 @@ from task_center.context_builder import (
     sources_from_list,
 )
 from task_center.prompt_registry import PromptRegistry, PromptTemplate, get_prompt_registry
+from task_center.services.redaction import redact_text
 from task_center.storage.db import Database
 from task_center.storage.models import AiInvocation, User
 from task_center.timeutil import now_iso
@@ -98,6 +99,13 @@ class AIResult:
     audit_id: str | None = None
     tool_schemas: list[dict[str, Any]] = field(default_factory=list)
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        # Issue #47: diagnostic error text (provider bodies, exception
+        # messages) is redacted centrally every time it is attached.
+        if name == "error" and isinstance(value, str):
+            value = redact_text(value)
+        object.__setattr__(self, name, value)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -179,7 +187,7 @@ def invocation_dict(row: AiInvocation) -> dict[str, Any]:
         "provider": row.provider,
         "model": row.model,
         "status": row.status,
-        "error": row.error,
+        "error": redact_text(row.error or ""),
         "error_kind": row.error_kind,
         "input_tokens": row.input_tokens,
         "output_tokens": row.output_tokens,
