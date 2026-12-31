@@ -299,6 +299,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 - Host/Origin 校验保留（拒绝 `Origin: null` 写请求）；`/health`、`/l/{id}` 匿名（报告链接代理保持可跳转，点击统计/链接管理仍需登录）。
 - 本地 CLI（`user`/`token`）直接操作 SQLite，只应由本机 OS 用户使用；保护 `data_dir` 权限（默认 `0700`）。
 - 详见 [SECURITY.md](SECURITY.md)。
+- **API key / token 泄露应急**：发现凭据已泄露时按 [docs/security/incident-response.md](docs/security/incident-response.md) 操作——**先止血、先轮换**（provider 撤销 key、`self-loop token revoke <id>`、`self-loop user set-password` 失效 session），再清理工作区与 Git 历史；只删除文件或改 commit 不算解决，已推送过的 secret 按已泄露处理。
 
 ## 安全与自托管限制
 
@@ -349,6 +350,7 @@ CI（`.github/workflows/ci.yml`）在 Python 3.11 与 3.13 上执行相同命令
 - [docs/22-github-data-source.md](docs/22-github-data-source.md)：GitHub 数据源插件与账号基本信息（含只读助手工具，issue #36/#40）。
 - [docs/review-material-digest.md](docs/review-material-digest.md)、[docs/review-ai-eval.md](docs/review-ai-eval.md)：复盘 AI 材料汇总（#38）与质量测评/清理（#44）。
 - [SECURITY.md](SECURITY.md)：漏洞报告、HTTPS 反向代理、session/CSRF/token、插件非沙箱、prompt 注入边界。
+- [docs/security/incident-response.md](docs/security/incident-response.md)：API key / token 泄露应急 runbook（先轮换后清历史、按凭据类型的撤销方式、记录与验证、角色分工、纸面演练与仍缺的自动化）。
 - [docs/ui-interaction-guidelines.md](docs/ui-interaction-guidelines.md)：前端交互规范（SSR + 渐进增强、同页局部加载、query/hash 状态恢复、原生 `<dialog>` 弹窗、反馈与测试约定）。
 - [docs/flows.md](docs/flows.md)：六条主流程（启动与插件加载、周期与上卷、捕获→证据→周复盘、请求与投递、AI Gateway 与工作流、定时/Job）、Mermaid 全景/时序图、贡献点决策表与术语↔代码符号对照表。
 - [docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)：插件开发者从模板到上线、钩子对照表、配置/设置 Tab、降级与插件间协作约定。

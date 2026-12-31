@@ -11,6 +11,14 @@ SelfLoop（包名/CLI `self-loop`）是本地优先、自托管的单用户/小�
 
 安全修复默认进入 `main` 并在下一次发布中提供。
 
+## 发现 API key / token 已泄露？先按应急 runbook 走
+
+如果凭据已经出现在文件、日志、提交、issue、聊天或 CI 产物中，请直接按 **[docs/security/incident-response.md](docs/security/incident-response.md)** 的顺序处理：
+
+**先止血、先轮换**（在 provider 控制台吊销/重建 key；SelfLoop Bearer token 用 `self-loop token list <user>` + `self-loop token revoke <id>`；session 用 `self-loop user set-password` 失效）→ **记录与判定范围**（只记末四位/指纹，查用量/审计）→ **清理工作区与 Git 历史**（`git filter-repo`、Actions artifact/log、通知协作者重新克隆）→ **恢复验证与复盘**。
+
+**先轮换/撤销，后清理历史；只删除文件或改提交不算解决；已推送过的 secret 必须按已泄露处理。** 不要执行未确认的批量调用，也不要把密钥粘贴到 issue/聊天。runbook 含按凭据类型（API key、GitHub token、SelfLoop Bearer token、session/cookie、Garmin token）的轮换方式、角色分工与一次合成值的纸面演练记录。
+
 ## 报告漏洞
 
 - **请私下报告**：使用仓库托管平台（GitHub）的私密安全报告渠道（Security → Report a vulnerability / 私下联系维护者），不要在公开 issue 中披露可利用细节、真实 token、个人数据或攻击步骤。

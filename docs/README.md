@@ -20,6 +20,7 @@ SelfLoop 是一个本地优先的任务中心：v0.1.0 已实现「一条 shell 
 | 0 | [review-material-digest.md](review-material-digest.md) | 复盘材料汇总（issue #38）：AI 生成首条汇总与 prompt 约束、`material_digest.v1` 结构化输入、材料/输出 revision 与过期标记、重新汇总入口与 W52 线上重新生成步骤 | 用户、运维、开发者 |
 | 0 | [review-ai-eval.md](review-ai-eval.md) | 复盘 AI 改造与质量测评（issue #44）：编辑范围 patch 保护、第一人称/元话语/来源清洗、去重与粒度、`review_quality.py` 校验、历史清理脚本 `scripts/clean_review_statements.py`、离线 replay/live 测评与基线 | 用户、运维、开发者 |
 | 0 | [assistant.md](assistant.md) | AI 助手会话/工具循环（`assistant.chat` 默认 v3、`github_activity`/`github_get_item` 只读工具、`list_plugins` 真实 loaded、写建议确认）与 `/assistant` 页面/路由契约 | 用户、开发者 |
+| 0 | [security/incident-response.md](security/incident-response.md) | API key / token 泄露应急 runbook（issue #48）：先止血/先轮换、记录与判定范围、清理工作区与 Git 历史、恢复验证与复盘、SelfLoop 角色分工、合成值纸面演练与仍缺的自动化 | 运维、仓库管理员、所有人 |
 | 0 | [adr/ADR-001](adr/ADR-001-domain-boundaries.md) ~ [ADR-009](adr/ADR-009-review-process-static-summary.md) | 架构决策：领域边界、插件 SPI 与贡献点、BoundaryDecision 与上卷、空间/归属/隔离、认证与智能体空间、投递副本与请求、AI Gateway 与工作流、插件所有权声明与冲突让位、动态过程 + 静态总结 | 架构、开发者 |
 | 0 | [migration-strategy.md](migration-strategy.md)、[glossary.md](glossary.md)、[open-source-scope.md](open-source-scope.md) | 旧 Task Center → SelfLoop 迁移策略、领域词典、开源范围 | 所有人 |
 | 0 | [task-center-overview.md](task-center-overview.md) | 入口概览（旧结构 + 新模型指针） | 所有人 |

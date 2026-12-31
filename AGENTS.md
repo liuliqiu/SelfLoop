@@ -218,6 +218,7 @@ tech-radar.toml           # 技术雷达配置；tech-radar.local.toml 为忽略
 | v0.4.0 周计划/周总结/父总结/AI 汇总 | `docs/18-v0.4.0-weekly-planner.md` |
 | GitHub 数据源插件与账号基本信息/只读助手工具（#36/#40） | `docs/22-github-data-source.md` |
 | 备份与恢复、每日定时备份（#41） | `docs/23-backup-and-restore.md` |
+| API key / token 泄露应急处理（#48） | `docs/security/incident-response.md` |
 | 每日周计划卡片草稿（#42） | `docs/24-daily-card-drafts.md` |
 | 复盘材料汇总与 AI 质量测评（#38/#44） | `docs/review-material-digest.md`、`docs/review-ai-eval.md` |
 | 文件中心三 Tab 与插件文件源（#39） | `docs/15-v0.2.1-link-proxy-and-artifacts.md`、`docs/plugins.md` |
@@ -267,6 +268,8 @@ tech-radar.toml           # 技术雷达配置；tech-radar.local.toml 为忽略
 - 真实账号、邮箱、服务器登录信息
 
 示例与 fixture 必须使用明显的占位符或合成假值，例如 `sk-example-...`、`<your-token>`、`Bearer <token>`、`<user>@<server>`。
+
+如果发现真实凭据已经泄露（工作区、日志、提交、issue/聊天或 CI 产物），按 [docs/security/incident-response.md](docs/security/incident-response.md) 处理：**先止血、先轮换**（provider 吊销/重建 key、`self-loop token revoke <id>`、`self-loop user set-password` 失效 session），再清理工作区与 Git 历史；只删除文件或改 commit 不算解决，已推送过的 secret 按已泄露处理。
 
 ### 13.3 禁止提交个人/内部敏感信息
 
