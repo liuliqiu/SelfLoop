@@ -1,0 +1,13 @@
+# Optional compatibility for developers who already use the pre-commit framework.
+# The supported zero-install path is the local git hook:
+#   git config core.hooksPath .githooks
+# Both entry points run the same stdlib-only script and require `gitleaks` in PATH.
+repos:
+  - repo: local
+    hooks:
+      - id: selfloop-precommit-security
+        name: selfloop pre-commit security (docs/selfdev artifacts + staged gitleaks)
+        entry: python3 scripts/security/precommit_scan.py --staged
+        language: system
+        pass_filenames: false
+        always_run: true

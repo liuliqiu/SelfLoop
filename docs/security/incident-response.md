@@ -131,7 +131,7 @@ git push --force --mirror
 - [ ] **新凭据可用**：按最小范围做一次明确、非批量的确认调用（例如 `self-loop ai status` 状态变 `ready` 且仅确认必需的一条请求；`token list` 显示新 token `ACTIVE=True`；GitHub 插件/脚本一次只读请求成功）。
 - [ ] **日志/导出/备份无密钥**：对 `<data_dir>/logs/`、运行输出、artifact、备份快照、CI 日志按“末四位/指纹”或敏感字段扫描，确认无完整密钥；不要直接把密钥作为扫描命令行参数留在 shell history（可用文件或环境变量，命令本身不含值）。
 - [ ] **相关 token/session 已失效**：`self-loop token list <user>` 中旧 token `ACTIVE=False` 且有 `REVOKED_AT`；被泄露的人类账号已 `self-loop user set-password`，旧 cookie/session 访问返回未登录/401；浏览器重新登录后拿到新 session。
-- [ ] **secret scan 通过**：当前树与历史扫描通过，例如本地运行 `gitleaks detect --source . --config .gitleaks.toml`（按本机 gitleaks 版本使用 `detect` 或 `git` 模式；历史扫描需完整 clone），CI 的 `secret-scan` 任务通过；合成 fixture 只能加入 `.gitleaks.toml` 白名单，不能为了通过扫描关闭规则或删除扫描。
+- [ ] **secret scan 通过**：当前树与历史扫描通过，例如本地运行 `python3 scripts/security/precommit_scan.py --tree` / `--history`（或 `gitleaks dir --config .gitleaks.toml --redact --no-banner .` / `gitleaks git --config .gitleaks.toml --redact --no-banner .`；历史扫描需完整 clone），以及已安装的 `.githooks/pre-commit` 与 CI 的 `secret-scan` 任务通过；合成 fixture 只能按 [secret-scan.md](secret-scan.md) 做精确例外（行内 `gitleaks:allow`、路径+行 allowlist 或审核后的 `.gitleaksignore` 指纹），不能重新放行整个目录、关闭规则或删除扫描。
 - [ ] **配置/服务状态**：新环境变量已生效（必要时重启服务），`self-loop doctor` 正常；确认没有遗留的旧 key/token 仍被定时任务、脚本、CI、其他主机使用。
 
 ### 4.2 记录待办与复盘结论
@@ -189,7 +189,7 @@ git push --force --mirror
 
 - 没有 `self-loop token rotate`：轮换需要手动 `create` 新 token + `revoke` 旧 token，缺少原子轮换/重叠窗口管理；`token create` 可选过期时间但无默认过期策略与到期提醒。
 - 没有 `self-loop session list/revoke`：无法列出一个账号的活跃 session、最后使用时间或按 session 撤销；只能改密使该人类账号全部 session 失效，管理员/操作者看不到 session 审计，也无法单独撤销某个 agent/人类 session。旧 `sessions` 记录依赖 TTL 过期。
-- 没有本地 secret scan 封装/历史巡检自动化：CI 在 push/PR 阶段跑 gitleaks，本地依赖手动 `gitleaks` 命令；没有定时历史扫描、发现后自动开私密工单/通知的机制。
+- 本地 secret scan 封装/提交前门禁已由 issue #46 补齐（`.githooks/pre-commit` + `scripts/security/precommit_scan.py`，用法见 [secret-scan.md](secret-scan.md)），但**仍需每个 clone 手工执行一次 `git config core.hooksPath .githooks`**，未安装钩子或使用 `--no-verify` 时仍依赖 push/PR 的 CI gitleaks 兜底；尚缺定时历史巡检、发现后自动开私密工单/通知的机制。
 - 没有 Git 历史清理自动化/助手：`git-filter-repo`、mirror clone、强制推送、协作者通知、Actions artifact/log 清理均为手工流程，没有仓库内脚本或检查清单驱动；也没有对 fork/PR 缓存清理的自动化。
 - 没有 provider 用量/账单异常自动核对或告警：只能人工去 provider 控制台看用量、调用记录与账单。
 - 没有 token 使用审计/异常检测：`self-loop token list` 只有 `LAST_USED_AT` 汇总，没有逐次调用审计/撤销后使用告警，也没有“同 token 多处使用”检测。

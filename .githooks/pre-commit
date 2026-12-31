@@ -1,0 +1,13 @@
+#!/bin/sh
+# Local pre-commit guard (issue #46): reject raw docs/selfdev run artifacts and scan the
+# staged diff with gitleaks. Installed with: git config core.hooksPath .githooks
+set -eu
+
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+if [ -x "$ROOT/.venv/bin/python" ]; then
+  PYTHON="$ROOT/.venv/bin/python"
+else
+  PYTHON="${PYTHON:-python3}"
+fi
+
+exec "$PYTHON" "$ROOT/scripts/security/precommit_scan.py" --staged --repo "$ROOT"

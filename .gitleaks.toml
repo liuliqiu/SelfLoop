@@ -1,21 +1,22 @@
-# Gitleaks configuration: use defaults plus narrow allowlists for synthetic test fixtures.
+# Gitleaks configuration: default rules plus explicit synthetic-fixture exceptions only.
+# No directory-level allowlist and no blanket value regexes: a real key added anywhere
+# (including tests/, examples/, samples/ or scripts/tech_radar/yiche.py) is still reported.
+# Add new exceptions only for reviewed synthetic fixtures, scoped to an exact path + line
+# with a reason; prefer inline `# gitleaks:allow: <reason>` or a reviewed fingerprint in
+# .gitleaksignore. See docs/security/secret-scan.md.
 [extend]
 useDefault = true
 
-[allowlist]
-description = "Allow synthetic test/example fixtures only"
-paths = [
-  'tests/.*',
-  'examples/.*',
-  'samples/.*',
-  # Public frontend signing constant used by the yiche public web rank API (not a personal credential).
-  'scripts/tech_radar/yiche.py',
-]
-regexes = [
-  'sk-(test|example|fake|super-secret|livekey)[A-Za-z0-9_-]*',
-  'sk-ant-\.\.\.',
-  'ghp_example[A-Za-z0-9]*',
-  'github_pat_example[A-Za-z0-9_]*',
-  'tc_xxx',
-  'Bearer (<token>|tc_xxx|test[A-Za-z0-9_-]*)',
-]
+[[allowlists]]
+description = "Exact synthetic fixture lines in tests/unit/test_context_builder.py (not credentials)"
+condition = "AND"
+paths = ['''^tests/unit/test_context_builder\.py$''']
+regexTarget = "line"
+regexes = ['''secret_text = "api_key=sk-abcdef1234567890 Bearer supersecrettoken123"|facts=\{"token": "api_key=topsecret"\},''']
+
+[[allowlists]]
+description = "Synthetic cassette cache-key hash in tests/fixtures/cassettes/sample.json line 7 (not a credential)"
+condition = "AND"
+paths = ['''^tests/fixtures/cassettes/sample\.json$''']
+regexTarget = "line"
+regexes = ['''"key": "deceeb54aff709ff3932c04b3131b2b03707ba6300a0525642691860b5549d3a"''']

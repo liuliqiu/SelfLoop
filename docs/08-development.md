@@ -209,6 +209,7 @@ chore(deps): add jinja2
 - 不提交：`.venv/`、`var/`、日志、数据库、密钥、`.env`、`self-loop.local.toml`、`tech-radar.local.toml`。
 - 不重写已推送的历史；本地未推送的整理可以 rebase。
 - 提交前运行：`uv run ruff check . && uv run ruff format --check . && uv run mypy src scripts && uv run pytest`。
+- 提交前安全门禁：新克隆执行一次 `git config core.hooksPath .githooks`（需本机 `gitleaks` 在 PATH），之后 commit 会自动拒绝 staged 的 `docs/selfdev/` 原始产物并扫描 staged diff；手动命令、精确白名单与失败处理见 [security/secret-scan.md](security/secret-scan.md)。CI 的 `secret-scan` 在 push/PR 之后运行，只作兜底。
 
 ## 7. 设计先行流程
 

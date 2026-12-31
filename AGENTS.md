@@ -219,6 +219,7 @@ tech-radar.toml           # 技术雷达配置；tech-radar.local.toml 为忽略
 | GitHub 数据源插件与账号基本信息/只读助手工具（#36/#40） | `docs/22-github-data-source.md` |
 | 备份与恢复、每日定时备份（#41） | `docs/23-backup-and-restore.md` |
 | API key / token 泄露应急处理（#48） | `docs/security/incident-response.md` |
+| 提交前密钥扫描与 gitleaks 白名单（#46） | `docs/security/secret-scan.md` |
 | 每日周计划卡片草稿（#42） | `docs/24-daily-card-drafts.md` |
 | 复盘材料汇总与 AI 质量测评（#38/#44） | `docs/review-material-digest.md`、`docs/review-ai-eval.md` |
 | 文件中心三 Tab 与插件文件源（#39） | `docs/15-v0.2.1-link-proxy-and-artifacts.md`、`docs/plugins.md` |
@@ -293,16 +294,24 @@ tech-radar.toml           # 技术雷达配置；tech-radar.local.toml 为忽略
 
 ### 13.5 提交前检查
 
+新克隆先安装本地门禁（见 `docs/security/secret-scan.md`）：`gitleaks` 在 PATH 中，然后 `git config core.hooksPath .githooks`。之后每次 `git commit` 会自动运行 `.githooks/pre-commit`：拒绝 staged 的 `docs/selfdev/` 原始产物并用 `.gitleaks.toml` 扫描 staged diff（`git add -f` 也绕不过）。**CI 的 secret-scan 在 push/pull_request 之后才跑，不能把它当第一道防线。**
+
 提交前必须自查：
 
 1. `git status --ignored`：确认没有将 `docs/selfdev/*/`、`var/`、`.env`、token、日志、缓存加入索引。
 2. `git diff --cached`：逐项检查文档与提交内容是否含密钥、个人路径、服务器 IP、内部地址或原始日志。
-3. 运行 secret scan（本地 `gitleaks` 或 CI 的 secret-scan 任务），不得有真实命中；测试 fixture 的合成假值应加入白名单而不是删除扫描。
-4. `git ls-files docs/selfdev` 应只列出 `YYYY-MM-DD.md`。
-5. 确认没有把测试日志、备份、数据库、`.pytest_cache`、`.venv` 等带入提交。
+3. 手动运行本地扫描（与 hook 相同，失败信息只显示规则/文件/行/指纹，不回显完整密钥）：
+   - staged：`python3 scripts/security/precommit_scan.py --staged`
+   - 当前树：`python3 scripts/security/precommit_scan.py --tree`
+   - 完整历史：`python3 scripts/security/precommit_scan.py --history`
+   - 或原生 `gitleaks git --staged --config .gitleaks.toml --redact --no-banner .` / `gitleaks dir --config .gitleaks.toml --redact --no-banner .` / `gitleaks git --config .gitleaks.toml --redact --no-banner .`。
+4. **加白流程（只在确认是合成 fixture 后）**：不要放行整目录或整文件；按精度优先使用行内 `# gitleaks:allow: <原因>`、`.gitleaks.toml` 的 `[[allowlists]]`（`condition = "AND"` + 精确 `paths` + `regexTarget = "line"` 精确字面量）或审核后的 `.gitleaksignore` 完整指纹；禁止重新加入 `tests/.*` / `examples/.*` / `samples/.*` 或整文件 `scripts/tech_radar/yiche.py` 例外。真实凭据命中按 `docs/security/incident-response.md` 先轮换，不加白。
+5. 失败后处理：真实命中先移除并重新暂存（已泄露则按 runbook 轮换/清理）；`docs/selfdev/` 产物用 `git restore --staged <path>` 并移到仓库外/`var/`；`gitleaks` 缺失先安装；不要用 `git commit --no-verify` 绕过。
+6. `git ls-files docs/selfdev` 应只列出 `YYYY-MM-DD.md`。
+7. 确认没有把测试日志、备份、数据库、`.pytest_cache`、`.venv` 等带入提交。
 
 ### 13.6 完成定义新增项
 
 - [ ] `docs/selfdev/` 仅含脱敏后的 `YYYY-MM-DD.md` 汇总，无原始运行产物。
 - [ ] 无真实密钥、token、个人敏感信息、真实服务器 IP 或本机绝对路径进入提交。
-- [ ] secret scan（当前树与历史）通过，必要的合成 fixture 白名单已维护。
+- [ ] 已安装本地 pre-commit 门禁（`git config core.hooksPath .githooks`），staged 扫描通过；当前树与完整历史扫描通过，必要的合成 fixture 白名单已按精确原因维护。

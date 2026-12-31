@@ -75,5 +75,6 @@ TASK_CENTER_DATA_DIR=/tmp/selfloop-data TASK_CENTER_HOST=127.0.0.1 TASK_CENTER_P
 - 提交信息使用 Conventional Commits 风格（`feat:`, `fix:`, `docs:`, `test:`, `refactor:`, `chore:`），说明变更动机与范围；关联 issue 用 `#<n>`。
 - PR 应聚焦单一主题，描述：改了什么、为什么、如何验证（命令与结果）；包含 UI 变更时附截图或说明（不要含真实个人数据）。
 - 合入前需通过：`uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy src scripts`、`uv run pytest -q`（CI 在 Python 3.11 与 3.13 上运行）。
+- 本地提交前安全门禁：新克隆执行一次 `git config core.hooksPath .githooks`（需 `gitleaks` 在 PATH），staged 合成密钥与 `docs/selfdev/` 原始运行产物会被拒绝；命令、精确白名单与加白/失败处理见 [docs/security/secret-scan.md](docs/security/secret-scan.md)。
 - 新功能/修复需带测试；架构/契约变更需更新文档或 ADR；不要提交 `var/`、`.env`、本地 db/密钥，或 `docs/selfdev/` 下的 JSON/YAML/JSONL/日志运行产物；仅可提交脱敏后的 `docs/selfdev/YYYY-MM-DD.md` 汇总。
 - 提交贡献即同意以 MIT 许可证发布（见 [LICENSE](LICENSE)）。

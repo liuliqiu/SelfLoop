@@ -23,7 +23,7 @@ BRAND_RANK_API = "https://mhapi.yiche.com/hcar/h_car/pc/api/v1/ranking/get_brand
 SERIAL_RANK_API = "https://mhapi.yiche.com/hcar/h_car/pc/api/v1/ranking/get_serial_sales_ranking"
 MONTH_API = "https://mapi.yiche.com/web_api/car_model_api/api/v1/ranking/get_year_month_rank_time"
 
-DEFAULT_PC_SECRET = "19DDD1FBDFF065D3A4DA777D2D7A81EC"
+DEFAULT_PC_SECRET = "19DDD1FBDFF065D3A4DA777D2D7A81EC"  # gitleaks:allow: public yiche web constant
 DEFAULT_PC_CID = "508"
 USER_AGENT = (
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "

@@ -300,6 +300,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 - 本地 CLI（`user`/`token`）直接操作 SQLite，只应由本机 OS 用户使用；保护 `data_dir` 权限（默认 `0700`）。
 - 详见 [SECURITY.md](SECURITY.md)。
 - **API key / token 泄露应急**：发现凭据已泄露时按 [docs/security/incident-response.md](docs/security/incident-response.md) 操作——**先止血、先轮换**（provider 撤销 key、`self-loop token revoke <id>`、`self-loop user set-password` 失效 session），再清理工作区与 Git 历史；只删除文件或改 commit 不算解决，已推送过的 secret 按已泄露处理。
+- **提交前密钥扫描**：新克隆执行一次 `git config core.hooksPath .githooks`（需本机 `gitleaks` 在 PATH）；hook 会拒绝 staged 的 `docs/selfdev/` 原始运行产物并用 `.gitleaks.toml` 扫描 staged diff（`--redact`，不回显完整密钥）。手动命令、精确白名单与加白流程见 [docs/security/secret-scan.md](docs/security/secret-scan.md)；CI 的 `secret-scan` 在 push/PR 之后运行，只作兜底。
 
 ## 安全与自托管限制
 
