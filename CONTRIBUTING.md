@@ -76,5 +76,6 @@ TASK_CENTER_DATA_DIR=/tmp/selfloop-data TASK_CENTER_HOST=127.0.0.1 TASK_CENTER_P
 - PR 应聚焦单一主题，描述：改了什么、为什么、如何验证（命令与结果）；包含 UI 变更时附截图或说明（不要含真实个人数据）。
 - 合入前需通过：`uv run ruff check .`、`uv run ruff format --check .`、`uv run mypy src scripts`、`uv run pytest -q`（CI 在 Python 3.11 与 3.13 上运行）。
 - 本地提交前安全门禁：新克隆执行一次 `git config core.hooksPath .githooks`（需 `gitleaks` 在 PATH），staged 合成密钥与 `docs/selfdev/` 原始运行产物会被拒绝；命令、精确白名单与加白/失败处理见 [docs/security/secret-scan.md](docs/security/secret-scan.md)。
+- CI 供应链：新增或升级 `.github/workflows/` 的第三方 action 必须固定到 40 位 commit SHA 并在行尾写 `# vX.Y.Z`（禁止 `@vN`/`@main`），然后通过 PR 评审；依赖审计用 `uv run python scripts/security/dependency_audit.py --out dependency-audit-report.md --audit-level high`（high/critical 失败；限时例外需在 `.github/dependency-audit-exceptions.json` 填原因与到期日并经 PR 审批）。SHA 升级流程、Dependabot PR 处理与漏洞分诊见 [docs/security/dependency-audit.md](docs/security/dependency-audit.md)。
 - 新功能/修复需带测试；架构/契约变更需更新文档或 ADR；不要提交 `var/`、`.env`、本地 db/密钥，或 `docs/selfdev/` 下的 JSON/YAML/JSONL/日志运行产物；仅可提交脱敏后的 `docs/selfdev/YYYY-MM-DD.md` 汇总。
 - 提交贡献即同意以 MIT 许可证发布（见 [LICENSE](LICENSE)）。

@@ -301,6 +301,7 @@ curl -X POST -H "Authorization: Bearer tc_xxx" -H "Content-Type: application/jso
 - 详见 [SECURITY.md](SECURITY.md)。
 - **API key / token 泄露应急**：发现凭据已泄露时按 [docs/security/incident-response.md](docs/security/incident-response.md) 操作——**先止血、先轮换**（provider 撤销 key、`self-loop token revoke <id>`、`self-loop user set-password` 失效 session），再清理工作区与 Git 历史；只删除文件或改 commit 不算解决，已推送过的 secret 按已泄露处理。
 - **提交前密钥扫描**：新克隆执行一次 `git config core.hooksPath .githooks`（需本机 `gitleaks` 在 PATH）；hook 会拒绝 staged 的 `docs/selfdev/` 原始运行产物并用 `.gitleaks.toml` 扫描 staged diff（`--redact`，不回显完整密钥）。手动命令、精确白名单与加白流程见 [docs/security/secret-scan.md](docs/security/secret-scan.md)；CI 的 `secret-scan` 在 push/PR 之后运行，只作兜底。
+- **CI 供应链与依赖审计**：`.github/workflows/` 的第三方 action 固定到 40 位 commit SHA（行尾 `# vX.Y.Z` 注释），Dependabot 每周检查 `github-actions` 与 `uv`（不自动合并）；`dependency-audit` workflow 每周一及 push/PR 用 `scripts/security/dependency_audit.py` 对 `uv.lock` 查 OSV，high/critical 失败并把 Markdown 报告作为 artifact 上传，临时例外需在 `.github/dependency-audit-exceptions.json` 记录原因与到期日。SHA 升级流程、Dependabot PR 处理与漏洞分诊见 [docs/security/dependency-audit.md](docs/security/dependency-audit.md)。
 
 ## 安全与自托管限制
 
@@ -340,7 +341,13 @@ uv run ruff format --check .
 uv run mypy src scripts
 ```
 
-CI（`.github/workflows/ci.yml`）在 Python 3.11 与 3.13 上执行相同命令，使用 `astral-sh/setup-uv` 与 `uv.lock` 缓存。
+CI（`.github/workflows/ci.yml`）在 Python 3.11 与 3.13 上执行相同命令，使用固定 SHA 的 `astral-sh/setup-uv` 与 `uv.lock` 缓存；另有 `secret-scan`（gitleaks）与 `dependency-audit`（每周一 + push/PR 对 `uv.lock` 查 OSV，high/critical 失败，报告见 Actions artifact）。
+
+依赖审计本地命令：
+
+```bash
+uv run python scripts/security/dependency_audit.py --out dependency-audit-report.md --audit-level high
+```
 
 ## 文档与样例
 
@@ -352,6 +359,7 @@ CI（`.github/workflows/ci.yml`）在 Python 3.11 与 3.13 上执行相同命令
 - [docs/review-material-digest.md](docs/review-material-digest.md)、[docs/review-ai-eval.md](docs/review-ai-eval.md)：复盘 AI 材料汇总（#38）与质量测评/清理（#44）。
 - [SECURITY.md](SECURITY.md)：漏洞报告、HTTPS 反向代理、session/CSRF/token、插件非沙箱、prompt 注入边界。
 - [docs/security/incident-response.md](docs/security/incident-response.md)：API key / token 泄露应急 runbook（先轮换后清历史、按凭据类型的撤销方式、记录与验证、角色分工、纸面演练与仍缺的自动化）。
+- [docs/security/dependency-audit.md](docs/security/dependency-audit.md)：CI action SHA 固定与升级流程、Dependabot PR 处理、`uv.lock` OSV 依赖审计与限时例外审批、漏洞分诊。
 - [docs/ui-interaction-guidelines.md](docs/ui-interaction-guidelines.md)：前端交互规范（SSR + 渐进增强、同页局部加载、query/hash 状态恢复、原生 `<dialog>` 弹窗、反馈与测试约定）。
 - [docs/flows.md](docs/flows.md)：六条主流程（启动与插件加载、周期与上卷、捕获→证据→周复盘、请求与投递、AI Gateway 与工作流、定时/Job）、Mermaid 全景/时序图、贡献点决策表与术语↔代码符号对照表。
 - [docs/plugin-dev-guide.md](docs/plugin-dev-guide.md)：插件开发者从模板到上线、钩子对照表、配置/设置 Tab、降级与插件间协作约定。
@@ -384,7 +392,12 @@ uv run self-loop serve --no-open                   # 启用链接代理后重新
 ├── README.md
 ├── CONTRIBUTING.md / PRIVACY.md / SECURITY.md / LICENSE (MIT)
 ├── pyproject.toml / uv.lock
-├── .github/workflows/ci.yml        # CI：ruff/mypy/pytest，Python 3.11 + 3.13
+├── .github/
+│   ├── dependabot.yml              # 每周更新 github-actions（SHA）与 uv 依赖（仅 PR，不自动合并）
+│   ├── dependency-audit-exceptions.json  # 限时审计例外（原因 + 到期日）
+│   └── workflows/
+│       ├── ci.yml                  # ruff/format/mypy/pytest（3.11 + 3.13）+ secret-scan（gitleaks）
+│       └── dependency-audit.yml    # uv.lock → OSV 审计（push/PR/每周一），报告上传 artifact
 ├── docs/                           # ADR(001-009)、flows、plugin-dev-guide、plugins、ai-gateway、迁移、术语、历史/专题设计（selfdev 为开发归档）
 ├── plugins/                        # automation/review/capture/assistant/github + garmin/visuals/weekly-visuals/radar/link-proxy/health-review/reader + example/template
 ├── examples/                       # 虚构样例（配置、captures/review JSON）

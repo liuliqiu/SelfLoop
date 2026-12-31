@@ -1,0 +1,49 @@
+name: Dependency Audit
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Weekly on Monday 03:15 UTC (in addition to push/PR checks).
+    - cron: "15 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-audit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-audit:
+    name: dependency audit (uv.lock, high/critical)
+    runs-on: ubuntu-latest
+    steps:
+      # Third-party actions are pinned to full commit SHAs with a trailing version
+      # comment (issue #49; see docs/security/dependency-audit.md before upgrading).
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Audit locked Python dependencies against OSV
+        # Standard-library script: queries api.osv.dev for every package in uv.lock,
+        # writes a readable Markdown report and fails on high/critical advisories
+        # (only time-boxed exceptions in .github/dependency-audit-exceptions.json
+        # are honoured; see docs/security/dependency-audit.md).
+        run: >-
+          python3 scripts/security/dependency_audit.py
+          --lockfile uv.lock
+          --exceptions .github/dependency-audit-exceptions.json
+          --out dependency-audit-report.md
+          --audit-level high
+
+      - name: Upload audit report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: dependency-audit-report
+          path: dependency-audit-report.md
+          if-no-files-found: ignore
+          retention-days: 30

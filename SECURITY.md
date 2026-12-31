@@ -60,6 +60,14 @@ SelfLoop（包名/CLI `self-loop`）是本地优先、自托管的单用户/小�
 - 任务以服务进程当前用户身份、argv 形式执行（无 shell 解析）；只给受信任的操作者创建任务/脚本的权限。
 - 文件选择器与结果文件视图限制在 `[fs].allowed_roots` / `[artifacts].roots` 内，不要把根目录（`/`）加入允许列表。
 
+### CI 供应链与依赖漏洞
+
+- `.github/workflows/` 的第三方 action 固定到 40 位完整 commit SHA（行尾 `# vX.Y.Z` 注释），禁止 `@vN`/`@main`；升级通过 PR 并核对真实 SHA，不跟随 tag。
+- 所有 workflow 顶层 `permissions: contents: read`；不需要凭据的 `actions/checkout` 使用 `persist-credentials: false`；不使用 `pull_request_target`。
+- `.github/dependabot.yml` 每周检查 `github-actions` 与 `uv`（分组、限额、**不自动合并**）；大版本或 breaking change 的依赖 PR 需人工评审。
+- `.github/workflows/dependency-audit.yml` 在 push/PR 与每周一定时用 `scripts/security/dependency_audit.py` 对 `uv.lock` 查询 OSV；high/critical 未例外则失败，报告作为 artifact 保留 30 天。
+- 临时例外只在 `.github/dependency-audit-exceptions.json` 记录（必须含原因与 `YYYY-MM-DD` 到期日，经 PR 评审）；过期自动失效，禁止静默全局豁免。流程见 [docs/security/dependency-audit.md](docs/security/dependency-audit.md)。
+
 ## 已知边界
 
 - 项目不宣称多租户强隔离的硬安全边界，也不宣称插件沙箱；owner 过滤用于同一部署内的空间隔离。

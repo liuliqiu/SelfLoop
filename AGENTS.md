@@ -220,6 +220,7 @@ tech-radar.toml           # 技术雷达配置；tech-radar.local.toml 为忽略
 | 备份与恢复、每日定时备份（#41） | `docs/23-backup-and-restore.md` |
 | API key / token 泄露应急处理（#48） | `docs/security/incident-response.md` |
 | 提交前密钥扫描与 gitleaks 白名单（#46） | `docs/security/secret-scan.md` |
+| CI action 固定 SHA、Dependabot 与依赖审计（#49） | `docs/security/dependency-audit.md` |
 | 每日周计划卡片草稿（#42） | `docs/24-daily-card-drafts.md` |
 | 复盘材料汇总与 AI 质量测评（#38/#44） | `docs/review-material-digest.md`、`docs/review-ai-eval.md` |
 | 文件中心三 Tab 与插件文件源（#39） | `docs/15-v0.2.1-link-proxy-and-artifacts.md`、`docs/plugins.md` |
